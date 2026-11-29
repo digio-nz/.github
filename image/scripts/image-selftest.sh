@@ -118,6 +118,9 @@ for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
   done
 done
 
+# The plugin step that post-start.sh runs, with the Codex and the pin of the image, in a home with no plugin.
+bash "$DIR/codex-egm.sh" || fail "Codex in the image does not get the egm plugin that Claude Code has"
+
 bash "$DIR/session-export-sweep-selftest.sh"
 bash "$DIR/humanlayer-daemon-selftest.sh"
 [ "$(command -v humanlayer-daemon.sh)" = /usr/local/bin/humanlayer-daemon.sh ] \

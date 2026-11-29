@@ -133,6 +133,10 @@ Claude Code reads its managed settings from `/etc/claude-code/managed-settings.j
 The file turns on the Elephant Goldfish Model plugin at a pinned commit, and a person cannot turn it off in a session.
 `assets/image/claude-managed-settings.json` is its source, with the same pin as each machine has from digio-nz/digio-machines.
 
+Codex has no setting that installs a plugin.
+At each start, `post-start.sh` runs `scripts/codex-egm.sh`, which installs the same plugin for Codex in the home, at the pin of that file.
+The script then reads what a new Codex session gives the model, and the start fails when the skill `egm:egm-review` is not in it.
+
 The same file gives Claude Code one hook, `scripts/lint-hook.sh`.
 Codex gets the same hook from `/etc/codex/requirements.toml`, as a managed hook that needs no trust from a person.
 After an agent edits a file, the hook checks it against the project's rules.

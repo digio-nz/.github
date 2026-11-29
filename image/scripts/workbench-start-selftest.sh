@@ -24,6 +24,8 @@ printf '#!/usr/bin/env bash\necho "session-export-sweep.sh $*" >> "$CALLS"\n[ -z
   > "$TEST_DIR/devcontainer/session-export-sweep.sh"
 printf '#!/usr/bin/env bash\necho "humanlayer-daemon.sh $*" >> "$CALLS"\n' \
   > "$TEST_DIR/devcontainer/humanlayer-daemon.sh"
+printf '#!/usr/bin/env bash\necho "codex-egm.sh" >> "$CALLS"\n[ -z "${FAIL_codex_egm:-}" ] || { echo "FAIL: codex-egm: fixture" >&2; exit 1; }\n' \
+  > "$TEST_DIR/devcontainer/codex-egm.sh"
 
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/skills-template/skills/fixture-skill/scripts" \
   "$TEST_DIR/skills-template/skills/session-close/scripts" "$TEST_DIR/skills-template/scripts"
@@ -323,6 +325,11 @@ if HOME="$home" FAIL_session_export_scheduler=1 \
 fi
 grep -Fq 'session-export scheduler failed to start' "$TEST_DIR/out" \
   || fail "post-start did not name the failed session-export scheduler"
+grep -Fxq codex-egm.sh "$CALLS" || fail "post-start did not run codex-egm.sh"
+if HOME="$home" FAIL_codex_egm=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
+  fail "post-start exited 0 when Codex did not get the egm plugin"
+fi
+grep -Fxq 'FAIL: codex-egm: fixture' "$TEST_DIR/out" || fail "post-start did not print the fault of codex-egm.sh: $(cat "$TEST_DIR/out")"
 
 : > "$CALLS"
 start_with_workspaces() { # <home> <workspaces>
