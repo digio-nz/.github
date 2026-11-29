@@ -169,4 +169,6 @@ if [ -d "$SKILLS_DIR/.git" ]; then
   bash "$SKILLS_DIR/scripts/install-briefs.sh" apply --quiet || failed=1
 fi
 
+bash "$SCRIPT_DIR/codex-egm.sh" || failed=1
+
 exit "$failed"

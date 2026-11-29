@@ -91,3 +91,6 @@ jobs:
       - name: Check the Lint Hook
         shell: bash
         run: bash image/scripts/lint-hook-selftest.sh
+      - name: Check the Codex Plugin Install
+        shell: bash
+        run: bash image/scripts/codex-egm-selftest.sh
