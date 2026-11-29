@@ -11,6 +11,7 @@ The action creates or reuses `preview/<git branch>` under a product's synthetic 
 | `scripts/preview/provision.json` | Product identifiers: repository, Vercel project, Neon project, root branch and endpoint, host class, database, role and variable names. |
 | `scripts/preview/database-guard.mjs` | A byte-identical copy of `guard.mjs`. The Vercel build runs it before migration. |
 | `.github/workflows/preview-provision.yml` | A copy of `trusted-workflow.yml`. Only the action pin can differ. |
+| `scripts/secrets/environments.json` | The id of the 1Password Environment `<repo>-ci-preview`, under `environments`. The repository name is the `<repo>`. |
 | `.github/workflows/ci.yml` | The workflow named `CI`. Its successful runs prove a commit. |
 | `.github/workflows/standing-preview.yml` | The workflow named `Standing Preview`, for a product with a standing Preview. |
 | `vercel.json` | `git.deploymentEnabled` has `"**": false`, `main` as `true` or `false`, and no other enabled branch. |
@@ -45,8 +46,9 @@ A deployment in `ERROR` or `CANCELED`, or with other values, is not reused, so a
 
 ## Security boundaries
 
-- The workflow runs reviewed `main` code on a GitHub-hosted runner. It checks out no PR code, installs no dependencies and exposes its credentials only to this action.
-- The GitHub environment `preview-provision` allows only `main`. It holds `NEON_PREVIEW_API_KEY`, scoped to the product's Preview project, and `VERCEL_PREVIEW_TOKEN`, scoped to the product's Vercel project.
+- The workflow runs reviewed `main` code on a GitHub-hosted runner. It checks out no PR code and installs no dependencies. It installs the 1Password CLI, and exposes its credentials only to this action.
+- The GitHub environment `preview-provision` allows only `main`. It holds one secret, `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`, the token of a 1Password service account that reads only the Environment `<repo>-ci-preview`.
+- That Environment holds `NEON_PREVIEW_API_KEY`, scoped to the product's Preview project, and `VERCEL_PREVIEW_TOKEN`, scoped to the product's Vercel project. `run.sh` reads both with `op run` for the one process of the provisioner, which does not get the 1Password token.
 - A Vercel project token can affect Production. Trusted code and Preview-only requests enforce the boundary, not the token. Do not put either credential in application build variables.
 - The guard is a safety check, not a security boundary. PR code can change its own copy. The boundary is that Preview credentials and data are synthetic.
 - The provisioner refuses these sources: a fork, a Dependabot or merge-queue branch, a stale head, a head without CI proof and a standing branch that differs from `main`.
@@ -69,14 +71,14 @@ node ../.github/.github/actions/preview-provision/provision.mjs test
 
 `test` compares the product's files with this commit, then runs the offline fixtures with the product's configuration.
 
-Exit codes: 0 success, 1 a finding, 2 invalid usage or configuration, 3 an external API failure. `--cli-auth` uses the operator's `gh`, `neon` and `vercel` logins instead of named credentials.
+Exit codes: 0 success, 1 a finding, 2 invalid usage or configuration, 3 an external API failure. `--cli-auth` uses the operator's `gh`, `neon` and `vercel` logins instead of named credentials. With no `OP_SERVICE_ACCOUNT_TOKEN`, the action reads `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN` from its own environment.
 
 ## Prerequisites for a product
 
 1. Prove the root's content without printing row values. An independent project and a branch name are not content proof. Record the comparison's coverage and negative control.
 2. Review the product's change, and pin this action to a commit on this repository's `main`.
 3. Create a Neon API key restricted to the Preview project and a Vercel token restricted to the product's project. Do not reuse a Production release token.
-4. Store both in 1Password. Set them as environment secrets through memory or stdin, never through arguments, files or logs.
+4. Store both in the 1Password Environment `<repo>-ci-preview`, under the names `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`. Make a service account that reads only that Environment. Set its token as the secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` of the GitHub environment `preview-provision`, through stdin, never through arguments, files or logs.
 5. Keep `PREVIEW_LOGIN_ENABLED` absent until database, signing-key and integration-credential separation are proven.
 
 ## Cutover

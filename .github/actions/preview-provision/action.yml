@@ -1,5 +1,5 @@
 # The Gated Preview provisioner as a composite action. README.md owns the contract.
-# The step that uses this action sets GITHUB_TOKEN, NEON_PREVIEW_API_KEY and VERCEL_PREVIEW_TOKEN for apply and check.
+# The step that uses this action sets GITHUB_TOKEN and OP_SERVICE_ACCOUNT_TOKEN for apply and check.
 # Inputs go in through env, never into the script text.
 name: Preview Provision
 description: Provision a synthetic Preview database branch and an exact-SHA Preview deployment for a Gated product.
@@ -24,7 +24,4 @@ runs:
         MODE: ${{ inputs.mode }}
         SELECTOR: ${{ inputs.selector }}
         ROOT: ${{ inputs.root }}
-      run: |
-        args=("$MODE")
-        [ -z "$SELECTOR" ] || args+=("$SELECTOR")
-        node "$GITHUB_ACTION_PATH/provision.mjs" "${args[@]}" --root "$ROOT"
+      run: bash "$GITHUB_ACTION_PATH/run.sh"

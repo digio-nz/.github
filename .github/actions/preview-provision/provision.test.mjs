@@ -818,6 +818,68 @@ describe("trusted sources", () => {
   });
 });
 
+describe("action entry point", () => {
+  const roots = [];
+  after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+
+  // A fake op and a fake node, which print their arguments and whether they hold the 1Password token.
+  function entry(map, env) {
+    const root = mkdtempSync(join(tmpdir(), "preview-provision-entry-"));
+    roots.push(root);
+    mkdirSync(join(root, "bin"));
+    mkdirSync(join(root, "scripts/secrets"), { recursive: true });
+    if (map) writeFileSync(join(root, "scripts/secrets/environments.json"), JSON.stringify(map));
+    writeFileSync(
+      join(root, "bin/op"),
+      '#!/bin/sh\n[ "$1 $2 $4" = "run --environment --" ] || exit 9\necho "environment=$3"\nshift 4\nexec "$@"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(root, "bin/provisioner"),
+      '#!/bin/sh\necho "token=${OP_SERVICE_ACCOUNT_TOKEN:-none}"\nshift\necho "args=$*"\n',
+      { mode: 0o755 },
+    );
+    const text = readFileSync(join(HERE, "run.sh"), "utf8").replaceAll(
+      'node "$here/provision.mjs"',
+      "provisioner x",
+    );
+    writeFileSync(join(root, "run.sh"), text);
+    return spawnSync("bash", [join(root, "run.sh")], {
+      encoding: "utf8",
+      env: {
+        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        GITHUB_REPOSITORY: "example-org/demo",
+        MODE: "apply",
+        SELECTOR: "pr:7",
+        ROOT: root,
+        ...env,
+      },
+    });
+  }
+
+  it("reads the credentials from the product's ci-preview Environment and drops the 1Password token", () => {
+    const run = entry(
+      { environments: { "demo-ci-preview": "env-preview", "demo-ci-release": "env-release" } },
+      { OP_SERVICE_ACCOUNT_TOKEN: "fixture" },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /^environment=env-preview\ntoken=none\nargs=apply pr:7 --root /);
+  });
+
+  it("stops before any read when the map names no ci-preview Environment", () => {
+    const run = entry({ environments: { "demo-ci-release": "env-release" } }, { OP_SERVICE_ACCOUNT_TOKEN: "fixture" });
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, /names no Environment demo-ci-preview/);
+    assert.equal(run.stdout, "");
+  });
+
+  it("runs the provisioner directly with no 1Password token", () => {
+    const run = entry(null, {});
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /^token=none\nargs=apply pr:7 --root /);
+  });
+});
+
 describe("trusted workflow text", () => {
   const text = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
 
@@ -834,15 +896,12 @@ describe("trusted workflow text", () => {
 
   it("pins every action to a full commit", () => {
     const uses = text.match(/uses: \S+/g);
-    assert.equal(uses.length, 3);
+    assert.equal(uses.length, 4);
     for (const line of uses) assert.match(line, /@[0-9a-f]{40}$/);
   });
 
   it("holds its credentials on the provisioning step in a main-only environment", () => {
-    assert.deepEqual(text.match(/secrets\.[A-Z_]+/g), [
-      "secrets.NEON_PREVIEW_API_KEY",
-      "secrets.VERCEL_PREVIEW_TOKEN",
-    ]);
+    assert.deepEqual(text.match(/secrets\.[A-Z_]+/g), ["secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN"]);
     assert.match(text, /environment: preview-provision\n/);
     assert.match(text, /github\.ref == 'refs\/heads\/main'/);
     assert.match(text, /runs-on: ubuntu-latest\n/);
