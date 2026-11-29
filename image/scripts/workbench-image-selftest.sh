@@ -56,6 +56,11 @@ grep -q '"TOOLS_REFRESH": "${localEnv:TOOLS_REFRESH}"' "$MICHELIN/image/assets/i
   && grep -q '^ && echo "$sum  /usr/local/bin/skills-manager-cli" | sha256sum -c - \\$' "$dockerfile" \
   && pass "the image installs skills-manager-cli with a pinned checksum for each architecture" \
   || fail "the skills-manager-cli install has no pinned checksum for each architecture"
+[ "$(grep -cE '^ +(amd64|arm64)\) asset=linux_(amd64|arm64) sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
+  && grep -q '^ && echo "$sum  /tmp/tailcat.tar.gz" | sha256sum -c - \\$' "$dockerfile" \
+  && grep -q '^ && test "$(tailcat version)" = "v$TAILCAT_VERSION"$' "$dockerfile" \
+  && pass "the image installs tailcat with a pinned checksum for each architecture, and the build checks its version" \
+  || fail "the tailcat install has no pinned checksum for each architecture, or the build does not check its version"
 [ "$(grep -cE '^ +(amd64|arm64)\) system=(x86_64|aarch64)-linux sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
   && grep -q '^ && echo "$sum  /opt/digio/nix/nix.tar.xz" | sha256sum -c - \\$' "$dockerfile" \
   && [ "$(grep -A1 -x 'USER ${USERNAME}' "$dockerfile" | tail -n 1)" = 'RUN nix-setup.sh' ] \
@@ -137,6 +142,16 @@ printf 'RUN %s\n' "$cli_download" >> "$tmp/fx/Dockerfile"
 out="$(lint "$tmp/fx/good.tsv")"; code=$?
 [ "$code" = 1 ] && grep -q "Dockerfile:7: installs a tool outside tools.sh: curl -fsSL -o /usr/local/bin/skills-manager-cli .* with no sha256sum -c$" <<<"$out" \
   && pass "a skills-manager-cli download with no checksum is red" || fail "skills-manager-cli with no checksum: exit $code $out"
+cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
+tailcat_download='curl -fsSL -o /tmp/tailcat.tar.gz "https://github.com/tailscale/tailcat/releases/download/v$TAILCAT_VERSION/tailcat_${TAILCAT_VERSION}_$asset.tar.gz"'
+printf 'RUN %s && echo "$sum  /tmp/tailcat.tar.gz" | sha256sum -c -\n' "$tailcat_download" >> "$tmp/fx/Dockerfile"
+out="$(lint "$tmp/fx/good.tsv")"; code=$?
+[ "$code" = 0 ] && pass "the tailcat download with a checksum is allowed" || fail "tailcat download: exit $code $out"
+cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
+printf 'RUN %s\n' "$tailcat_download" >> "$tmp/fx/Dockerfile"
+out="$(lint "$tmp/fx/good.tsv")"; code=$?
+[ "$code" = 1 ] && grep -q "Dockerfile:7: installs a tool outside tools.sh: curl -fsSL -o /tmp/tailcat.tar.gz .* with no sha256sum -c$" <<<"$out" \
+  && pass "a tailcat download with no checksum is red" || fail "tailcat with no checksum: exit $code $out"
 cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
 nix_download='curl -fsSL -o /opt/digio/nix/nix.tar.xz "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-$system.tar.xz"'
 printf 'RUN %s && echo "$sum  /opt/digio/nix/nix.tar.xz" | sha256sum -c -\n' "$nix_download" >> "$tmp/fx/Dockerfile"

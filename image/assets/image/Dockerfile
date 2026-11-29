@@ -22,6 +22,21 @@ RUN case "$(dpkg --print-architecture)" in \
  && echo "$sum  /usr/local/bin/skills-manager-cli" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/skills-manager-cli
 
+# tailcat links two machines that share no tailnet, and the two ends of a link need the same version. tools.tsv takes
+# only latest, and this release is pinned with the checksum of each architecture's archive, so the install is here. The
+# pin is the same as on each machine (digio-nz/digio-machines base/pkgs/tailcat.nix).
+ARG TAILCAT_VERSION=0.8.0
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) asset=linux_amd64 sum=46a243659c28249f42702ecad4af136a388d5c8f7a77a7eaaa77f98495d5ba61 ;; \
+      arm64) asset=linux_arm64 sum=15146751ae42730c93fa13ebf609c462c8d167bcfda0b67f8f9c337eb4981e99 ;; \
+      *) echo "tailcat: no pinned release for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/tailcat.tar.gz "https://github.com/tailscale/tailcat/releases/download/v$TAILCAT_VERSION/tailcat_${TAILCAT_VERSION}_$asset.tar.gz" \
+ && echo "$sum  /tmp/tailcat.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/tailcat.tar.gz -C /usr/local/bin --no-same-owner tailcat \
+ && rm /tmp/tailcat.tar.gz \
+ && test "$(tailcat version)" = "v$TAILCAT_VERSION"
+
 # nix checks a flake, such as the machines of digio-nz/digio-machines. tools.tsv takes only latest, and this release is
 # pinned with the checksum of each architecture's tarball, so the install is here. The tarball stays in the image:
 # nix-setup.sh installs it for the user below, and again at a start into a volume at /nix that does not hold it.
