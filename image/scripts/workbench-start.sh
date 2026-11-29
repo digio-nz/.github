@@ -45,5 +45,6 @@ fi
     && bash "$scripts/image/scripts/post-start.sh"
   echo "start: exit $?"
 } > "$state/start.log" 2>&1 &
-[ "$#" -gt 0 ] || set -- t3 --no-browser --host 0.0.0.0 --port 3773
+# T3 starts in /workspaces, and with no flag it makes a project of that folder at each start.
+[ "$#" -gt 0 ] || set -- t3 --no-browser --host 0.0.0.0 --port 3773 --auto-bootstrap-project-from-cwd=false
 exec "$@"

@@ -440,6 +440,13 @@ cmd_start "$h"
 grep -Fxq "git clone -q https://github.com/digio-nz/.github.git $h/.digio/github" "$CALLS" || fail "workbench-start.sh did not clone digio-nz/.github into a fresh home: $(cat "$CALLS")"
 grep -q '^start: exit [1-9]' "$h/.local/state/digio-workbench/start.log" || fail "workbench-start.sh hid a start-up with no start-up scripts"
 grep -Fxq "command 1" "$h/order" || fail "workbench-start.sh did not start its command when the start-up failed"
+# With no command, it starts T3, and T3 makes no project of the folder that it starts in.
+h="$TEST_DIR/cmd-t3"; mkdir -p "$h/bin"
+printf '#!/usr/bin/env bash\necho "t3 $*" >> "$HOME/order"\n' > "$h/bin/t3"; chmod +x "$h/bin/t3"
+HOME="$h" PATH="$h/bin:$PATH" bash "$DIR/workbench-start.sh" || fail "workbench-start.sh did not start T3"
+grep -Fxq "t3 --no-browser --host 0.0.0.0 --port 3773 --auto-bootstrap-project-from-cwd=false" "$h/order" \
+  || fail "workbench-start.sh started T3 with a project for its folder: $(cat "$h/order")"
+for _ in $(seq 50); do grep -q '^start: exit' "$h/.local/state/digio-workbench/start.log" 2>/dev/null && break; sleep 0.1; done
 # With a service account, a failed test run of op is retried; after 3 failures the start goes on and leaves the FAIL line.
 op_start() { # <home> <failed test runs>: run workbench-start.sh on a home that cmd_start has set up; waits for its log
   local h="$1" log="$1/.local/state/digio-workbench/start.log"
