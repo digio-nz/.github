@@ -36,8 +36,8 @@ Closes #
 
 ## Findings not fixed
 
-<!-- Target: about 3 lines. Defects observed and left. Fix on sight when one line here explains it and it needs
-     no test strategy of its own; otherwise it lands here, one line each:
+<!-- Target: about 3 lines. Defects that you saw and left, because the fix takes the work away from the task.
+     Fix the others in this PR. One line each:
      - <repo>:<path>:<line> — <defect> — #<n>
      Write "no issue" in place of #<n> when no issue tracks it. Another repo's finding names that repo.
      Delete this section when empty. -->
