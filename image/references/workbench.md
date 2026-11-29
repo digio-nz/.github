@@ -10,7 +10,7 @@ GitHub Codespaces, VS Code, Cursor, T3 Code and the devcontainer CLI all read th
 
 | Host | Engine | When |
 | --- | --- | --- |
-| Ubuntu (msi) | Docker Engine, from dotfiles `fleet/workbench` | always on: the T3 workbench |
+| NixOS (msi) | Docker Engine, from a systemd unit of digio-nz/digio-machines | always on: the T3 workbench |
 | Mac | OrbStack or Docker Desktop | by hand only; the Macs are not agent environments |
 | GitHub Codespaces | GitHub's VM | away from the desk, or for a clean instance |
 | Vercel Sandbox | Vercel's microVM, from the `linux/amd64` copy in VCR | each worker job |
@@ -164,7 +164,7 @@ A worker sandbox has no `/workspaces`, so it uses the same `$HOME/.digio/micheli
 
 The image's set-up scripts and the sandbox bootstrap set it to `~/.digio/michelin`.
 Nothing sets it on a fleet machine, so each script uses its own default.
-There, dotfiles keeps the clone at `~/.digio/michelin`.
+There, digio-nz/digio-machines keeps the clone at `~/.digio/michelin`.
 
 ## Codespaces facts
 
