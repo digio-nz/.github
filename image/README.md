@@ -11,6 +11,7 @@ A tool that is older than its channel fails the check, because a new build fixes
 An upstream release that the channel does not have yet does not fail the check.
 
 PyYAML (`python3-yaml`) is a base package of the Dockerfile, not a row, because it is a library with no command to probe.
+libEGL (`libegl1`) is a base package for the same reason. The NVIDIA Vulkan driver loads it, and a Linux host can pass that driver into the container.
 
 The `postgresql` row installs the Postgres server and client from the PGDG apt repository, because Ubuntu 24.04 ships an older major than Neon runs.
 `tools.sh` compares the fingerprint of the signing key with its pinned fingerprint before it adds the repository.

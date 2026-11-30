@@ -195,6 +195,7 @@ There, digio-nz/digio-machines keeps the clone at `~/.digio/michelin`.
 
 Docker on macOS cannot pass the GPU into a container.
 So a local model runs natively on the host, and the container reaches it over the host network.
+A Linux host can pass an NVIDIA GPU into the container. The host gives the driver, and the image gives the libEGL that the Vulkan part of the driver loads.
 In a Codespace the model is also an endpoint somewhere else.
 The model endpoint is configuration, never baked into the image.
 CPU-heavy work runs inside the container at near native speed.

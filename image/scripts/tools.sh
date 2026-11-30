@@ -26,7 +26,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # The packages that the Dockerfile installs itself, before tools.sh: no person runs them, so they are not tools.
-BASE_PACKAGES="ca-certificates build-essential gnupg python3-pip python3-venv python3-yaml"
+BASE_PACKAGES="ca-certificates build-essential gnupg libegl1 python3-pip python3-venv python3-yaml"
 SOURCES="apt nodesource npm installer gh-release feature"
 INSTALL_ORDER="apt nodesource npm installer gh-release"
 
