@@ -65,7 +65,7 @@ A Codespace on digio-nz/.github runs them from its own checkout.
 digio-michelin's devcontainer config and the image's `CMD` run them from a digio-nz/.github checkout at `~/.digio/github`, which each start pulls.
 
 - The dev container runs `scripts/post-create.sh` once after it creates the container.
-  It clones digio-michelin to `~/.digio/michelin` and runs `git-hooks.sh`.
+  It clones digio-michelin to `~/.digio/michelin` if missing and runs `git-hooks.sh`.
   It sets up npm auth with `npm-auth.sh` and `node-auth-token.sh`, the same scripts a physical machine runs.
   Where `DIGIO_HISTORY_DATABASE_URL` is unset, it writes `DATABASE_URL` to `~/devs/digio-history/.env.local` from `op://workbench/DIGIO_HISTORY_DATABASE_URL/credential`, once, if that file is missing. It prints a `WARN:` line when `op` cannot read the value.
 - A workbench with the file `~/.config/digio/op-workbench` has a 1Password service account. `workbench-start.sh` runs itself once more inside `op run` with `/opt/digio/workbench-op.env`, a file of names and references. The start scripts, T3 and each agent then have each value in their environment, and no value is in a file. `op run` hides a value that a process prints whole. When 3 tries of 45 seconds each fail, T3 starts with no values, and `post-start.sh` ends with a `FAIL: workbench:` line. A shell that T3 did not start reads `GH_TOKEN` and the packages token from the vault through `node-auth-token.sh`. A Codespace has no such file and keeps its own sign-in.
@@ -81,8 +81,10 @@ digio-michelin's devcontainer config and the image's `CMD` run them from a digio
   If no Git identity is set, it sets `digbycampbell` with `96467498+digbycampbell@users.noreply.github.com`.
   It pulls digio-michelin and clones or pulls `~/.digio/skills`.
 
-  It prints a `WARN:` line when `~/.digio/michelin` has local changes or is behind `origin/main`.
-  A warning does not fail the start.
+  An existing content clone must be clean and on `main`.
+  Otherwise the script prints `FAIL:` with its path and the reason.
+  It skips that clone's pull and installers, runs the other start steps, and exits 1.
+  A Michelin checkout behind `origin/main` after the pull also gets a `WARN:` line.
   A missing Michelin clone prints `FAIL:` and fails the start.
 
   It calls `lib/install-skills.sh apply factory` from the installed skills clone.
@@ -157,7 +159,7 @@ ESLint holds the standard rules of the language and the framework.
 | --- | --- | --- |
 | A repo you edit | `~/devs/<repo>`, which is `/workspaces/devs/<repo>` | A rebuild keeps it, and the path matches the machines. |
 | The Codespace's own repo, digio-michelin | `/workspaces/digio-michelin`, linked as `~/devs/digio-michelin` | Codespaces clones it there, and VS Code opens it. |
-| The factory's runtime copy of digio-michelin | `~/.digio/michelin` | Create clones it again. Start pulls it with `--ff-only`, so an edit there stops the pull. |
+| The factory's runtime copy of digio-michelin | `~/.digio/michelin` | Create clones it if missing. Start checks the branch and working tree before pulling. |
 | The installed skills | `~/.digio/skills`, in the home | Start clones or pulls it, then links the skills of the `factory` preset from it. Do not edit it. |
 | The working clone of digio-skills | `~/devs/digio-skills` | A repo you edit. No start-up script reads it. |
 
@@ -189,7 +191,7 @@ There, digio-nz/digio-machines keeps the clone at `~/.digio/michelin`.
 - Moving work to a machine is git: commit, push, pull.
 - There is no GUI browser inside.
   Agents use headless Playwright; people use their local browser on a forwarded port.
-- The build publishes the image in advance, so a Codespace runs only `post-create.sh`. There is no Codespaces prebuild.
+- A Codespace pulls the published image. There is no Codespaces prebuild.
 
 ## Local models and heavy work
 

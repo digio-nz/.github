@@ -308,6 +308,22 @@ init_content_checkout() {
   "$REAL_GIT" -C "$repo" branch -q --set-upstream-to=origin/main
 }
 
+home="$(fixture_home post-create-dirty-topic)"
+checkout="$home/.digio/michelin"
+init_content_checkout "$checkout"
+"$REAL_GIT" -C "$checkout" switch -qc topic --track origin/main
+before="$("$REAL_GIT" -C "$checkout" rev-parse HEAD)"
+ahead="$("$REAL_GIT" -C "$checkout" -c user.name=Fixture -c user.email=fixture@example.invalid \
+  commit-tree 'HEAD^{tree}' -p "$before" -m advance)"
+"$REAL_GIT" -C "$checkout" -c core.hooksPath=/dev/null push -q origin "$ahead:refs/heads/main"
+printf '# local edit\n' >> "$checkout/scripts/install-briefs.sh"
+: > "$CALLS"
+HOME="$home" REAL_CONTENT_GIT=1 bash "$TEST_DIR/devcontainer/post-create.sh" > "$TEST_DIR/out" 2>&1 \
+  || fail "post-create did not leave the dirty topic to post-start: $(cat "$TEST_DIR/out")"
+[ "$("$REAL_GIT" -C "$checkout" rev-parse HEAD)" = "$before" ] || fail "post-create advanced the dirty topic branch"
+! grep -Fq "git -C $checkout pull" "$CALLS" || fail "post-create pulled an existing checkout"
+grep -Fxq "# local edit" "$checkout/scripts/install-briefs.sh" || fail "post-create lost a local edit"
+
 for clone in michelin skills; do
   for state in branch detached tracked untracked; do
     home="$(fixture_home "content-$clone-$state")"
@@ -336,6 +352,8 @@ for clone in michelin skills; do
     fi
     grep -Fq "FAIL: digio-$clone: $checkout $reason" "$TEST_DIR/out" \
       || fail "post-start did not name $clone and state $state: $(cat "$TEST_DIR/out")"
+    grep -Fq 'Make the change in ~/devs through a PR, then reset this clone to origin/main.' "$TEST_DIR/out" \
+      || fail "post-start gave no recovery steps for $clone in state $state"
     ! grep -Fq "git -C $checkout pull" "$CALLS" || fail "post-start pulled $clone in state $state"
     if [ "$clone" = michelin ]; then
       ! grep -q '^install-briefs.sh ' "$CALLS" || fail "post-start installed briefs from $state Michelin"

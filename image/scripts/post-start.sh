@@ -109,7 +109,7 @@ content_checkout_ready() {
   else
     return 0
   fi
-  echo "FAIL: $name: $checkout $reason. Skipped pull and installation." >&2
+  echo "FAIL: $name: $checkout $reason. Skipped pull and installation. Make the change in ~/devs through a PR, then reset this clone to origin/main." >&2
   return 1
 }
 
