@@ -1,8 +1,9 @@
 # The organisation's version of each tool, for every product, the workbench image and the machines.
-# node is a major, because Vercel and nixpkgs give one release of each major. Each other row is an exact version.
-# tool	version
-node	26
-playwright	1.65.1
-next	16.4.6
-react	19.3.1
-typescript	7.0.2
+# node is a major, because Vercel and nixpkgs give one release of each major. Each other row is an exact version,
+# and packages are the npm packages that take that version.
+# tool	version	packages
+node	26	-
+playwright	1.65.1	playwright @playwright/test playwright-core
+next	16.4.6	next eslint-config-next @next/*
+react	19.3.1	react react-dom
+typescript	7.0.2	typescript
