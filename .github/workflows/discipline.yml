@@ -89,7 +89,7 @@ jobs:
         id: node-major
         continue-on-error: true
         if: ${{ !cancelled() && steps.range.outcome == 'success' }}
-        uses: digio-nz/.github/.github/actions/discipline/node-major@d761c47c4f6c6de39c644cdebfad324c79534c26
+        uses: digio-nz/.github/.github/actions/discipline/node-major@86c723cee3cfee8f00945ebf8e66a9679f81b2aa
       - name: Workflows parse and lint clean
         id: actionlint
         continue-on-error: true
