@@ -34,12 +34,25 @@ for tool in node pnpm gh npm; do
   chmod +x "$TEST_DIR/bin/$tool"
 done
 printf '#!/usr/bin/env bash\necho "npm $*" >> "$CALLS"\n' > "$TEST_DIR/bin/npm"
+cat > "$TEST_DIR/bin/cp" <<'STUB'
+#!/usr/bin/env bash
+if [ -n "${WATCH_HELPER_COPY:-}" ] && [ "${1##*/}" = node-auth-token.sh ]; then
+  printf 'helper_version=partial\n' > "$2"
+  BASH_ENV="$HOME/.digio/node-auth-token.sh" bash -c 'printf "%s\n" "${helper_version:-missing}"' > "$HOME/helper-during-copy"
+  [ -z "${FAIL_HELPER_COPY:-}" ] || exit 1
+fi
+exec "$REAL_CP" "$@"
+STUB
+export REAL_CP REAL_GIT
+REAL_CP="$(command -v cp)"
+REAL_GIT="$(command -v git)"
 cat > "$TEST_DIR/bin/git" <<'STUB'
 #!/usr/bin/env bash
 echo "git $*" >> "$CALLS"
+if [ -n "${REAL_CONTENT_GIT:-}" ] && [ "${1:-}" = -C ]; then exec "$REAL_GIT" "$@"; fi
 case "$*" in
   "config --global user.name"|"config --global user.email") [ -n "${GIT_IDENTITY:-}" ] || exit 1; echo "$GIT_IDENTITY" ;;
-  *" status --porcelain") [ -z "${GIT_STATUS:-}" ] || echo "$GIT_STATUS" ;;
+  *" branch --show-current") echo main ;;
   *" rev-list --count HEAD..origin/main") echo "${GIT_BEHIND:-0}" ;;
   "config --system --type=path --get core.hooksPath") [ -n "$GIT_SYSTEM_HOOKS" ] || exit 1; echo "$GIT_SYSTEM_HOOKS" ;;
   "config --global --type=path --get core.hooksPath") [ -n "${GIT_GLOBAL_HOOKS:-}" ] || exit 1; echo "$GIT_GLOBAL_HOOKS" ;;
@@ -106,7 +119,7 @@ chmod +x "$TEST_DIR/bin/nix-setup.sh"
 export PATH="$TEST_DIR/bin:$PATH" CALLS="$TEST_DIR/calls" CLONE_SOURCE="$TEST_DIR/skills-template"
 # A workbench shell inherits these from its own start.
 unset OP_SERVICE_ACCOUNT_TOKEN WORKBENCH_OP_ENV_LOADED
-unset DIGIO_SKILLS_ROOT CLAUDE_CONFIG_DIR CODESPACES CODESPACE_VSCODE_FOLDER DIGIO_HISTORY_DATABASE_URL DIGIO_HISTORY_ENV GIT_IDENTITY GIT_STATUS GIT_BEHIND GIT_GLOBAL_HOOKS
+unset DIGIO_SKILLS_ROOT CLAUDE_CONFIG_DIR CODESPACES CODESPACE_VSCODE_FOLDER DIGIO_HISTORY_DATABASE_URL DIGIO_HISTORY_ENV GIT_IDENTITY GIT_BEHIND GIT_GLOBAL_HOOKS
 # The image names its baked hooks in the system gitconfig; a case that wants none passes an empty value.
 export GIT_SYSTEM_HOOKS="$HOOKS/shims"
 # A Codespace or workbench running this test has a real /workspaces; a case that wants one passes its own.
@@ -170,7 +183,7 @@ grep -Fq "WARN: session export: op cannot read op://workbench/DIGIO_HISTORY_DATA
 home="$(fixture_home post-start-clone)"
 HOME="$home" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 \
   || fail "post-start failed after a fresh clone: $(cat "$TEST_DIR/out")"
-grep -Fq "git clone -q https://github.com/digio-nz/digio-skills.git $home/.digio/skills" "$CALLS" \
+grep -Fq "git clone -q --branch main https://github.com/digio-nz/digio-skills.git $home/.digio/skills" "$CALLS" \
   || fail "post-start did not clone digio-skills into ~/.digio/skills: $(cat "$CALLS")"
 [ ! -e "$home/devs/digio-skills" ] || fail "post-start made a working clone in ~/devs"
 if [ "$(grep -c '^install-briefs.sh ' "$CALLS")" != 1 ] || ! grep -Fxq 'install-briefs.sh apply --quiet' "$CALLS"; then
@@ -198,13 +211,36 @@ fi
 grep -Fq "WARN: session export: no DIGIO_HISTORY_DATABASE_URL secret and no $home/devs/digio-history/.env.local" "$TEST_DIR/out" \
   || fail "post-start did not warn that session exports have no store: $(cat "$TEST_DIR/out")"
 
+for copy in success failure; do
+  home="$(fixture_home "helper-copy-$copy")"
+  helper="$home/.digio/node-auth-token.sh"
+  printf 'helper_version=old\n' > "$helper"
+  status=0
+  fail_copy=
+  if [ "$copy" = failure ]; then fail_copy=1; fi
+  HOME="$home" WATCH_HELPER_COPY=1 FAIL_HELPER_COPY="$fail_copy" \
+    bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || status=$?
+  [ "$(cat "$home/helper-during-copy")" = old ] || fail "a shell read an incomplete token helper during $copy"
+  if [ "$copy" = success ]; then
+    if [ "$status" != 0 ] || ! cmp -s "$DIR/node-auth-token.sh" "$helper"; then
+      fail "post-start did not publish the copied helper"
+    fi
+  else
+    if [ "$status" != 1 ] || ! grep -Fq "FAIL: npm auth: cannot write $helper" "$TEST_DIR/out" \
+      || ! grep -Fxq 'helper_version=old' "$helper"; then
+      fail "post-start did not retain the helper and report a failed copy"
+    fi
+  fi
+  [ -z "$(find "$home/.digio" -name 'node-auth-token.sh.*')" ] || fail "post-start left a temporary helper after $copy"
+done
+
 : > "$CALLS"
 home="$(fixture_home post-start-pull)"
 cp -R "$TEST_DIR/skills-template" "$home/.digio/skills"
 mkdir -p "$home/.digio/skills/.git"
 HOME="$home" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 \
   || fail "post-start failed with an existing checkout: $(cat "$TEST_DIR/out")"
-if ! { grep -Fxq "git -C $home/.digio/skills pull -q --ff-only" "$CALLS" && ! grep -q '^git clone' "$CALLS"; }; then
+if ! { grep -Fxq "git -C $home/.digio/skills pull -q --ff-only origin main" "$CALLS" && ! grep -q '^git clone' "$CALLS"; }; then
   fail "post-start did not pull the existing skills checkout: $(cat "$CALLS")"
 fi
 
@@ -244,11 +280,64 @@ HOME="$home" GIT_IDENTITY=someone \
 ! grep -Eq '^git config --global user\.(name|email) ' "$CALLS" || fail "post-start replaced an existing git identity: $(cat "$CALLS")"
 ! grep -q 'WARN: session export' "$TEST_DIR/out" || fail "post-start warned about session export with a history file: $(cat "$TEST_DIR/out")"
 
-home="$(fixture_home brief-drift)"
-HOME="$home" GIT_STATUS=' M briefs/AGENTS.md' GIT_BEHIND=3 \
-  bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || fail "post-start failed on a drifted brief checkout; it warns only: $(cat "$TEST_DIR/out")"
-grep -Fq "WARN: briefs: $home/.digio/michelin has local changes" "$TEST_DIR/out" || fail "post-start did not warn about local brief changes: $(cat "$TEST_DIR/out")"
+home="$(fixture_home briefs-behind)"
+HOME="$home" GIT_BEHIND=3 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 \
+  || fail "post-start failed on a brief checkout behind main: $(cat "$TEST_DIR/out")"
 grep -Fq "WARN: briefs: $home/.digio/michelin is 3 commits behind origin/main" "$TEST_DIR/out" || fail "post-start did not warn that the briefs are behind: $(cat "$TEST_DIR/out")"
+
+init_content_checkout() {
+  local repo="$1"
+  rmdir "$repo/.git"
+  "$REAL_GIT" init -q -b main "$repo"
+  "$REAL_GIT" -C "$repo" add .
+  "$REAL_GIT" -C "$repo" -c core.hooksPath=/dev/null -c commit.gpgsign=false \
+    -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
+  "$REAL_GIT" clone -q --bare "$repo" "$repo-origin.git"
+  "$REAL_GIT" -C "$repo" remote add origin "$repo-origin.git"
+  "$REAL_GIT" -C "$repo" fetch -q origin
+  "$REAL_GIT" -C "$repo" branch -q --set-upstream-to=origin/main
+}
+
+for clone in michelin skills; do
+  for state in branch detached tracked untracked; do
+    home="$(fixture_home "content-$clone-$state")"
+    cp -R "$TEST_DIR/skills-template" "$home/.digio/skills"
+    mkdir "$home/.digio/skills/.git"
+    init_content_checkout "$home/.digio/michelin"
+    init_content_checkout "$home/.digio/skills"
+    checkout="$home/.digio/$clone"
+    case "$state" in
+      branch) "$REAL_GIT" -C "$checkout" switch -qc topic --track origin/main; reason='is on branch topic' ;;
+      detached) "$REAL_GIT" -C "$checkout" switch -q --detach; reason='has a detached HEAD' ;;
+      tracked)
+        tracked="$("$REAL_GIT" -C "$checkout" ls-files | sed -n '1p')"
+        printf '# local edit\n' >> "$checkout/$tracked"
+        reason='has local changes'
+        ;;
+      untracked)
+        "$REAL_GIT" -C "$checkout" config status.showUntrackedFiles no
+        touch "$checkout/local"
+        reason='has local changes'
+        ;;
+    esac
+    : > "$CALLS"
+    if HOME="$home" REAL_CONTENT_GIT=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
+      fail "post-start accepted $clone in state $state"
+    fi
+    grep -Fq "FAIL: digio-$clone: $checkout $reason" "$TEST_DIR/out" \
+      || fail "post-start did not name $clone and state $state: $(cat "$TEST_DIR/out")"
+    ! grep -Fq "git -C $checkout pull" "$CALLS" || fail "post-start pulled $clone in state $state"
+    if [ "$clone" = michelin ]; then
+      ! grep -q '^install-briefs.sh ' "$CALLS" || fail "post-start installed briefs from $state Michelin"
+      grep -Fq "install-skills $home/.digio/skills apply factory" "$CALLS" || fail "post-start skipped clean skills"
+    else
+      ! grep -Eq '^(install-skills|session-close.sh|session-export-sweep.sh) ' "$CALLS" \
+        || fail "post-start ran skills steps from a $state checkout"
+      grep -Fxq 'install-briefs.sh apply --quiet' "$CALLS" || fail "post-start skipped clean briefs"
+    fi
+    grep -Fxq 'codex-egm.sh' "$CALLS" || fail "post-start skipped the remaining startup step"
+  done
+done
 
 # A home from an older image: each start removes the global hooksPath in the Michelin clone, and fails with no hook in effect.
 : > "$CALLS"
@@ -407,7 +496,7 @@ CODESPACES=true CODESPACE_VSCODE_FOLDER="$ws/digio-michelin" start_with_workspac
 [ "$(cat "$home/devs/digio-notes/uncommitted.txt" 2>/dev/null)" = work ] || fail "the rebuild lost work in ~/devs"
 [ "$(readlink "$ws/devs/digio-michelin")" = "$ws/digio-michelin" ] || fail "the rebuild lost the link to the codespace's own repo"
 [ "$(cat "$home/.codex/auth.json" 2>/dev/null)" = login ] || fail "the rebuild lost the Codex login"
-grep -Fq "git clone -q https://github.com/digio-nz/digio-skills.git $home/.digio/skills" "$CALLS" \
+grep -Fq "git clone -q --branch main https://github.com/digio-nz/digio-skills.git $home/.digio/skills" "$CALLS" \
   || fail "after the rebuild post-start did not clone digio-skills into the new home: $(cat "$CALLS")"
 
 # The image's CMD, where no dev container tool runs the slots: post-create.sh, then post-start.sh, in the background, then the command.
@@ -470,4 +559,4 @@ grep -Fxq 'CMD ["/usr/local/bin/workbench-start.sh"]' "$DIR/../assets/image/Dock
 grep -Fq '"BASH_ENV": "/home/vscode/.digio/node-auth-token.sh"' "$DIR/../../.devcontainer/devcontainer.json" \
   || fail "devcontainer.json BASH_ENV no longer matches workbench-start.sh"
 
-echo "workbench start self-test passed: the image CMD runs the dev container start-up, then T3, retries the 1Password load 3 times, the start scripts check the git hooks and remove a stale global hooksPath, post-start sets the hidden-email git identity and warns on drifted briefs, post-create writes the session-export store from 1Password or warns, a rebuild keeps ~/devs and the logins, post-start links ~/devs to the workspace devs folder, keeps Codespace logins on the kept disk, routes Codespace git over HTTPS, links the factory skills, removes what SkillPort left, leaves the HumanLayer daemon stopped and fails loudly"
+echo "workbench start self-test passed: the image CMD runs the dev container start-up, then T3, retries the 1Password load 3 times, the start scripts check the git hooks and remove a stale global hooksPath, post-start sets the hidden-email git identity and guards the content checkouts and token helper, post-create writes the session-export store from 1Password or warns, a rebuild keeps ~/devs and the logins, post-start links ~/devs to the workspace devs folder, keeps Codespace logins on the kept disk, routes Codespace git over HTTPS, links the factory skills, removes what SkillPort left, leaves the HumanLayer daemon stopped and fails loudly"
