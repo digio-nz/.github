@@ -80,10 +80,9 @@ node_major="$(awk -F'\t' '$1 == "node" { print $2 }' "$DIR/../references/version
 
 python3 -I -c 'import yaml' || fail "the system python3 has no PyYAML"
 
-# A product that pins another Playwright adds its browser build to this folder with npx playwright install.
 browsers="${PLAYWRIGHT_BROWSERS_PATH:-}"
 { [ -d "$browsers" ] && [ -w "$browsers" ] && [ -z "$(find "$browsers" ! -writable -print -quit)" ]; } \
-  || fail "$(id -un) cannot write each file of PLAYWRIGHT_BROWSERS_PATH '${browsers}', so a product cannot add its browser build"
+  || fail "$(id -un) cannot write each file of PLAYWRIGHT_BROWSERS_PATH '${browsers}'"
 node -e 'require(process.argv[1]).chromium.launch().then((b) => b.close())' "$(dirname "$(readlink -f "$(command -v playwright)")")" \
   || fail "the image's playwright cannot launch its chromium from $browsers"
 echo "playwright: $(id -un) can write $browsers, and the image's chromium launches"

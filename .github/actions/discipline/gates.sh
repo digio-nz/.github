@@ -30,7 +30,7 @@
 #     repair stays possible with a stated reason. The reason names WHO
 #     licensed it.
 #
-#   pr-sections <body-file> [author] [branch]
+#   pr-sections <body-file>
 #     The PR body has text under `## Why` and `## Decisions`. Template comments do not count.
 #   pr-title <title>
 #     The PR title matches the conventional-commit shape the fleet's merged
@@ -38,20 +38,6 @@
 #     lowercase type, non-empty description). A `P<n>` or `#<n>` prefix is
 #     refused. SHAPE only, never an enumerated type vocabulary a legitimate
 #     new type (`revert`, `style`, ...) could fall outside of.
-#
-# Dependabot exemptions on pr-title share `is_exempt_pr`, which recognises
-# one provenance:
-#   - a head branch starting `dependabot/` AND a PR author login of
-#     `dependabot[bot]` is a dependency-bump PR. BOTH conditions are
-#     required — a human-authored branch merely named `dependabot/...` is
-#     not exempt — because the branch name alone is attacker- or
-#     author-controlled and proves nothing on its own.
-#
-#   exempt-pr <branch> [author]
-#     Exit 0 when `is_exempt_pr` (below) says the PR is exempt, 1 when not.
-#     Not a gate: the one provenance predicate, for trusted callers outside
-#     this file (route-label preparation, review-gate.yml) so none of them
-#     re-derives it.
 #
 #   no-hand-version <base> <head>
 #     The diff changes no `"version"` in a package.json and no CHANGELOG.md.
@@ -75,10 +61,6 @@
 #     against the release's checksums file. When the latest tag cannot be
 #     read, it exits 3. A checksum mismatch exits 3.
 #
-# The gates that judge the PR's CONTENT rather than its provenance — pr-title,
-# append-only, plus the actionlint and selftest steps in discipline.yml —
-# keep running on a Dependabot PR, which can still get those wrong.
-#
 # Exit: 0 pass · 1 violation · 3 could not determine (always failing, never a
 # silent pass — an unreadable diff is the case where skipping is dangerous).
 set -uo pipefail
@@ -86,25 +68,6 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 die3() { echo "::error::$*" >&2; exit 3; }
-
-# One provenance is exempt from pr-title shape:
-# a genuine Dependabot PR (head branch starting `dependabot/` AND author login
-# `dependabot[bot]` — BOTH required, so a human branch merely named
-# `dependabot/...` still fails). pr-title exempts through this one predicate
-# rather than re-deriving the check; a gate whose content that PR could still
-# get wrong (actionlint, append-only) keeps running on it.
-is_exempt_pr() {
-  local branch="${1:-}" author="${2:-}"
-  case "$branch" in
-    dependabot/*) [ "$author" = "dependabot[bot]" ] ;;
-    *) return 1 ;;
-  esac
-}
-
-# The message a caller prints once is_exempt_pr has already said yes.
-exempt_pr_reason() {
-  echo "Dependabot PR, exempt by design."
-}
 
 cmd="${1:-}"; shift || true
 
@@ -188,11 +151,8 @@ EOF
     ;;
 
   pr-title)
-    TITLE="${1:-}"; AUTHOR="${2:-}"; BRANCH="${3:-}"
-    [ -n "$TITLE" ] || die3 "usage: gates.sh pr-title <title> [author] [branch]"
-    if is_exempt_pr "${BRANCH:-}" "${AUTHOR:-}"; then
-      echo "pr-title: $(exempt_pr_reason "${BRANCH:-}") OK."; exit 0
-    fi
+    TITLE="${1:-}"
+    [ -n "$TITLE" ] || die3 "usage: gates.sh pr-title <title>"
     title_re='^[a-z]+(\([a-zA-Z0-9._/-]+\))?!?: .+'
     if [[ "$TITLE" =~ $title_re ]]; then
       echo "pr-title: \"$TITLE\" matches the conventional-commit shape. OK."
@@ -203,11 +163,8 @@ EOF
     ;;
 
   pr-sections)
-    BODY_FILE="${1:-}"; AUTHOR="${2:-}"; BRANCH="${3:-}"
-    [ -f "$BODY_FILE" ] || die3 "usage: gates.sh pr-sections <body-file> [author] [branch]"
-    if is_exempt_pr "${BRANCH:-}" "${AUTHOR:-}"; then
-      echo "pr-sections: $(exempt_pr_reason "${BRANCH:-}") OK."; exit 0
-    fi
+    BODY_FILE="${1:-}"
+    [ -f "$BODY_FILE" ] || die3 "usage: gates.sh pr-sections <body-file>"
     missing="$(python3 - "$BODY_FILE" <<'PY'
 import re, sys
 body = open(sys.argv[1], encoding="utf-8").read().replace("\r\n", "\n")
@@ -222,15 +179,6 @@ PY
       exit 0
     fi
     echo "::error::pr-sections: the PR body needs text under these headings: $missing"
-    exit 1
-    ;;
-
-  exempt-pr)
-    [ -n "${1:-}" ] || die3 "usage: discipline-gates.sh exempt-pr <branch> [author]"
-    if is_exempt_pr "$1" "${2:-}"; then
-      echo "exempt-pr: $(exempt_pr_reason "$1")"; exit 0
-    fi
-    echo "exempt-pr: '$1' by '${2:-}' is not exempt."
     exit 1
     ;;
 
@@ -413,5 +361,5 @@ EOF
     exit 0
     ;;
 
-  *) die3 "usage: gates.sh [append-only|pr-sections|pr-title|exempt-pr|no-hand-version|migrations|no-secret|actionlint|actionlint-install] ..." ;;
+  *) die3 "usage: gates.sh [append-only|pr-sections|pr-title|no-hand-version|migrations|no-secret|actionlint|actionlint-install] ..." ;;
 esac

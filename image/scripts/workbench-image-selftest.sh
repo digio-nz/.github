@@ -539,7 +539,7 @@ out="$(BAD_SUM=1 t3_apply "$tmp/t3-bad")"; code=$?
 [ "$code" = 1 ] && grep -q "t3: $t3_asset does not match the release's SHA256SUMS" <<<"$out" && [ ! -e "$tmp/t3-bad/bin/t3" ] \
   && pass "install_t3 refuses an archive that SHA256SUMS does not list, and installs nothing" || fail "t3 bad checksum: exit $code $out"
 
-# version-lt and latest-release: the helpers dotfiles' status-output.sh calls for the machine-only tools.
+# version-lt and latest-release: the version helpers, as verbs.
 bash "$TOOLS" version-lt 1.9.2 1.10.0 && ! bash "$TOOLS" version-lt 1.10.0 1.9.2 && ! bash "$TOOLS" version-lt 1.2.3 1.2.3 \
   && bash "$TOOLS" version-lt 1.2.3-rc1 1.2.4 && pass "version-lt compares each dotted number" || fail "version-lt"
 out="$(PATH="$tmp/latest-bin:$PATH" bash "$TOOLS" latest-release moby/moby)"; code=$?
@@ -688,7 +688,7 @@ installs="$(grep -c '^install' "$tmp/npm.log")"
 [ "$code" = 0 ] && [ "$installs" = 1 ] && grep -qx "install -g --prefix $prefix --no-audit --no-fund --loglevel=error alpha-pkg@1.2.3" "$tmp/npm.log" \
   && grep -qx 'beta current 1.2.3' <<<"$out" && [ "$(grep -c '^view' "$tmp/npm.log")" = 2 ] \
   && pass "apply --sources npm with a stub npm: one install for each missing row, none for a current row, one lookup each" || fail "apply npm: exit $code $out $(cat "$tmp/npm.log")"
-# --scope all: a machine installs only the all rows, never an image row.
+# --scope all: apply installs only the all rows, never an image row.
 printf 'gamma\tgamma-command-not-here\tnpm\tgamma-pkg\tlatest\t--version\timage\n' >> "$tmp/fx/check.tsv"
 : > "$tmp/npm.log"
 out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sources npm --scope all 2>&1)"; code=$?

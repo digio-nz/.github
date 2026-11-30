@@ -177,10 +177,9 @@ export async function selectPreview(api, config, selector) {
   );
   const { ref, sha } = pr.head;
   requireThat(
-    pr.user?.login !== "dependabot[bot]" &&
-      ref !== "main" &&
+    ref !== "main" &&
       ref !== STANDING &&
-      !/^(dependabot|gh-readonly-queue|refs|heads)\//i.test(ref),
+      !/^(gh-readonly-queue|refs|heads)\//i.test(ref),
     "Ref is not an eligible PR branch",
   );
   requireThat(

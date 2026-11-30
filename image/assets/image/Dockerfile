@@ -69,9 +69,8 @@ RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources npm \
  && npm cache clean --force
 RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources installer,gh-release
 
-# The browser of the image's playwright lives in the image, so container create does no download. A product that pins
-# another Playwright adds its own build here with npx playwright install. A dev container tool can give the user
-# another uid, so each user can write the folder.
+# The browser of the image's playwright lives in the image, so container create does no download. A dev container tool
+# can give the user another uid, so each user can write the folder.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN playwright install --with-deps chromium \
  && chmod -R a+rwX /opt/playwright \
