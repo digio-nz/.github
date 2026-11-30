@@ -26,7 +26,9 @@ bash "$SCRIPT_DIR/git-hooks.sh" || failed=1
 bash "$SCRIPT_DIR/npm-auth.sh" apply >/dev/null || { echo "npm auth: cannot write ~/.npmrc" >&2; failed=1; }
 AUTH_ENV="$HOME/.digio/node-auth-token.sh"
 mkdir -p "$HOME/.digio"
-cp "$SCRIPT_DIR/node-auth-token.sh" "$AUTH_ENV" || { echo "npm auth: cannot write $AUTH_ENV" >&2; failed=1; }
+# shellcheck source=publish-node-auth-token.sh
+{ . "$SCRIPT_DIR/publish-node-auth-token.sh" && publish_node_auth_token "$SCRIPT_DIR/node-auth-token.sh" "$AUTH_ENV"; } \
+  || { echo "npm auth: cannot write $AUTH_ENV" >&2; failed=1; }
 SOURCE_MARK='# digio node-auth-token'
 # shellcheck disable=SC2016 # the profiles expand HOME when they run
 SOURCE_LINE='[ -r "$HOME/.digio/node-auth-token.sh" ] && . "$HOME/.digio/node-auth-token.sh"'

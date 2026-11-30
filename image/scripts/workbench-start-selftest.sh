@@ -18,7 +18,8 @@ fail() {
 }
 
 mkdir -p "$TEST_DIR/devcontainer"
-cp "$DIR/post-create.sh" "$DIR/post-start.sh" "$DIR/git-hooks.sh" "$DIR/npm-auth.sh" "$DIR/node-auth-token.sh" "$TEST_DIR/devcontainer/"
+cp "$DIR/post-create.sh" "$DIR/post-start.sh" "$DIR/git-hooks.sh" "$DIR/npm-auth.sh" \
+  "$DIR/node-auth-token.sh" "$DIR/publish-node-auth-token.sh" "$TEST_DIR/devcontainer/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_DIR/devcontainer/tailnet-start.sh"
 printf '#!/usr/bin/env bash\necho "session-export-sweep.sh $*" >> "$CALLS"\n[ -z "${FAIL_session_export_scheduler:-}" ]\n' \
   > "$TEST_DIR/devcontainer/session-export-sweep.sh"
@@ -211,27 +212,36 @@ fi
 grep -Fq "WARN: session export: no DIGIO_HISTORY_DATABASE_URL secret and no $home/devs/digio-history/.env.local" "$TEST_DIR/out" \
   || fail "post-start did not warn that session exports have no store: $(cat "$TEST_DIR/out")"
 
-for copy in success failure; do
-  home="$(fixture_home "helper-copy-$copy")"
+check_helper_copy() {
+  local script="$1" expected="$2" outcome="$3" home helper status=0 fail_copy=
+  home="$(fixture_home "$script-copy-$expected-$outcome")"
   helper="$home/.digio/node-auth-token.sh"
-  printf 'helper_version=old\n' > "$helper"
-  status=0
-  fail_copy=
-  if [ "$copy" = failure ]; then fail_copy=1; fi
+  if [ "$expected" = old ]; then printf 'helper_version=old\n' > "$helper"; fi
+  if [ "$outcome" = failure ]; then fail_copy=1; fi
   HOME="$home" WATCH_HELPER_COPY=1 FAIL_HELPER_COPY="$fail_copy" \
-    bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || status=$?
-  [ "$(cat "$home/helper-during-copy")" = old ] || fail "a shell read an incomplete token helper during $copy"
-  if [ "$copy" = success ]; then
+    bash "$TEST_DIR/devcontainer/$script.sh" > "$TEST_DIR/out" 2>&1 || status=$?
+  [ "$(cat "$home/helper-during-copy")" = "$expected" ] || fail "$script exposed a partial helper during $outcome"
+  if [ "$outcome" = success ]; then
     if [ "$status" != 0 ] || ! cmp -s "$DIR/node-auth-token.sh" "$helper"; then
-      fail "post-start did not publish the copied helper"
+      fail "$script did not publish the copied helper"
     fi
   else
-    if [ "$status" != 1 ] || ! grep -Fq "FAIL: npm auth: cannot write $helper" "$TEST_DIR/out" \
-      || ! grep -Fxq 'helper_version=old' "$helper"; then
-      fail "post-start did not retain the helper and report a failed copy"
+    if [ "$status" != 1 ] || ! grep -Fq "npm auth: cannot write $helper" "$TEST_DIR/out"; then
+      fail "$script did not report a failed copy"
+    fi
+    if [ "$expected" = old ]; then
+      grep -Fxq 'helper_version=old' "$helper" || fail "$script did not retain the previous helper"
+    else
+      [ ! -e "$helper" ] || fail "$script published a failed first copy"
     fi
   fi
-  [ -z "$(find "$home/.digio" -name 'node-auth-token.sh.*')" ] || fail "post-start left a temporary helper after $copy"
+  [ -z "$(find "$home/.digio" -name 'node-auth-token.sh.*')" ] || fail "$script left a temporary helper after $outcome"
+}
+
+for outcome in success failure; do
+  check_helper_copy post-create missing "$outcome"
+  check_helper_copy post-create old "$outcome"
+  check_helper_copy post-start old "$outcome"
 done
 
 : > "$CALLS"

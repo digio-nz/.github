@@ -132,15 +132,11 @@ if [ -s "$MACHINE_ID_FAIL" ]; then cat "$MACHINE_ID_FAIL" >&2; failed=1; fi
 if [ -n "${GH_TOKEN:-}" ]; then
   gh auth setup-git || { echo "FAIL: gh: cannot set gh as the credential helper of git" >&2; failed=1; }
 fi
-# Shells can source the helper while this start runs.
-refresh_auth_helper() (
-  local helper="$HOME/.digio/node-auth-token.sh" temporary
-  temporary="$(mktemp "$helper.XXXXXX")" || return 1
-  trap 'rm -f -- "$temporary"' EXIT
-  cp "$SCRIPT_DIR/node-auth-token.sh" "$temporary" && [ ! -d "$helper" ] && mv -f "$temporary" "$helper"
-)
 if [ -d "$HOME/.digio" ]; then
-  refresh_auth_helper || { echo "FAIL: npm auth: cannot write $HOME/.digio/node-auth-token.sh" >&2; failed=1; }
+  AUTH_ENV="$HOME/.digio/node-auth-token.sh"
+  # shellcheck source=publish-node-auth-token.sh
+  { . "$SCRIPT_DIR/publish-node-auth-token.sh" && publish_node_auth_token "$SCRIPT_DIR/node-auth-token.sh" "$AUTH_ENV"; } \
+    || { echo "FAIL: npm auth: cannot write $AUTH_ENV" >&2; failed=1; }
 fi
 
 briefs_ready=0
