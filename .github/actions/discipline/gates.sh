@@ -70,7 +70,8 @@
 #     The repo in the dir, the working directory by default, declares the
 #     organisation's Node major and no other: `.nvmrc`, `engines.node` in each
 #     package.json, each `node-version` of setup-node in a workflow or action,
-#     and each `FROM node:` of a Dockerfile. A repo with a package.json needs a
+#     each `FROM node:` of a Dockerfile, and each Vercel runtime `nodejs<n>.x`
+#     in a tracked file. A repo with a package.json needs a
 #     `.nvmrc`. Each finding names the repo, the file, its version and the
 #     major. The action reads the major from image/references/node-major on
 #     the main branch of digio-nz/.github.
@@ -424,6 +425,12 @@ EOF
       done < <(grep -noiE '^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?node([:@][^[:space:]]*)?([[:space:]]|$)' "$f" \
         | sed -E 's/^([0-9]+):[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?([^[:space:]]+).*/\1:\3/' || true)
     done < <(grep -iE '(^|/)([^/]*\.)?dockerfile(\.[^/]*)?$' <<<"$files" || true)
+
+    # A Vercel Function runtime, as a Build Output API .vc-config.json names it.
+    while IFS=: read -r f n runtime; do
+      [ "$runtime" = "nodejs$MAJOR.x" ] || note "$f:$n names the runtime $runtime"
+    done < <(grep -vE '(^|/)(node_modules/|package-lock\.json$|pnpm-lock\.yaml$|yarn\.lock$)' <<<"$files" \
+      | tr '\n' '\0' | xargs -0 grep -noIE 'nodejs[0-9]+\.x' 2>/dev/null || true)
 
     if [ -z "$violations" ]; then
       echo "node-major: $repo declares Node $MAJOR, the organisation's major. OK."

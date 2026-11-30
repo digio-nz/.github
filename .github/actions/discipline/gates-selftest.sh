@@ -344,7 +344,7 @@ nm="$work/node-major"
 # nm_case <want-exit> <label> <file> <content>: a repo that declares Node 26 everywhere, with one file changed.
 nm_case() {
   local want="$1" label="$2" file="$3" content="$4"
-  rm -rf "$nm"; mkdir -p "$nm/.github/workflows" "$nm/.github/actions/setup" "$nm/server"
+  rm -rf "$nm"; mkdir -p "$nm/.github/workflows" "$nm/.github/actions/setup" "$nm/server" "$nm/scripts"
   git -C "$nm" init -q
   printf '26\n' > "$nm/.nvmrc"
   printf '{"engines":{"node":">=26 <27"}}\n' > "$nm/package.json"
@@ -368,6 +368,8 @@ nm_case 1 "an action reads node-version-file from package.json" .github/actions/
 nm_case 1 "a Dockerfile builds from node:24-slim" Dockerfile 'FROM node:24-slim'
 nm_case 1 "a Dockerfile builds from an untagged node" Dockerfile 'FROM node AS build'
 nm_case 0 "a Dockerfile builds from another image" Dockerfile 'FROM nodesource/base:24'
+nm_case 1 "a build script names the Vercel runtime nodejs22.x" scripts/build.mjs 'const config = { runtime: "nodejs22.x" };'
+nm_case 0 "a build script names the Vercel runtime nodejs26.x" scripts/build.mjs 'const config = { runtime: "nodejs26.x" };'
 rm -rf "$nm"; mkdir -p "$nm"; git -C "$nm" init -q; printf 'print(1)\n' > "$nm/main.py"; git -C "$nm" add -A >/dev/null
 run 0 "node-major: a repo with no Node project" -- node-major 26 "$nm"
 nm_case 1 "a Dockerfile builds from node:24-slim, for the message below" Dockerfile 'FROM node:24-slim'
