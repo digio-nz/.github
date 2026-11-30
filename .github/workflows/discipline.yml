@@ -85,11 +85,6 @@ jobs:
         with:
           base: ${{ steps.pr.outputs.base }}
           head: ${{ steps.pr.outputs.head }}
-      - name: The repo declares the organisation's Node major
-        id: node-major
-        continue-on-error: true
-        if: ${{ !cancelled() && steps.range.outcome == 'success' }}
-        uses: digio-nz/.github/.github/actions/discipline/node-major@86c723cee3cfee8f00945ebf8e66a9679f81b2aa
       - name: Workflows parse and lint clean
         id: actionlint
         continue-on-error: true

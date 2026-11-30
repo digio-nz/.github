@@ -22,7 +22,7 @@ case "$1" in
     package="${spec%@*}"
     dest="$prefix/lib/node_modules/$package"
     mkdir -p "$dest/bin" "$prefix/bin"
-    printf '{"version":"1.2.3"}\n' > "$dest/package.json"
+    printf '{"version":"%s"}\n' "${spec##*@}" > "$dest/package.json"
     if [ "$package" = '@anthropic-ai/claude-code' ]; then
       printf 'echo "native binary not installed" >&2\nexit 1\n' > "$dest/bin/claude.exe"
       cat > "$dest/install.cjs" <<'JS'
@@ -55,6 +55,9 @@ JS
         printf '#!/bin/sh\nexit 1\n' > "$prefix/bin/humanlayer"
         chmod +x "$prefix/bin/humanlayer"
       fi
+    elif [ "$package" = playwright ]; then
+      printf '#!/bin/sh\necho "Version %s"\n' "${spec##*@}" > "$prefix/bin/playwright"
+      chmod +x "$prefix/bin/playwright"
     else
       printf '#!/bin/sh\n[ "$1" = -V ] || exit 9\n[ "${GENERIC_FAIL:-}" != 1 ] || exit 1\necho 1.2.3\n' > "$prefix/bin/other"
       chmod +x "$prefix/bin/other"
@@ -98,6 +101,23 @@ printf '#!/bin/sh\nexit 1\n' > "$tmp/prefix/bin/other"
 run
 [ "$rc" = 0 ] && grep -q '^installed other ' <<<"$out" || fail "a broken current package was skipped: exit $rc $out"
 echo 'ok: npm script approval, Claude repair, failed probes, and current-package recovery'
+
+# A row with the version org installs the organisation's version from versions.tsv, also over a newer one.
+pin="$(awk -F'\t' '$1 == "playwright" { print $2 }' "$DIR/../references/versions.tsv")"
+printf 'playwright\tplaywright\tnpm\tplaywright\torg\t--version\timage\n' > "$tmp/tools.tsv"
+rm -rf "$tmp/prefix"; : > "$tmp/npm.log"
+run
+[ "$rc" = 0 ] && grep -q -- " playwright@$pin\$" "$tmp/npm.log" || fail "org did not install playwright@$pin: exit $rc $out"
+: > "$tmp/npm.log"
+run
+[ "$rc" = 0 ] && grep -qx "playwright current $pin" <<<"$out" && [ ! -s "$tmp/npm.log" ] || fail "org reinstalled a current playwright: exit $rc $out"
+printf '{"version":"999.0.0"}\n' > "$tmp/prefix/lib/node_modules/playwright/package.json"
+run
+[ "$rc" = 0 ] && grep -q -- " playwright@$pin\$" "$tmp/npm.log" || fail "org kept a newer playwright than $pin: exit $rc $out"
+printf 'other\tother\tnpm\tother-pkg\torg\t-V\tall\n' > "$tmp/tools.tsv"
+out="$(bash "$DIR/tools.sh" --list "$tmp/tools.tsv" lint 2>&1)" && fail "org for a tool with no row in versions.tsv passed lint: $out"
+grep -q 'version org, and versions.tsv has no row for other' <<<"$out" || fail "org with no row: lint said $out"
+echo "ok: org installs the organisation's version of a tool"
 
 cat > "$tmp/humanlayer" <<'STUB'
 #!/bin/sh
