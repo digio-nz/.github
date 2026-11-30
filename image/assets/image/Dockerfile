@@ -56,7 +56,7 @@ COPY assets/image/nix.conf /etc/nix/nix.conf
 COPY scripts/nix-setup.sh scripts/machine-id.sh /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/nix-setup.sh /usr/local/bin/machine-id.sh
 
-COPY references/tools.tsv references/node-major scripts/tools.sh /opt/digio/tools/
+COPY references/tools.tsv references/versions.tsv scripts/tools.sh /opt/digio/tools/
 RUN chmod 0755 /opt/digio/tools/tools.sh
 
 # One layer for each source group keeps each layer under VCR's limit of 2 GB. /usr/local is on the PATH of each user, so

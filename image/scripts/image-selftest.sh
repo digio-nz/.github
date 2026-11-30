@@ -74,9 +74,9 @@ probe="$(mktemp -d)"
 rm -rf "$probe"
 echo "hooks: system hooksPath guards pushes (clean passes, credential BLOCKED)"
 
-node_major="$(cat "$DIR/../references/node-major")"
+node_major="$(awk -F'\t' '$1 == "node" { print $2 }' "$DIR/../references/versions.tsv")"
 [ "$(node --version | sed -E 's/^v([0-9]+)\..*$/\1/')" = "$node_major" ] \
-  || fail "node is $(node --version), and image/references/node-major declares Node $node_major"
+  || fail "node is $(node --version), and image/references/versions.tsv gives Node $node_major"
 
 python3 -I -c 'import yaml' || fail "the system python3 has no PyYAML"
 

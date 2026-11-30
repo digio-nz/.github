@@ -19,7 +19,7 @@ neonctl	neonctl	npm	neonctl	latest	--version	all
 vercel	vercel	npm	vercel	latest	--version	all
 humanlayer	humanlayer	npm	@humanlayer/cli	latest	--version	image
 devcontainer	devcontainer	npm	@devcontainers/cli	latest	--version	image
-playwright	playwright	npm	playwright	latest	--version	image
+playwright	playwright	npm	playwright	org	--version	image
 fallow	fallow	npm	fallow	latest	--version	image
 ast-grep	ast-grep	npm	@ast-grep/cli	latest	--version	image
 gh-axi	gh-axi	npm	gh-axi	latest	--version	all

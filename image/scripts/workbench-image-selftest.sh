@@ -349,7 +349,7 @@ out="$(DEB_INSTALLED=none docker_check)"; code=$?
   && grep -qx 'tools: 1 present, 0 missing, 0 behind, 1 latest unavailable' <<<"$out" \
   && pass "check --latest: docker with no CLI package is unverified and exits 3" || fail "docker no package: exit $code $out"
 # apply --sources nodesource installs the newest release of the pinned major, never a newer major.
-pin="$(cat "$DIR/../references/node-major")"
+pin="$(awk -F'\t' '$1 == "node" { print $2 }' "$DIR/../references/versions.tsv")"
 mkdir -p "$tmp/node-bin"
 printf '#!/bin/sh\necho "[{\\"version\\":\\"v%s.1.0\\"},{\\"version\\":\\"v%s.5.0\\"}]"\n' "$((pin + 1))" "$pin" > "$tmp/node-bin/curl"
 printf '#!/bin/sh\necho "v${NODE_FAKE_VERSION}"\n' > "$tmp/node-bin/node"
@@ -457,9 +457,9 @@ grep -q '^ && chmod -R a+rwX /opt/playwright \\$' "$dockerfile" \
   && grep -qF 'find "$browsers" ! -writable' "$DIR/image-selftest.sh" \
   && pass "each user can write the Playwright browsers folder, so a product adds its own build, and the image self-test checks it" \
   || fail "a user cannot write /opt/playwright, or the image self-test does not check it"
-grep -qxE '[0-9]+' "$DIR/../references/node-major" && grep -qF 'references/node-major' "$DIR/image-selftest.sh" \
-  && pass "image/references/node-major is one Node major, and the image self-test compares node --version with it" \
-  || fail "image/references/node-major is not one Node major, or the image self-test does not read it"
+grep -qxE '[0-9]+' <<<"$pin" && grep -qF 'references/versions.tsv' "$DIR/image-selftest.sh" \
+  && pass "image/references/versions.tsv gives one Node major, and the image self-test compares node --version with it" \
+  || fail "image/references/versions.tsv does not give one Node major, or the image self-test does not read it"
 
 # A changed upstream installer cannot start a daemon during the image build.
 mkdir -p "$tmp/no-mistakes-bin"
@@ -818,7 +818,7 @@ bash "$CLI" layers >/dev/null 2>&1; [ $? = 2 ] && pass "layers without --tag exi
 
 # --- the start scripts ---------------------------------------------------------------------------------------------------
 
-for t in nix-setup-selftest.sh machine-id-selftest.sh node-major-selftest.sh codex-egm-selftest.sh tailnet-start-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
+for t in nix-setup-selftest.sh machine-id-selftest.sh codex-egm-selftest.sh tailnet-start-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
   out="$(bash "$DIR/$t" 2>&1)" && pass "$t" || fail "$t: $out"
 done
 

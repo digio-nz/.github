@@ -10,7 +10,8 @@
 #   tools.sh latest-release <owner/repo>                               print the latest GitHub release's version, with no v
 #
 # The list is --list, else tools.tsv beside this script (the image copies both to /opt/digio/tools/), else
-# ../references/tools.tsv. --scope image is every row, the default; --scope all is the rows that the machines install
+# ../references/tools.tsv. A row's version is latest, or org: the version that versions.tsv, found the same way, gives for
+# the row's command. --scope image is every row, the default; --scope all is the rows that the machines install
 # too, and a machine applies only those.
 # apply installs the sources in this order: apt, nodesource, npm, installer, gh-release. It never installs a feature row:
 # the devcontainer CLI installs the features from the image's devcontainer.json. apt, nodesource, op and postgresql need root.
@@ -43,7 +44,9 @@ fn_of() { printf 'install_%s' "$(printf '%s' "$1" | tr -c 'a-zA-Z0-9\n' '_')"; }
 # and its version policy.
 parse() {
   [ -f "$LIST" ] || { echo "FAULT	$LIST: no such list"; return; }
-  awk -F'\t' -v file="$LIST" -v sources=" $SOURCES " '
+  local versions="$DIR/versions.tsv"
+  [ -f "$versions" ] || versions="$DIR/../references/versions.tsv"
+  awk -F'\t' -v file="$LIST" -v sources=" $SOURCES " -v orgs=" $(awk -F'\t' '!/^#/ && NF { printf "%s ", $1 }' "$versions" 2>/dev/null)" '
     function fault(msg) { printf "FAULT\t%s:%d: %s\n", file, NR, msg }
     /^[[:space:]]*$/ { next }
     /^#/ { next }
@@ -55,7 +58,8 @@ parse() {
       if (index(sources, " " $3 " ") == 0) { fault($1 ": unknown source \"" $3 "\": " row); bad = 1 }
       if ($6 !~ /^--?[A-Za-z][A-Za-z-]*$/) { fault($1 ": invalid version probe \"" $6 "\": " row); bad = 1 }
       if ($7 != "all" && $7 != "image") { fault($1 ": unknown scope \"" $7 "\": " row); bad = 1 }
-      if ($5 != "latest") { fault($1 ": version \"" $5 "\" is pinned; use latest and enforce any feature floor in a check: " row); bad = 1 }
+      if ($5 == "org" && index(orgs, " " $2 " ") == 0) { fault($1 ": version org, and versions.tsv has no row for " $2 ": " row); bad = 1 }
+      else if ($5 != "latest" && $5 != "org") { fault($1 ": version \"" $5 "\" is pinned; use latest, or org for a tool of versions.tsv: " row); bad = 1 }
       if (!bad) printf "ROW\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", NR, $1, $2, $3, $4, $5, $6, $7
     }' "$LIST"
 }
@@ -113,12 +117,20 @@ apt_latest() {
   printf '%s' "$candidate"
 }
 # The newest stable Node release. The index lists releases from newest to oldest.
-# node_major: the organisation's Node major, from node-major beside this script, else ../references/node-major.
+# org_version <tool>: the organisation's version of the tool, from versions.tsv beside this script, else
+# ../references/versions.tsv.
+org_version() {
+  local file="$DIR/versions.tsv" v
+  [ -f "$file" ] || file="$DIR/../references/versions.tsv"
+  v="$(awk -F'\t' -v t="$1" '$1 == t { print $2; exit }' "$file" 2>/dev/null)"
+  [ -n "$v" ] || { echo "tools: $file has no version for $1" >&2; return 2; }
+  printf '%s' "$v"
+}
+# node_major: the organisation's Node major.
 node_major() {
-  local file="$DIR/node-major" major
-  [ -f "$file" ] || file="$DIR/../references/node-major"
-  major="$(cat "$file" 2>/dev/null)"
-  [[ "$major" =~ ^[0-9]+$ ]] || { echo "nodesource: $file does not hold one Node major" >&2; return 2; }
+  local major
+  major="$(org_version node)" || return 2
+  [[ "$major" =~ ^[0-9]+$ ]] || { echo "nodesource: the organisation's Node version \"$major\" is not one major" >&2; return 2; }
   printf '%s' "$major"
 }
 # node_latest <major>: the newest release of that Node major.
@@ -323,6 +335,11 @@ cmd_check() {
           echo "humanlayer present; installed npm package version unavailable"; unknown=$((unknown + 1)); continue
         fi
       fi
+      if [ "$version" = org ]; then
+        newest="$(org_version "$command")" || { unknown=$((unknown + 1)); continue; }
+        if [ "$v" != "$newest" ]; then echo "$tool present $v, not the organisation's $newest"; behind=$((behind + 1)); continue; fi
+        echo "$tool present $v"; continue
+      fi
       if ! newest="$(latest_of "$tool" "$source" "$package")" || [ -z "$newest" ]; then
         echo "$tool present $v; latest stable unavailable"; unknown=$((unknown + 1)); continue
       fi
@@ -460,10 +477,13 @@ apply_npm() {
         else echo "npm: the registry cannot be reached for $package; $tool is missing" >&2; worse 3; fi
         continue
       fi
+    elif [ "$version" = org ]; then
+      want="$(org_version "$command")" || { worse 2; continue; }
     else
       want="$version"
     fi
-    if [ -n "$have" ] && ! ver_lt "$have" "$want"; then echo "$tool current $have"; continue; fi
+    if [ "$version" = org ] && [ "$have" = "$want" ]; then echo "$tool current $have"; continue; fi
+    if [ "$version" != org ] && [ -n "$have" ] && ! ver_lt "$have" "$want"; then echo "$tool current $have"; continue; fi
     script_arg=""
     # npm 12 blocks unapproved lifecycle scripts even when ignore-scripts is false.
     if ! ver_lt "$npm_version" 12.0.0; then script_arg="--allow-scripts=$package"; fi

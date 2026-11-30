@@ -11,9 +11,9 @@ The setup steps (read the PR, checkout, install Node, fetch the range) also bloc
 Failed gates show as warnings, in the job summary and in a sticky PR comment that each run updates.
 This repository runs the gate self-tests on a hosted runner through `check-discipline.yml`.
 
-`image/references/node-major` is the organisation's Node major. Each product declares it in `.nvmrc`, and the `node-major` gate of Discipline names each product that declares another.
-The workbench image installs the newest release of that major, and digio-machines reads the file for its machines.
-To move the organisation to a new major, change the file. `node-major.yml` opens an issue each week that a newer LTS major is out.
+`image/references/versions.tsv` is the organisation's version of each shared tool: the Node major, and the exact versions of Playwright, Next.js, React and TypeScript.
+The workbench image installs Node and Playwright from it, and digio-machines reads its Node row.
+The `org-versions` job of [digio-maintenance](https://github.com/digio-nz/digio-maintenance) moves the file to new releases and brings each product to it.
 
 `image/` holds the workbench image: every dev container and worker sandbox runs it, and `build-image.yml` builds it.
 Its tools are in `image/references/tools.tsv`, and `image/skills.ref` pins the skills it checks against.
