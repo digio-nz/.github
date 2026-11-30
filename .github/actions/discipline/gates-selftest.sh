@@ -339,6 +339,46 @@ GITHUB_REPOSITORY=digio-nz/digio-michelin run 0 "migrations: factory SQL fixture
 GITHUB_REPOSITORY=example/product run 1 "migrations: a product cannot claim the factory fixture exception" -- migrations "$fixture_base" "$head"
 reset_to_base
 
+# ── node-major ───────────────────────────────────────────────────────
+nm="$work/node-major"
+# nm_case <want-exit> <label> <file> <content>: a repo that declares Node 26 everywhere, with one file changed.
+nm_case() {
+  local want="$1" label="$2" file="$3" content="$4"
+  rm -rf "$nm"; mkdir -p "$nm/.github/workflows" "$nm/.github/actions/setup" "$nm/server"
+  git -C "$nm" init -q
+  printf '26\n' > "$nm/.nvmrc"
+  printf '{"engines":{"node":">=26 <27"}}\n' > "$nm/package.json"
+  printf '{"engines":{"node":"^26"}}\n' > "$nm/server/package.json"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: actions/setup-node@v7\n        with:\n          node-version-file: .nvmrc\n' > "$nm/.github/workflows/ci.yml"
+  printf 'runs:\n  steps:\n    - uses: actions/setup-node@v7\n      with:\n        node-version: "26.x" # the pin\n' > "$nm/.github/actions/setup/action.yml"
+  printf 'FROM --platform=linux/amd64 node:26-alpine@sha256:abc AS ui\nFROM node:26.13.1-slim\n' > "$nm/Dockerfile"
+  if [ "$content" = DELETE ]; then rm -f "$nm/$file"; elif [ -n "$file" ]; then printf '%s\n' "$content" > "$nm/$file"; fi
+  git -C "$nm" add -A >/dev/null
+  run "$want" "node-major: $label" -- node-major 26 "$nm"
+}
+nm_case 0 "every declaration names Node 26" "" ""
+nm_case 1 ".nvmrc names 24" .nvmrc 24
+nm_case 1 "a package.json with no .nvmrc" .nvmrc DELETE
+nm_case 1 "engines.node admits Node 27" package.json '{"engines":{"node":">=26"}}'
+nm_case 1 "engines.node in a nested package.json admits Node 20" server/package.json '{"engines":{"node":">=20"}}'
+nm_case 0 "a package.json with no engines" server/package.json '{"name":"server"}'
+nm_case 1 "a workflow names node-version 24" .github/workflows/ci.yml "$(printf 'jobs:\n  a:\n    steps:\n      - with:\n          node-version: 24')"
+nm_case 1 "a workflow asks setup-node for any version" .github/workflows/ci.yml "$(printf 'jobs:\n  a:\n    steps:\n      - with:\n          node-version: "*"')"
+nm_case 1 "an action reads node-version-file from package.json" .github/actions/setup/action.yml "$(printf 'runs:\n  steps:\n    - with:\n        node-version-file: package.json')"
+nm_case 1 "a Dockerfile builds from node:24-slim" Dockerfile 'FROM node:24-slim'
+nm_case 1 "a Dockerfile builds from an untagged node" Dockerfile 'FROM node AS build'
+nm_case 0 "a Dockerfile builds from another image" Dockerfile 'FROM nodesource/base:24'
+rm -rf "$nm"; mkdir -p "$nm"; git -C "$nm" init -q; printf 'print(1)\n' > "$nm/main.py"; git -C "$nm" add -A >/dev/null
+run 0 "node-major: a repo with no Node project" -- node-major 26 "$nm"
+nm_case 1 "a Dockerfile builds from node:24-slim, for the message below" Dockerfile 'FROM node:24-slim'
+out="$(GITHUB_REPOSITORY=digio-nz/example bash "$gates" node-major 26 "$nm" 2>&1)" || true
+if grep -q 'digio-nz/example must declare Node 26' <<<"$out" && grep -q 'Dockerfile:1 builds FROM node:24-slim' <<<"$out"; then
+  echo "ok   node-major: the error names the repo, the file, its version and the major"; pass=$((pass + 1))
+else
+  echo "FAIL node-major: the error names the repo, the file, its version and the major"; printf '%s\n' "$out"; fail=$((fail + 1))
+fi
+run 3 "node-major: a major that is not a number" -- node-major v26 "$nm"
+
 # ── no-secret ────────────────────────────────────────────────────────
 # Assemble the URI at runtime so this file does not hold a credential-shaped string.
 pw='abcdefghij'

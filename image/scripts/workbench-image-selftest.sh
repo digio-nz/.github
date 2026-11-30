@@ -78,7 +78,7 @@ mkdir -p "$tmp/fx"
 cat > "$tmp/fx/good.tsv" <<EOF
 # tool${T}command${T}source${T}package${T}version${T}probe${T}scope
 jq${T}jq${T}apt${T}jq${T}latest${T}--version${T}all
-nodejs${T}node${T}nodesource${T}current.x${T}latest${T}--version${T}all
+nodejs${T}node${T}nodesource${T}nodejs${T}latest${T}--version${T}all
 gh-axi${T}gh-axi${T}npm${T}gh-axi${T}latest${T}--version${T}all
 pnpm${T}pnpm${T}npm${T}pnpm${T}latest${T}--version${T}all
 op${T}op${T}installer${T}1password-cli${T}latest${T}--version${T}all
@@ -306,7 +306,7 @@ apt-tool${T}apt-tool${T}apt${T}apt-pkg${T}latest${T}--version${T}all
 ffmpeg${T}ffmpeg${T}apt${T}ffmpeg-pkg${T}latest${T}-version${T}all
 tmux${T}tmux${T}apt${T}tmux-pkg${T}latest${T}-V${T}all
 unzip${T}unzip${T}apt${T}unzip-pkg${T}latest${T}-v${T}all
-node-tool${T}node-tool${T}nodesource${T}current.x${T}latest${T}--version${T}all
+node-tool${T}node-tool${T}nodesource${T}nodejs${T}latest${T}--version${T}all
 npm-tool${T}npm-tool${T}npm${T}npm-tool-pkg${T}latest${T}--version${T}all
 op${T}op${T}installer${T}1password-cli${T}latest${T}--version${T}all
 postgresql${T}psql${T}installer${T}postgresql-18${T}latest${T}--version${T}all
@@ -348,6 +348,19 @@ out="$(DEB_INSTALLED=none docker_check)"; code=$?
 [ "$code" = 3 ] && grep -qx 'docker present 1.2.3; latest stable unavailable' <<<"$out" \
   && grep -qx 'tools: 1 present, 0 missing, 0 behind, 1 latest unavailable' <<<"$out" \
   && pass "check --latest: docker with no CLI package is unverified and exits 3" || fail "docker no package: exit $code $out"
+# apply --sources nodesource installs the newest release of the pinned major, never a newer major.
+pin="$(cat "$DIR/../references/node-major")"
+mkdir -p "$tmp/node-bin"
+printf '#!/bin/sh\necho "[{\\"version\\":\\"v%s.1.0\\"},{\\"version\\":\\"v%s.5.0\\"}]"\n' "$((pin + 1))" "$pin" > "$tmp/node-bin/curl"
+printf '#!/bin/sh\necho "v${NODE_FAKE_VERSION}"\n' > "$tmp/node-bin/node"
+chmod +x "$tmp/node-bin/"*
+node_apply() { PATH="$tmp/node-bin:$PATH" NODE_FAKE_VERSION="$1" bash "$TOOLS" --list "$tmp/fx/good.tsv" apply --prefix "$tmp/node-prefix" --sources nodesource 2>&1; }
+out="$(node_apply "$pin.5.0")"; code=$?
+[ "$code" = 0 ] && grep -qx "nodejs current $pin.5.0" <<<"$out" \
+  && pass "apply nodesource: the newest release of Node $pin is current, though Node $((pin + 1)) is out" || fail "node pin current: exit $code $out"
+out="$(node_apply "$((pin + 1)).1.0")"; code=$?
+[ "$code" = 1 ] && grep -qx "nodesource: needs root to install nodejs Node $pin" <<<"$out" \
+  && pass "apply nodesource: Node $((pin + 1)) is replaced by the pinned major" || fail "node other major: exit $code $out"
 # apply --sources installer for grok: a stub curl serves the stable pointer and a gzipped binary from the fixture dir.
 mkdir -p "$tmp/grok-bin" "$tmp/grok-dl"
 printf '#!/bin/sh\necho "grok ${GROK_FAKE_VERSION:-1.3.0}"\n' > "$tmp/grok-dl/grok"
@@ -805,7 +818,7 @@ bash "$CLI" layers >/dev/null 2>&1; [ $? = 2 ] && pass "layers without --tag exi
 
 # --- the start scripts ---------------------------------------------------------------------------------------------------
 
-for t in nix-setup-selftest.sh machine-id-selftest.sh codex-egm-selftest.sh tailnet-start-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
+for t in nix-setup-selftest.sh machine-id-selftest.sh node-major-selftest.sh codex-egm-selftest.sh tailnet-start-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
   out="$(bash "$DIR/$t" 2>&1)" && pass "$t" || fail "$t: $out"
 done
 
