@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # The base packages that no person runs; tools.sh holds this list as BASE_PACKAGES, and tools.sh lint holds this line to it.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates build-essential gnupg python3-pip python3-venv python3-yaml \
+ && apt-get install -y --no-install-recommends ca-certificates build-essential gnupg libegl1 python3-pip python3-venv python3-yaml \
  && rm -rf /var/lib/apt/lists/*
 
 # skills-manager-cli links the skills of a preset into each agent's skills folder. tools.tsv takes only latest, and this
