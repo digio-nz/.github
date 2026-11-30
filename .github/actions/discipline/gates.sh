@@ -66,6 +66,16 @@
 #   no-secret <base> <head>
 #     no-secret/secret-guard.sh passes on each commit in the range.
 #
+#   node-major <major> [dir]
+#     The repo in the dir, the working directory by default, declares the
+#     organisation's Node major and no other: `.nvmrc`, `engines.node` in each
+#     package.json, each `node-version` of setup-node in a workflow or action,
+#     each `FROM node:` of a Dockerfile, and each Vercel runtime `nodejs<n>.x`
+#     in a tracked file. A repo with a package.json needs a
+#     `.nvmrc`. Each finding names the repo, the file, its version and the
+#     major. The action reads the major from image/references/node-major on
+#     the main branch of digio-nz/.github.
+#
 #   actionlint [dir]
 #     actionlint passes on each workflow file in the dir, .github/workflows by
 #     default. With no actionlint on PATH, it runs actionlint-install first.
@@ -357,6 +367,79 @@ EOF
     exit 0
     ;;
 
+  node-major)
+    MAJOR="${1:-}"; DIR="${2:-.}"
+    [[ "$MAJOR" =~ ^[0-9]+$ ]] || die3 "usage: gates.sh node-major <major> [dir]"
+    cd "$DIR" || die3 "node-major: no directory $DIR"
+    repo="${GITHUB_REPOSITORY:-$(basename "$PWD")}"
+    files="$(git ls-files 2>/dev/null)" || die3 "node-major: $DIR is not a git checkout"
+    violations=""
+    note() { violations="$violations
+  - $1"; }
+    # A version that names the major alone or a release of it: 26, v26, 26.x, 26.13.1.
+    is_major() { [[ "$1" =~ ^v?${MAJOR}(\.([0-9]+|x))*$ ]]; }
+    unquote() { sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^["'\'']//; s/["'\'']$//' <<<"$1"; }
+
+    if [ -f .nvmrc ]; then
+      v="$(tr -d '[:space:]' < .nvmrc)"
+      is_major "$v" || note ".nvmrc declares '$v'"
+    elif grep -qE '(^|/)package\.json$' <<<"$files"; then
+      note ".nvmrc is missing, and the repo has a package.json"
+    fi
+
+    pkgs="$(grep -E '(^|/)package\.json$' <<<"$files" | grep -vE '(^|/)node_modules/' || true)"
+    if [ -n "$pkgs" ]; then
+      # npm's own semver: the command links to npm/bin/npm-cli.js.
+      npm_cli="$(readlink -f "$(command -v npm)" 2>/dev/null)" || true
+      semver="$(dirname "$(dirname "$npm_cli")")/node_modules/semver"
+      [ -d "$semver" ] || die3 "node-major: cannot find npm's semver module at $semver"
+      engines="$(SEMVER="$semver" MAJOR="$MAJOR" node -e '
+        const fs = require("fs"), semver = require(process.env.SEMVER), m = Number(process.env.MAJOR);
+        const only = `>=${m}.0.0 <${m + 1}.0.0-0`;
+        for (const f of process.argv.slice(1)) {
+          let range;
+          try { range = JSON.parse(fs.readFileSync(f, "utf8"))?.engines?.node; } catch (e) { console.log(`${f} is not valid JSON`); continue; }
+          if (range === undefined) continue;
+          const ok = typeof range === "string" && semver.validRange(range) && semver.intersects(range, only) && semver.subset(range, only);
+          if (!ok) console.log(`${f} declares engines.node ${JSON.stringify(range)}`);
+        }' $pkgs)" || die3 "node-major: cannot read engines.node"
+      while IFS= read -r line; do [ -n "$line" ] && note "$line"; done <<<"$engines"
+    fi
+
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      while IFS=: read -r n raw; do
+        key="${raw%%:*}"; key="$(unquote "$key")"; v="$(unquote "${raw#*:}")"
+        case "$key" in
+          node-version) is_major "$v" || note "$f:$n declares node-version '$v'" ;;
+          node-version-file) [[ "$v" =~ (^|/)\.nvmrc$ ]] || note "$f:$n reads node-version-file '$v', not .nvmrc" ;;
+        esac
+      done < <(grep -nE '^[[:space:]-]*node-version(-file)?:' "$f" || true)
+    done < <(grep -E '^\.github/(workflows/[^/]+|actions/.+/action)\.ya?ml$' <<<"$files" || true)
+
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      while IFS=: read -r n image; do
+        tag="${image#node}"; tag="${tag#:}"; tag="${tag%%@*}"
+        is_major "${tag%%-*}" || note "$f:$n builds FROM $image"
+      done < <(grep -noiE '^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?node([:@][^[:space:]]*)?([[:space:]]|$)' "$f" \
+        | sed -E 's/^([0-9]+):[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?([^[:space:]]+).*/\1:\3/' || true)
+    done < <(grep -iE '(^|/)([^/]*\.)?dockerfile(\.[^/]*)?$' <<<"$files" || true)
+
+    # A Vercel Function runtime, as a Build Output API .vc-config.json names it.
+    while IFS=: read -r f n runtime; do
+      [ "$runtime" = "nodejs$MAJOR.x" ] || note "$f:$n names the runtime $runtime"
+    done < <(grep -vE '(^|/)(node_modules/|package-lock\.json$|pnpm-lock\.yaml$|yarn\.lock$)' <<<"$files" \
+      | tr '\n' '\0' | xargs -0 grep -noIE 'nodejs[0-9]+\.x' 2>/dev/null || true)
+
+    if [ -z "$violations" ]; then
+      echo "node-major: $repo declares Node $MAJOR, the organisation's major. OK."
+      exit 0
+    fi
+    echo "::error::node-major: $repo must declare Node $MAJOR, the major in image/references/node-major of digio-nz/.github. These declare another:$violations" >&2
+    exit 1
+    ;;
+
   actionlint-install)
     DEST="${1:-}"
     [ -n "$DEST" ] || die3 "usage: gates.sh actionlint-install <dir>"
@@ -413,5 +496,5 @@ EOF
     exit 0
     ;;
 
-  *) die3 "usage: gates.sh [append-only|pr-sections|pr-title|exempt-pr|no-hand-version|migrations|no-secret|actionlint|actionlint-install] ..." ;;
+  *) die3 "usage: gates.sh [append-only|pr-sections|pr-title|exempt-pr|no-hand-version|migrations|no-secret|node-major|actionlint|actionlint-install] ..." ;;
 esac

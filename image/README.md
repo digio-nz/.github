@@ -16,9 +16,8 @@ The `postgresql` row installs the Postgres server and client from the PGDG apt r
 `tools.sh` compares the fingerprint of the signing key with its pinned fingerprint before it adds the repository.
 The image holds no cluster. A product makes its own cluster with `initdb`, in a folder that the user owns.
 
-`image/references/node-major` is the Node major that the products declare in `.nvmrc`.
-The image self-test fails when `node --version` shows a different major.
-When the products move to a new major, change the file.
+`image/references/node-major` is the organisation's Node major. The [README](../README.md) says what reads it.
+The `nodejs` row installs the newest release of that major from NodeSource, and the image self-test fails when `node --version` shows a different major.
 
 `PLAYWRIGHT_BROWSERS_PATH` is `/opt/playwright`, which holds the Chromium build of the image's `playwright`.
 Each user can write the folder, because a dev container tool can change the uid of the user.

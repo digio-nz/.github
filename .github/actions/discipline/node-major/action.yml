@@ -1,0 +1,13 @@
+name: node-major
+description: The repo declares the organisation's Node major and no other
+runs:
+  using: composite
+  steps:
+    - name: The repo declares the organisation's Node major
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The pin on main, not at this action's commit, so a move of the pin reaches each product at once.
+        pin="https://raw.githubusercontent.com/digio-nz/.github/main/image/references/node-major"
+        major="$(curl -fsSL --retry 3 "$pin")" || { echo "::error::node-major: cannot read $pin"; exit 3; }
+        bash "$GITHUB_ACTION_PATH/../gates.sh" node-major "$major"

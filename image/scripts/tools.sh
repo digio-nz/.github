@@ -113,10 +113,19 @@ apt_latest() {
   printf '%s' "$candidate"
 }
 # The newest stable Node release. The index lists releases from newest to oldest.
+# node_major: the organisation's Node major, from node-major beside this script, else ../references/node-major.
+node_major() {
+  local file="$DIR/node-major" major
+  [ -f "$file" ] || file="$DIR/../references/node-major"
+  major="$(cat "$file" 2>/dev/null)"
+  [[ "$major" =~ ^[0-9]+$ ]] || { echo "nodesource: $file does not hold one Node major" >&2; return 2; }
+  printf '%s' "$major"
+}
+# node_latest <major>: the newest release of that Node major.
 node_latest() {
   local index
   index="$(curl -fsSL https://nodejs.org/dist/index.json 2>/dev/null)" || return 3
-  grep -oE '"version"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' <<<"$index" | sed -n '1p' | version_in
+  grep -oE '"version"[[:space:]]*:[[:space:]]*"v'"$1"'\.[0-9]+\.[0-9]+"' <<<"$index" | sed -n '1p' | version_in
 }
 # ver_lt <a> <b>: a is older than b, comparing each dotted number.
 ver_lt() {
@@ -370,22 +379,23 @@ apply_apt() {
 }
 
 apply_nodesource() {
-  local line tool command source package version have want script
+  local line tool command source package version have want script major
   while IFS=$'\t' read -r line tool command source package version probe _; do
     [ -n "$tool" ] || continue
-    if ! want="$(node_latest)" || [ -z "$want" ]; then
-      echo "nodesource: cannot read the latest stable Node release; $tool was not changed" >&2
+    major="$(node_major)" || { worse 2; continue; }
+    if ! want="$(node_latest "$major")" || [ -z "$want" ]; then
+      echo "nodesource: cannot read the latest Node $major release; $tool was not changed" >&2
       worse 3; continue
     fi
     have="$(node --version 2>/dev/null | version_in)"
-    if [ -n "$have" ] && ! ver_lt "$have" "$want"; then echo "$tool current $have"; continue; fi
-    need_root nodesource "$tool $package" || continue
-    script="$(curl -fsSL "https://deb.nodesource.com/setup_$package")" || { echo "nodesource: cannot reach the setup script for $package; $tool is missing" >&2; worse 3; continue; }
+    if [ "${have%%.*}" = "$major" ] && ! ver_lt "$have" "$want"; then echo "$tool current $have"; continue; fi
+    need_root nodesource "$tool Node $major" || continue
+    script="$(curl -fsSL "https://deb.nodesource.com/setup_$major.x")" || { echo "nodesource: cannot reach the setup script for Node $major; $tool is missing" >&2; worse 3; continue; }
     if bash -c "$script" >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nodejs >/dev/null; then
       rm -rf /var/lib/apt/lists/*
       echo "installed $tool $(node --version 2>/dev/null | version_in)"
     else
-      echo "install failed: $tool $package" >&2; worse 1
+      echo "install failed: $tool Node $major" >&2; worse 1
     fi
   done < <(rows "$SCOPE" nodesource)
 }
