@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tools: the one list of the tools that the workbench image and the physical machines install, and the verbs that read it.
+# tools: the one list of the tools that the workbench image installs, and the verbs that read it.
 #
 #   tools.sh [--list <file>] list [--scope image|all] [--source <s>]   print the rows, from the file only
 #   tools.sh [--list <file>] apply --prefix <dir> --sources <s,...> [--scope image|all]
@@ -11,19 +11,17 @@
 #
 # The list is --list, else tools.tsv beside this script (the image copies both to /opt/digio/tools/), else
 # ../references/tools.tsv. A row's version is latest, or org: the version that versions.tsv, found the same way, gives for
-# the row's command. --scope image is every row, the default; --scope all is the rows that the machines install
-# too, and a machine applies only those.
+# the row's command. --scope image is every row, the default; --scope all is only the rows whose scope column is all.
 # apply installs the sources in this order: apt, nodesource, npm, installer, gh-release. It never installs a feature row:
 # the devcontainer CLI installs the features from the image's devcontainer.json. apt, nodesource, op and postgresql need root.
 # lint reads TOOLS_DOCKERFILE and TOOLS_DEVCONTAINER; the defaults are the image's Dockerfile and devcontainer.json.
-# version-lt and latest-release are the version helpers that dotfiles' bootstrap/status-output.sh calls for the
-# machine-only tools, so the image and the machines compare versions one way.
+# version-lt and latest-release expose the version comparison and the release lookup that apply and check use.
 # Exit 0 OK; 1 a finding: a fault, a missing or stale tool, or a failed install; 2 bad usage or a bad list; 3 freshness
 # cannot be verified because a version or registry cannot be read.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # The packages that the Dockerfile installs itself, before tools.sh: no person runs them, so they are not tools.
 BASE_PACKAGES="ca-certificates build-essential gnupg libegl1 python3-pip python3-venv python3-yaml"

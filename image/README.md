@@ -23,8 +23,7 @@ A row with the version `org`, such as `playwright`, installs the exact version t
 
 `PLAYWRIGHT_BROWSERS_PATH` is `/opt/playwright`, which holds the Chromium build of the image's `playwright`.
 Each user can write the folder, because a dev container tool can change the uid of the user.
-A product that pins a different Playwright version needs a different build.
-To add that build, run `npx playwright install chromium` in the product.
+Each product uses the Playwright version that `versions.tsv` gives, so the image's build serves each product.
 
 The devcontainer commands run `image/scripts/post-create.sh` and `image/scripts/post-start.sh`.
 Outside a Codespace on this repository, they run from a checkout of it at `~/.digio/github`, which each start pulls.

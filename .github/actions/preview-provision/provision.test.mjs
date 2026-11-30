@@ -353,7 +353,6 @@ for (const config of CONFIGS) {
       "deleted fork": (s) => (s.pr.head.repo = null),
       main: (s) => (s.pr.head.ref = "main"),
       "standing as PR head": (s) => (s.pr.head.ref = "standing-preview"),
-      dependabot: (s) => (s.pr.head.ref = "dependabot/npm/example"),
       "merge queue": (s) => (s.pr.head.ref = "gh-readonly-queue/main/pr-7"),
       "short SHA": (s) => (s.pr.head.sha = "abc123"),
       "control character in ref": (s) => (s.pr.head.ref = "feature\nexample"),
@@ -395,8 +394,6 @@ for (const config of CONFIGS) {
         s.endpoint.host = "ep-fixture.c-9.eu-central-1.aws.neon.tech";
         s.branches.push(s.child);
       },
-      "Dependabot author on another branch name": (s) => (s.pr.user.login = "dependabot[bot]"),
-      "capitalised Dependabot branch": (s) => (s.pr.head.ref = "Dependabot/npm/example"),
       "ref alias for main": (s) => (s.pr.head.ref = "refs/heads/main"),
       "short ref alias for main": (s) => (s.pr.head.ref = "heads/main"),
       "fork protection off": (s) => (s.project.gitForkProtection = false),
@@ -485,7 +482,6 @@ for (const config of CONFIGS) {
         s.ciRun.pull_requests = [];
         s.openPulls = [{ number: 7 }, { number: 8 }];
       },
-      "CI run for a Dependabot PR": (s) => (s.pr.user.login = "dependabot[bot]"),
     };
     for (const [kind, arrange] of Object.entries(wakeRefusals)) {
       it(`refuses a wake-up from a ${kind} before any write`, async () => {
@@ -918,8 +914,6 @@ describe("trusted workflow text", () => {
       "github.event.workflow_run.head_repository.full_name == github.repository",
       "github.event.workflow_run.path == '.github/workflows/standing-preview.yml' &&\n      github.event.workflow_run.event == 'push' &&\n      github.event.workflow_run.head_branch == 'main'",
       "github.event.workflow_run.path == '.github/workflows/ci.yml' &&\n      github.event.workflow_run.event == 'pull_request'",
-      "github.event.workflow_run.actor.login != 'dependabot[bot]'",
-      "!startsWith(github.event.workflow_run.head_branch, 'dependabot/')",
     ]) {
       assert.ok(text.includes(condition), condition);
     }

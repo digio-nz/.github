@@ -7,6 +7,4 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        author="$(jq -r '.user.login // ""' < "$RUNNER_TEMP/pr.json")"
-        branch="$(jq -r '.head.ref // ""' < "$RUNNER_TEMP/pr.json")"
-        bash "$GITHUB_ACTION_PATH/../gates.sh" pr-sections "$RUNNER_TEMP/pr-body.txt" "$author" "$branch"
+        bash "$GITHUB_ACTION_PATH/../gates.sh" pr-sections "$RUNNER_TEMP/pr-body.txt"

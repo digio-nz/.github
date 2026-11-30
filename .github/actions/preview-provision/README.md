@@ -22,7 +22,7 @@ The provisioner compares these files with its own commit before any API request,
 
 ## When a Preview deploys
 
-Successful CI wakes the workflow. A failed, cancelled, fork or Dependabot CI run deploys nothing.
+Successful CI wakes the workflow. A failed, cancelled or fork CI run deploys nothing.
 
 | Wake-up | Selector | CI proof that the provisioner requires |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ A deployment in `ERROR` or `CANCELED`, or with other values, is not reused, so a
 - That Environment holds `NEON_PREVIEW_API_KEY`, scoped to the product's Preview project, and `VERCEL_PREVIEW_TOKEN`, scoped to the product's Vercel project. `run.sh` reads both with `op run` for the one process of the provisioner, which does not get the 1Password token.
 - A Vercel project token can affect Production. Trusted code and Preview-only requests enforce the boundary, not the token. Do not put either credential in application build variables.
 - The guard is a safety check, not a security boundary. PR code can change its own copy. The boundary is that Preview credentials and data are synthetic.
-- The provisioner refuses these sources: a fork, a Dependabot or merge-queue branch, a stale head, a head without CI proof and a standing branch that differs from `main`.
+- The provisioner refuses these sources: a fork, a merge-queue branch, a stale head, a head without CI proof and a standing branch that differs from `main`.
 - The provisioner refuses these states: wrong ancestry, an integration-owned Preview variable, a database variable shared by Preview and Production, and an incomplete inventory.
 - Any change to Production entries or the Production target stops the run. The provisioner never repairs state with a rollback.
 

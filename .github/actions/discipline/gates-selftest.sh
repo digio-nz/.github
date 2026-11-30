@@ -191,8 +191,6 @@ run 1 "pr-sections: the untouched template" -- pr-sections "$sections/template.m
 run 1 "pr-sections: an empty Why" -- pr-sections "$sections/empty-why.md"
 run 1 "pr-sections: a commented-out Why" -- pr-sections "$sections/commented-why.md"
 run 1 "pr-sections: an empty body" -- pr-sections "$sections/blank.md"
-run 0 "pr-sections: Dependabot is exempt" -- pr-sections "$sections/no-why.md" "dependabot[bot]" "dependabot/npm_and_yarn/x"
-run 1 "pr-sections: a person on a dependabot branch is not exempt" -- pr-sections "$sections/no-why.md" "digbycampbell" "dependabot/npm_and_yarn/x"
 run 3 "pr-sections: a missing file is a usage fault" -- pr-sections "$sections/none.md"
 
 # ── pr-title ─────────────────────────────────────────────────────────
@@ -205,15 +203,6 @@ run 1 "pr-title: no description" -- pr-title "fix:"
 run 1 "pr-title: a Phase ref before the type" -- pr-title "P2.3 feat: add x"
 run 1 "pr-title: a Plan ref before the type" -- pr-title "P56 docs: record the release decision"
 run 1 "pr-title: an issue ref before the type" -- pr-title "#1602 fix(board): stop minting labels"
-run 0 "pr-title: Dependabot is exempt" -- pr-title "Bump x" "dependabot[bot]" dependabot/npm/x
-
-# ── exempt-pr (the one provenance predicate, for callers outside this file)
-run 1 "exempt-pr: process-deploy is not exempt" -- exempt-pr process-deploy someone
-run 0 "exempt-pr: a genuine Dependabot PR is exempt" -- exempt-pr dependabot/npm_and_yarn/vite-8 "dependabot[bot]"
-run 1 "exempt-pr: a human branch named dependabot/ is not" -- exempt-pr dependabot/npm_and_yarn/vite-8 digbycampbell
-run 1 "exempt-pr: process-deploy-foo is not" -- exempt-pr process-deploy-foo someone
-run 1 "exempt-pr: an issue branch is not" -- exempt-pr fm-issue-41 digbycampbell
-run 3 "exempt-pr: no branch is a usage error" -- exempt-pr
 
 # ── no-hand-version ──────────────────────────────────────────────────
 printf '{"name":"x","version":"1.0.0"}\n' > package.json
@@ -595,9 +584,9 @@ fi
 if grep -Fq '.github/actions/discipline/gates-selftest.sh' "$here/gates.sh" \
   && ! grep -Fq 'optionally led by the delivered' "$here/gates.sh" \
   && ! grep -Fq 'head branch of exactly `process-deploy`' "$here/gates.sh"; then
-  echo "ok   gates.sh header names the live self-test and the current exemptions"; pass=$((pass + 1))
+  echo "ok   gates.sh header names the live self-test and no retired exemption"; pass=$((pass + 1))
 else
-  echo "FAIL gates.sh header names the live self-test and the current exemptions"; fail=$((fail + 1))
+  echo "FAIL gates.sh header names the live self-test and no retired exemption"; fail=$((fail + 1))
 fi
 
 # ── action input defaults ────────────────────────────────────────────
