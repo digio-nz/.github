@@ -7,9 +7,8 @@ set -euo pipefail
 failed=0
 
 SKILLS_DIR="$HOME/.digio/michelin"
-if [ -d "$SKILLS_DIR/.git" ]; then
-  git -C "$SKILLS_DIR" pull -q --ff-only || true
-else
+# post-start.sh checks an existing checkout before pulling it.
+if [ ! -e "$SKILLS_DIR/.git" ]; then
   # A failed clone fails this script, so the next start runs it again.
   git clone -q https://github.com/digio-nz/digio-michelin.git "$SKILLS_DIR" \
     || { echo "FAIL: digio-michelin clone refused: grant the repository when the Codespace asks, or run gh auth refresh -s repo" >&2; failed=1; }
@@ -26,7 +25,9 @@ bash "$SCRIPT_DIR/git-hooks.sh" || failed=1
 bash "$SCRIPT_DIR/npm-auth.sh" apply >/dev/null || { echo "npm auth: cannot write ~/.npmrc" >&2; failed=1; }
 AUTH_ENV="$HOME/.digio/node-auth-token.sh"
 mkdir -p "$HOME/.digio"
-cp "$SCRIPT_DIR/node-auth-token.sh" "$AUTH_ENV" || { echo "npm auth: cannot write $AUTH_ENV" >&2; failed=1; }
+# shellcheck source=publish-node-auth-token.sh
+{ . "$SCRIPT_DIR/publish-node-auth-token.sh" && publish_node_auth_token "$SCRIPT_DIR/node-auth-token.sh" "$AUTH_ENV"; } \
+  || { echo "npm auth: cannot write $AUTH_ENV" >&2; failed=1; }
 SOURCE_MARK='# digio node-auth-token'
 # shellcheck disable=SC2016 # the profiles expand HOME when they run
 SOURCE_LINE='[ -r "$HOME/.digio/node-auth-token.sh" ] && . "$HOME/.digio/node-auth-token.sh"'

@@ -94,11 +94,27 @@ SKILLS_DIR="$HOME/.digio/michelin"
 # The installed skills: setup owns this clone. ~/devs/digio-skills is a working clone, and a branch there must change no agent.
 SKILL_REPO="${DIGIO_SKILLS_ROOT:-$HOME/.digio/skills}"
 export DIGIO_MICHELIN_ROOT="$SKILLS_DIR" DIGIO_SKILLS_ROOT="$SKILL_REPO"
-# The briefs reach the harnesses from this checkout; a local change or a failed pull keeps them stale, so say so.
+content_checkout_ready() {
+  local name="$1" checkout="$2" branch status reason
+  if ! branch="$(git -C "$checkout" branch --show-current)"; then
+    reason="cannot read its branch"
+  elif [ -z "$branch" ]; then
+    reason="has a detached HEAD"
+  elif [ "$branch" != main ]; then
+    reason="is on branch $branch, expected main"
+  elif ! status="$(git -C "$checkout" status --porcelain --untracked-files=normal)"; then
+    reason="cannot read its working tree status"
+  elif [ -n "$status" ]; then
+    reason="has local changes"
+  else
+    return 0
+  fi
+  echo "FAIL: $name: $checkout $reason. Skipped pull and installation. Make the change in ~/devs through a PR, then reset this clone to origin/main." >&2
+  return 1
+}
+
 brief_drift() {
   local behind
-  [ -z "$(git -C "$SKILLS_DIR" status --porcelain)" ] \
-    || echo "WARN: briefs: $SKILLS_DIR has local changes, so its pull stops; make them in ~/devs/digio-michelin through a PR, then discard them here" >&2
   behind="$(git -C "$SKILLS_DIR" rev-list --count HEAD..origin/main 2>/dev/null)"
   case "$behind" in
     0) ;;
@@ -116,27 +132,43 @@ if [ -s "$MACHINE_ID_FAIL" ]; then cat "$MACHINE_ID_FAIL" >&2; failed=1; fi
 if [ -n "${GH_TOKEN:-}" ]; then
   gh auth setup-git || { echo "FAIL: gh: cannot set gh as the credential helper of git" >&2; failed=1; }
 fi
-# Each start takes the newest copy of the helper that each shell sources.
 if [ -d "$HOME/.digio" ]; then
-  cp "$SCRIPT_DIR/node-auth-token.sh" "$HOME/.digio/node-auth-token.sh" || { echo "FAIL: npm auth: cannot write $HOME/.digio/node-auth-token.sh" >&2; failed=1; }
+  AUTH_ENV="$HOME/.digio/node-auth-token.sh"
+  # shellcheck source=publish-node-auth-token.sh
+  { . "$SCRIPT_DIR/publish-node-auth-token.sh" && publish_node_auth_token "$SCRIPT_DIR/node-auth-token.sh" "$AUTH_ENV"; } \
+    || { echo "FAIL: npm auth: cannot write $AUTH_ENV" >&2; failed=1; }
 fi
 
-if [ -d "$SKILLS_DIR/.git" ]; then
-  git -C "$SKILLS_DIR" pull -q --ff-only || { echo "FAIL: digio-michelin refresh failed; the start uses the existing checkout" >&2; failed=1; }
-  brief_drift
+briefs_ready=0
+if [ -e "$SKILLS_DIR/.git" ]; then
+  if content_checkout_ready digio-michelin "$SKILLS_DIR"; then
+    briefs_ready=1
+    git -C "$SKILLS_DIR" pull -q --ff-only origin main || { echo "FAIL: digio-michelin refresh failed; the start uses the existing checkout" >&2; failed=1; }
+    brief_drift
+  else
+    failed=1
+  fi
 else
   echo "FAIL: install-briefs: $SKILLS_DIR is missing; rerun post-create.sh" >&2
   failed=1
 fi
-if [ -d "$SKILL_REPO/.git" ]; then
-  git -C "$SKILL_REPO" pull -q --ff-only || { echo "FAIL: digio-skills refresh failed; the start uses the existing checkout" >&2; failed=1; }
+
+skills_ready=0
+if [ -e "$SKILL_REPO/.git" ]; then
+  if content_checkout_ready digio-skills "$SKILL_REPO"; then
+    skills_ready=1
+    git -C "$SKILL_REPO" pull -q --ff-only origin main || { echo "FAIL: digio-skills refresh failed; the start uses the existing checkout" >&2; failed=1; }
+  else
+    failed=1
+  fi
+elif mkdir -p "$(dirname "$SKILL_REPO")" && git clone -q --branch main https://github.com/digio-nz/digio-skills.git "$SKILL_REPO"; then
+  skills_ready=1
 else
-  mkdir -p "$(dirname "$SKILL_REPO")"
-  git clone -q https://github.com/digio-nz/digio-skills.git "$SKILL_REPO" \
-    || { echo "digio-skills clone failed" >&2; failed=1; }
+  echo "FAIL: digio-skills: cannot clone main into $SKILL_REPO" >&2
+  failed=1
 fi
 
-if [ -d "$SKILL_REPO/.git" ]; then
+if [ "$skills_ready" -eq 1 ]; then
   setup_skills() (
     set -e
     trap 'echo "FAIL: install-skills: $step failed" >&2' ERR
@@ -165,7 +197,7 @@ if [ -d "$SKILL_REPO/.git" ]; then
     || { echo "session-export scheduler failed to start: session sweeps are not scheduled" >&2; failed=1; }
 fi
 
-if [ -d "$SKILLS_DIR/.git" ]; then
+if [ "$briefs_ready" -eq 1 ]; then
   bash "$SKILLS_DIR/scripts/install-briefs.sh" apply --quiet || failed=1
 fi
 
