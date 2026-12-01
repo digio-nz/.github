@@ -1,8 +1,13 @@
 # Migrate locked
 
-This action migrates the Production database of a Gated product from the checkout of the released commit.
+`migrate-locked.mjs` migrates the database of a Gated product from a product checkout.
 It runs the product's migration script under a session advisory lock, so two migrations of one database run one after the other.
 The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#migrations) owns the migration rule. [`release-lib`](../release-lib/README.md) says how the actions get their secrets.
+
+Two callers run the same script with the same lock key:
+
+- The action migrates the Production database in a release.
+- A Vercel Preview build migrates the Preview database. See [In a Preview build](#in-a-preview-build).
 
 ## What a product does before the step
 
@@ -20,32 +25,91 @@ The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/
 | `environments-file` | no | The map of 1Password Environments, relative to the workspace. See `release-lib`. |
 
 Secret: `PRODUCTION_DATABASE_URL_UNPOOLED` from `<repo>-ci-release`. It must be the direct URL, not the pooler URL.
+The action gives it to the script as `MIGRATE_DATABASE_URL`.
 
-## What it does
+## What the script does
 
-1. It refuses a URL whose host contains `-pooler`, and a URL with a `host` or `hostaddr` query parameter. A transaction-mode pooler does not hold a session between statements, so the lock would not hold.
-2. It connects, logs the database host only, and takes `pg_advisory_lock(<lock-key>)`.
-3. It reads the drizzle ledger, `drizzle.__drizzle_migrations`.
-4. It runs `npm run <npm-script>` with `DATABASE_URL` set to the direct URL. It removes `PRODUCTION_DATABASE_URL_UNPOOLED`, `DATABASE_URL_UNPOOLED` and `DATABASE_URL_DIRECT` from the script's environment, so that no other URL overrides it.
-5. It reads the ledger again and logs the tag of each migration that the script applied.
-6. It releases the lock. If a step fails, the end of the session releases the lock.
+The script reads these values from its environment:
+
+| Name | Required | What it is |
+| --- | --- | --- |
+| `MIGRATE_DATABASE_URL` | yes | The direct URL of the database to migrate. |
+| `LOCK_KEY` | yes | The product's advisory lock key. |
+| `NPM_SCRIPT` | no | The npm script. The default is `db:migrate`. |
+| `MIGRATIONS_FOLDER` | no | The migrations folder. The default is `drizzle`. |
+
+1. It refuses to run when `VERCEL_ENV` is `production`. A Vercel Production build never migrates. The release workflow does.
+2. It refuses a URL whose host contains `-pooler`, and a URL with a `host` or `hostaddr` query parameter. A transaction-mode pooler does not hold a session between statements, so the lock would not hold.
+3. It connects, logs the database host only, and takes `pg_advisory_lock(<lock-key>)`.
+4. It reads the drizzle ledger, `drizzle.__drizzle_migrations`.
+5. It runs `npm run <npm-script>` with `DATABASE_URL` set to the direct URL. It removes `MIGRATE_DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `DATABASE_URL_DIRECT` from the script's environment, so that no other URL overrides it.
+6. It reads the ledger again and logs the tag of each migration that the script applied.
+7. It releases the lock. If a step fails, the end of the session releases the lock.
 
 The script runs in its own process group.
-If the session that holds the lock fails or closes, the lock is gone. A SIGINT or SIGTERM to the action has the same result.
-The action then sends SIGTERM to the group, and SIGKILL after 5 seconds. It waits until each process has exited, and fails the release.
-If a process outlives SIGKILL, the step fails and names the group.
+If the session that holds the lock fails or closes, the lock is gone. A SIGINT or SIGTERM to `migrate-locked.mjs` has the same result.
+It then sends SIGTERM to the group, and SIGKILL after 5 seconds. It waits until each process has exited, and fails.
+If a process outlives SIGKILL, it fails and names the group.
 
-If the stop comes while the action waits for the connection or the lock, the session ends at once and the script does not start.
-If the script exits but leaves a process running, the action stops that process and the step fails.
+If the stop comes while it waits for the connection or the lock, the session ends at once and the script does not start.
+If the script exits but leaves a process running, it stops that process and fails.
 
-A failed script stops the release before the promotion.
+A failed migration stops the release before the promotion, and stops the Preview build.
 The product owns its migration files, its journal checks and the connection settings of its migration script.
+
+## In a Preview build
+
+A Vercel build cannot run a GitHub action, so the Preview build fetches the script and runs it.
+The script needs two files and no other: `migrate-locked/migrate-locked.mjs` and `release-lib/common.mjs`. It needs Node 24 or later.
+
+The product pins three values:
+
+- The commit of this repository. Use the commit that the product's release workflow pins for `migrate-locked`.
+- The sha256 of each of the two files at that commit.
+
+Change the three values and the release workflow's pin in one PR.
+
+The Preview build does these steps, in this order, and stops at the first failure:
+
+1. Run the Preview's database guard, `scripts/preview/database-guard.mjs`. See [`preview-provision`](../preview-provision/README.md).
+2. Fetch the two files from `raw.githubusercontent.com` at the pinned commit. Keep the folder layout, because `migrate-locked.mjs` imports `../release-lib/common.mjs`.
+3. Check each file against its pinned sha256. A failed fetch or a mismatch stops the build and names the file.
+4. Run `migrate-locked.mjs` from the product checkout, with these values:
+   - `MIGRATE_DATABASE_URL`: the direct URL of the Preview's database, not the pooler URL.
+   - `LOCK_KEY`: the same key as the release workflow's `lock-key`.
+   - Each value that the product's migration script needs to run DDL on a remote database, for example `ALLOW_REMOTE_DDL=1`.
+
+For example, in a Bash build script:
+
+```bash
+set -euo pipefail
+node scripts/preview/database-guard.mjs
+ref=<commit>
+dir=$(mktemp -d)
+for file in migrate-locked/migrate-locked.mjs release-lib/common.mjs; do
+  mkdir -p "$dir/${file%/*}"
+  curl -fsS --retry 3 -o "$dir/$file" "https://raw.githubusercontent.com/digio-nz/.github/$ref/.github/actions/$file" ||
+    { echo "could not fetch $file at $ref" >&2; exit 1; }
+done
+(cd "$dir" && sha256sum --check --strict - <<EOF
+<sha256>  migrate-locked/migrate-locked.mjs
+<sha256>  release-lib/common.mjs
+EOF
+)
+MIGRATE_DATABASE_URL="$DATABASE_URL_UNPOOLED" LOCK_KEY=<lock-key> ALLOW_REMOTE_DDL=1 \
+  node "$dir/migrate-locked/migrate-locked.mjs"
+```
+
+`sha256sum --check` prints `FAILED` after the name of a file that does not match, and exits 1.
 
 ## Proof
 
-`migrate-locked.test.mjs` uses a fake `pg` client.
+`migrate-locked.test.mjs` uses a fake `pg` client. It also runs the script from a folder that holds only the two fetched files.
+
 `migrate-locked.db.test.mjs` runs two migrations at once against a disposable Postgres. It proves that the second waits for the first and then applies nothing.
 It needs `MIGRATE_LOCKED_TEST_URL` and `MIGRATE_LOCKED_PG`, a folder that holds `node_modules/pg`. Without them it fails. `check-migrate-locked.yml` supplies both.
+
+`release-lib/wiring.test.mjs` proves that the action gives `PRODUCTION_DATABASE_URL_UNPOOLED` to the script as `MIGRATE_DATABASE_URL`.
 
 ```sh
 node --test .github/actions/migrate-locked/migrate-locked.test.mjs

@@ -1,8 +1,8 @@
 // Offline fixtures only: a fake pg client and a fake migration script.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -12,7 +12,7 @@ import { childEnv, loadClient, migrateLocked, parseEnv, runScript } from "./migr
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const URL = "postgresql://owner@ep-direct-1.example.neon.tech/app?sslmode=require";
-const ENV = { PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042", PATH: "/usr/bin" };
+const ENV = { MIGRATE_DATABASE_URL: URL, LOCK_KEY: "4242000000000000042", PATH: "/usr/bin" };
 const SQL = { "0001_first": "CREATE TABLE a (id int);", "0002_second": "CREATE TABLE b (id int);" };
 const hash = (sql) => createHash("sha256").update(sql).digest("hex");
 
@@ -79,7 +79,7 @@ async function pidFrom(pidFile) {
   return Number(readFileSync(pidFile, "utf8"));
 }
 
-const actionEnv = () => ({ PATH: process.env.PATH, HOME: process.env.HOME, PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042" });
+const actionEnv = () => ({ PATH: process.env.PATH, HOME: process.env.HOME, MIGRATE_DATABASE_URL: URL, LOCK_KEY: "4242000000000000042" });
 
 // A pg module for a real process of the action. With lockWaits, the lock query waits until the session ends.
 // With connectHangs, connect never settles and holds no handle, as pg does after end() during a handshake.
@@ -137,7 +137,7 @@ describe("migrate locked", () => {
     });
     assert.deepEqual(applied, ["0002_second"]);
     assert.equal(scriptEnv.DATABASE_URL, URL);
-    for (const name of ["PRODUCTION_DATABASE_URL_UNPOOLED", "DATABASE_URL_DIRECT", "DATABASE_URL_UNPOOLED"]) assert.equal(scriptEnv[name], undefined);
+    for (const name of ["MIGRATE_DATABASE_URL", "DATABASE_URL_DIRECT", "DATABASE_URL_UNPOOLED"]) assert.equal(scriptEnv[name], undefined);
     assert.ok(db.queries.includes("SELECT pg_advisory_lock($1::bigint) 4242000000000000042"));
     assert.equal(db.queries.at(-1), "SELECT pg_advisory_unlock($1::bigint) 4242000000000000042");
     assert.equal(db.ended, 1);
@@ -309,13 +309,13 @@ writeFileSync(${JSON.stringify(pidFile)}, String(left.pid));`,
 
   it("refuses the pooler host, a bad URL, a bad lock key or a bad script name before connecting", () => {
     for (const env of [
-      { PRODUCTION_DATABASE_URL_UNPOOLED: "postgresql://o@ep-x-pooler.example.neon.tech/app" },
-      { PRODUCTION_DATABASE_URL_UNPOOLED: "https://example.nz" },
-      { PRODUCTION_DATABASE_URL_UNPOOLED: "" },
+      { MIGRATE_DATABASE_URL: "postgresql://o@ep-x-pooler.example.neon.tech/app" },
+      { MIGRATE_DATABASE_URL: "https://example.nz" },
+      { MIGRATE_DATABASE_URL: "" },
       { LOCK_KEY: "" },
       { LOCK_KEY: "9223372036854775808" },
       { NPM_SCRIPT: "db:migrate; rm -rf /" },
-      { PRODUCTION_DATABASE_URL_UNPOOLED: "postgresql://o@ep-direct.example.neon.tech/app?host=ep-direct-pooler.example.neon.tech" },
+      { MIGRATE_DATABASE_URL: "postgresql://o@ep-direct.example.neon.tech/app?host=ep-direct-pooler.example.neon.tech" },
     ])
       assert.throws(() => parseEnv({ ...ENV, ...env }), (error) => error.exitCode === 2 && !error.message.includes(":p@"));
   });
@@ -325,7 +325,29 @@ writeFileSync(${JSON.stringify(pidFile)}, String(left.pid));`,
   });
 
   it("gives the script DATABASE_URL and no other database URL", () => {
-    const env = childEnv({ PRODUCTION_DATABASE_URL_UNPOOLED: URL, DATABASE_URL: "x", KEEP: "1" }, URL);
+    const env = childEnv({ MIGRATE_DATABASE_URL: URL, DATABASE_URL: "x", KEEP: "1" }, URL);
     assert.deepEqual(env, { DATABASE_URL: URL, KEEP: "1" });
+  });
+});
+
+describe("migrate-locked in a Preview build", () => {
+  it("takes the Preview URL and refuses a Vercel Production build", () => {
+    assert.equal(parseEnv({ ...ENV, VERCEL_ENV: "preview" }).host, "ep-direct-1.example.neon.tech");
+    assert.throws(() => parseEnv({ ...ENV, VERCEL_ENV: "production" }), (error) => error.exitCode === 2 && /never migrates/.test(error.message));
+  });
+
+  it("runs from the two fetched files alone", () => {
+    const fetched = mkdtempSync(join(tmpdir(), "fetched-"));
+    for (const file of ["migrate-locked/migrate-locked.mjs", "release-lib/common.mjs"]) {
+      mkdirSync(join(fetched, dirname(file)), { recursive: true });
+      copyFileSync(join(HERE, "..", file), join(fetched, file));
+    }
+    const result = spawnSync(process.execPath, [join(fetched, "migrate-locked", "migrate-locked.mjs")], {
+      cwd: mkdtempSync(join(tmpdir(), "no-pg-")),
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, ...ENV, VERCEL_ENV: "preview" },
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /no installed pg/);
   });
 });

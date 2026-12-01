@@ -60,7 +60,7 @@ describe("migrate locked against Postgres", () => {
   it("serializes two migrations of one database, and the second finds nothing to apply", async () => {
     const dir = checkout();
     const migrateLog = join(dir, "migrate.log");
-    const env = { ...process.env, PRODUCTION_DATABASE_URL_UNPOOLED: url, LOCK_KEY: "4242000000000000042", MIGRATE_LOG: migrateLog };
+    const env = { ...process.env, MIGRATE_DATABASE_URL: url, LOCK_KEY: "4242000000000000042", MIGRATE_LOG: migrateLog };
     const Client = loadClient(dir);
     const results = await Promise.all([1, 2].map(() => migrateLocked({ env, cwd: dir, Client, log: () => {} })));
     assert.deepEqual(results.map((applied) => applied.length).sort(), [0, 1]);

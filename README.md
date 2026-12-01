@@ -35,7 +35,7 @@ Gated products also pin one action for each step of a manual release:
 | --- | --- |
 | [`release-proof`](.github/actions/release-proof/README.md) | Proves the commit. |
 | [`production-build`](.github/actions/production-build/README.md) | Builds the proven commit as a staged Production deployment. |
-| [`migrate-locked`](.github/actions/migrate-locked/README.md) | Migrates the Production database under an advisory lock. |
+| [`migrate-locked`](.github/actions/migrate-locked/README.md) | Migrates the Production database under an advisory lock. Preview builds fetch and run the same script. |
 | [`deploy-check`](.github/actions/deploy-check/README.md) | Checks the staged deployment before the promotion and the domain after it. |
 | [`promote-production`](.github/actions/promote-production/README.md) | Moves the domain to the staged deployment. |
 | [`slack-report`](.github/actions/slack-report/README.md) | Tells the release channel of the published release. |
