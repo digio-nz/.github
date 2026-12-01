@@ -33,3 +33,4 @@ This public repo holds the org issue forms, the PR template, the shared workflow
 | [`image/README.md`](image/README.md) | Before you change the workbench image, `hooks/` or `lib/`. |
 | [`bench/README.md`](bench/README.md) | Before you change the test bench. |
 | [`.github/actions/preview-provision/README.md`](.github/actions/preview-provision/README.md) | Before you change Preview provisioning. |
+| [`.github/actions/release-lib/README.md`](.github/actions/release-lib/README.md) | Before you change `release-proof`, `production-build`, `migrate-locked`, `deploy-check`, `promote-production`, `slack-report` or `release-lib`. Then read the README of that action. |

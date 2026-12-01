@@ -1,0 +1,36 @@
+# The the promotion self-test, for each pull request that touches the action, the shared release code or this workflow.
+# It uses stub APIs, so it needs no network, dependency or credential. The shared tests also run each release action's step.
+name: Check Promote Production
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/promote-production/**"
+      - ".github/actions/release-lib/**"
+      - ".github/workflows/check-promote-production.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-promote-production-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    name: Promote Production Self-Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Out the Repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Install PyYAML
+        run: python3 -m pip install --user PyYAML
+      - name: Self-Test Promote Production
+        run: node --test '.github/actions/promote-production/*.test.mjs' '.github/actions/release-lib/*.test.mjs'

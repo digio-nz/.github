@@ -1,4 +1,4 @@
-# The Production build self-test, for each pull request that touches the shared action or this workflow.
+# The Production build self-test, for each pull request that touches the action, the shared release code or this workflow.
 # It uses stub APIs, so it needs no network, dependency or credential.
 name: Check Production Build
 
@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - ".github/actions/production-build/**"
+      - ".github/actions/release-lib/**"
       - ".github/workflows/check-production-build.yml"
 
 permissions:
@@ -29,5 +30,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "26"
+      - name: Install PyYAML
+        run: python3 -m pip install --user PyYAML
       - name: Self-Test the Production Build
-        run: node --test .github/actions/production-build/production-build.test.mjs
+        run: node --test '.github/actions/production-build/*.test.mjs' '.github/actions/release-lib/*.test.mjs'

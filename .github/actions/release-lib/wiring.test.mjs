@@ -1,0 +1,127 @@
+// Runs the step of each release action.yml with stub `op` and `node`, and checks what each script would get.
+// Offline. It needs python3 with PyYAML, as the discipline gate tests do.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ACTIONS = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SHA = "a".repeat(40);
+const RELEASE = { VERCEL_PROMOTE_TOKEN: "promote-value", PRODUCTION_DATABASE_URL_UNPOOLED: "db-value", OTHER_RELEASE: "x" };
+const MAINTENANCE = { VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value", RELEASE_SLACK_TOKEN: "slack-value", RELEASE_SLACK_CHANNEL: "C1" };
+const VALUES = new Set([...Object.values(RELEASE), ...Object.values(MAINTENANCE)]);
+
+function readAction(name) {
+  const json = execFileSync("python3", ["-c", "import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))", join(ACTIONS, name, "action.yml")]);
+  return JSON.parse(json);
+}
+
+function workspace() {
+  const dir = mkdtempSync(join(tmpdir(), "wiring-"));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  mkdirSync(join(dir, "scripts", "secrets"), { recursive: true });
+  mkdirSync(join(dir, "promoted"));
+  const envFile = (values) => Object.entries(values).map(([k, v]) => `${k}=${v}`).join("\n");
+  writeFileSync(join(dir, "rel.env"), envFile(RELEASE));
+  writeFileSync(join(dir, "maint.env"), envFile(MAINTENANCE));
+  writeFileSync(join(dir, "scripts", "secrets", "environments.json"), JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }));
+  writeFileSync(join(bin, "op"), `#!/usr/bin/env bash\nset -a; . "${dir}/$3.env"; set +a; shift 4; exec "$@"\n`);
+  writeFileSync(join(bin, "node"), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${dir}/args"; env > "${dir}/env"; pwd > "${dir}/cwd"; echo out=1\n`);
+  for (const stub of ["op", "node"]) chmodSync(join(bin, stub), 0o755);
+  return dir;
+}
+
+function runStep(name, inputs, env = {}) {
+  const action = readAction(name);
+  const values = { ...Object.fromEntries(Object.entries(action.inputs).map(([k, v]) => [k, v.default ?? ""])), ...inputs };
+  const dir = workspace();
+  const expand = (text) =>
+    String(text)
+      .replace(/\$\{\{ inputs\.([\w-]+) \}\}/g, (_, key) => values[key])
+      .replace(/\$\{\{ github\.workspace \}\}/g, dir);
+  const [step] = action.runs.steps;
+  const stepEnv = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, expand(v)]));
+  const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+    cwd: join(dir, expand(step["working-directory"] ?? ".")),
+    encoding: "utf8",
+    env: {
+      PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
+      GITHUB_ACTION_PATH: join(ACTIONS, name),
+      GITHUB_REPOSITORY: "digio-nz/full",
+      GITHUB_WORKSPACE: dir,
+      RUNNER_TEMP: dir,
+      GITHUB_OUTPUT: join(dir, "output"),
+      OP_SERVICE_ACCOUNT_TOKEN: "op-token",
+      ...stepEnv,
+      ...env,
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const scriptEnv = Object.fromEntries(readFileSync(join(dir, "env"), "utf8").split("\n").filter(Boolean).map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  return {
+    args: readFileSync(join(dir, "args"), "utf8").trim().split("\n"),
+    env: scriptEnv,
+    secrets: Object.keys(scriptEnv).filter((k) => VALUES.has(scriptEnv[k])).sort(),
+    cwd: readFileSync(join(dir, "cwd"), "utf8").trim(),
+    output: existsSync(join(dir, "output")) ? readFileSync(join(dir, "output"), "utf8") : "",
+    dir,
+  };
+}
+
+const VERCEL = { "vercel-org-id": "team_shared", "vercel-project-id": "prj_full" };
+
+describe("action wiring", () => {
+  it("release-proof gets its inputs and only the promote token", () => {
+    const run = runStep("release-proof", { ...VERCEL, sha: SHA, "full-suite-workflow": "nightly.yml", "required-jobs": "A\nB", "github-token": "gh" });
+    assert.match(run.args[0], /release-proof\.mjs$/);
+    assert.deepEqual(run.secrets, ["VERCEL_TOKEN"]);
+    assert.equal(run.env.INPUT_SHA, SHA);
+    assert.equal(run.env.GITHUB_TOKEN, "gh");
+    assert.equal(run.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
+    assert.match(run.output, /out=1/);
+  });
+
+  it("production-build gets the promote token and writes its outputs", () => {
+    const run = runStep("production-build", { ...VERCEL, sha: SHA, "production-domain": "full.example.nz" });
+    assert.deepEqual(run.args.slice(1), ["apply", SHA]);
+    assert.deepEqual(run.secrets, ["VERCEL_TOKEN"]);
+    assert.equal(run.env.PRODUCTION_DOMAIN, "full.example.nz");
+    assert.match(run.output, /out=1/);
+  });
+
+  it("migrate-locked runs in the released checkout with only the database URL", () => {
+    const run = runStep("migrate-locked", { "working-directory": "promoted", "lock-key": "7262000000000000001" });
+    assert.equal(run.cwd, join(run.dir, "promoted"));
+    assert.deepEqual(run.secrets, ["PRODUCTION_DATABASE_URL_UNPOOLED"]);
+    assert.equal(run.env.LOCK_KEY, "7262000000000000001");
+  });
+
+  it("promote-production gets the deployment and the promote token", () => {
+    const run = runStep("promote-production", { ...VERCEL, "deployment-id": "dpl_abc", "production-domain": "full.example.nz" });
+    assert.equal(run.args[1], "dpl_abc");
+    assert.deepEqual(run.secrets, ["VERCEL_TOKEN"]);
+  });
+
+  it("deploy-check gives a deployment host the token and the bypass secret", () => {
+    const run = runStep("deploy-check", { ...VERCEL, host: "full-abc-digio.vercel.app", "expected-commit": SHA, "product-check": "check.sh", attempts: "5" });
+    assert.deepEqual(run.args.slice(1), ["check", "full-abc-digio.vercel.app"]);
+    assert.deepEqual(run.secrets, ["VERCEL_AUTOMATION_BYPASS_SECRET", "VERCEL_TOKEN"]);
+    assert.equal(run.env.PRODUCT_CHECK, join(run.dir, "check.sh"));
+  });
+
+  it("deploy-check gives a custom domain no secret, even one in the step's environment", () => {
+    const run = runStep("deploy-check", { ...VERCEL, host: "full.example.nz", "expected-commit": SHA }, { VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value" });
+    assert.deepEqual(run.args.slice(1), ["check", "full.example.nz"]);
+    assert.deepEqual(run.secrets, []);
+  });
+
+  it("slack-report gets only the Slack values", () => {
+    const run = runStep("slack-report", { tag: `production-1-${SHA}`, sha: SHA, "github-token": "gh" });
+    assert.deepEqual(run.secrets, ["RELEASE_SLACK_CHANNEL", "RELEASE_SLACK_TOKEN"]);
+    assert.equal(run.env.RELEASE_TAG, `production-1-${SHA}`);
+  });
+});

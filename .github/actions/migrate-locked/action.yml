@@ -1,0 +1,37 @@
+# The Production migration of a Gated release as a composite action. README.md owns the contract.
+# Inputs go in through env, never into the script text.
+name: Migrate Locked
+description: Migrate a Gated product's Production database from the released commit's checkout, under a session advisory lock.
+inputs:
+  working-directory:
+    description: The checkout of the released commit, with its dependencies installed, relative to the workspace
+    required: true
+  lock-key:
+    description: The product's advisory lock key, the same key that its Preview builds take
+    required: true
+  npm-script:
+    description: The npm script that applies the migrations to DATABASE_URL
+    required: false
+    default: db:migrate
+  migrations-folder:
+    description: The folder of the drizzle migrations and meta/_journal.json, relative to the checkout
+    required: false
+    default: drizzle
+  environments-file:
+    description: The product's map of 1Password Environment names to ids, relative to the workspace
+    required: false
+    default: scripts/secrets/environments.json
+runs:
+  using: composite
+  steps:
+    - name: migrate-locked.mjs
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        LOCK_KEY: ${{ inputs.lock-key }}
+        NPM_SCRIPT: ${{ inputs.npm-script }}
+        MIGRATIONS_FOLDER: ${{ inputs.migrations-folder }}
+        ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:PRODUCTION_DATABASE_URL_UNPOOLED -- \
+          node "$GITHUB_ACTION_PATH/migrate-locked.mjs"

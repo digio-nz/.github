@@ -1,0 +1,46 @@
+# The Slack report of a Gated release as a composite action. README.md owns the contract.
+# Inputs go in through env, never into the script text.
+name: Slack Report
+description: Tell the release channel once of a Gated product's published Production release.
+inputs:
+  tag:
+    description: The tag of the published release, production-<run id>-<sha>
+    required: true
+  sha:
+    description: The promoted commit, 40 hex characters
+    required: true
+  headline:
+    description: The first words of the message
+    required: false
+    default: Production release
+  summary:
+    description: Lines that the product adds under the commit
+    required: false
+    default: ""
+  environments-file:
+    description: The product's map of 1Password Environment names to ids, relative to the workspace
+    required: false
+    default: scripts/secrets/environments.json
+  github-token:
+    description: A token that reads the repository's releases
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: slack-report.mjs
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_SHA: ${{ inputs.sha }}
+        HEADLINE: ${{ inputs.headline }}
+        SUMMARY: ${{ inputs.summary }}
+        ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" \
+          ci-maintenance:RELEASE_SLACK_TOKEN ci-maintenance:RELEASE_SLACK_CHANNEL -- \
+          node "$GITHUB_ACTION_PATH/slack-report.mjs" || {
+          echo "::error title=Slack report::Slack was not told of the release $RELEASE_TAG; production stays promoted"
+          exit 1
+        }

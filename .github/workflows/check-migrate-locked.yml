@@ -1,0 +1,52 @@
+# The locked migration self-test, for each pull request that touches the action, the shared release code or this workflow.
+# The offline tests use a fake pg client. The database test runs two migrations at once against a disposable Postgres,
+# with the pg package at the version that the Gated products use. The shared tests also run each release action's step.
+name: Check Migrate Locked
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/migrate-locked/**"
+      - ".github/actions/release-lib/**"
+      - ".github/workflows/check-migrate-locked.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-migrate-locked-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    name: Migrate Locked Self-Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: selftest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - name: Check Out the Repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Install PyYAML
+        run: python3 -m pip install --user PyYAML
+      - name: Install pg for the Database Test
+        run: npm install --prefix "$RUNNER_TEMP/pg" --no-save --no-package-lock --ignore-scripts pg@8.23.1
+      - name: Self-Test Migrate Locked
+        env:
+          MIGRATE_LOCKED_TEST_URL: postgresql://postgres:selftest@localhost:5432/postgres
+        run: |
+          export MIGRATE_LOCKED_PG="$RUNNER_TEMP/pg"
+          node --test '.github/actions/migrate-locked/*.test.mjs' '.github/actions/release-lib/*.test.mjs'

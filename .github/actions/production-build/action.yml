@@ -1,0 +1,45 @@
+# The Production build of a Gated release as a composite action. README.md owns the contract.
+# Inputs go in through env, never into the script text.
+name: Production Build
+description: Build or reuse a STAGED Production deployment of one proven commit, for a Gated release.
+inputs:
+  sha:
+    description: The proven commit, 40 hex characters
+    required: true
+  vercel-org-id:
+    description: The Vercel team id, team_...
+    required: true
+  vercel-project-id:
+    description: The Vercel project id, prj_...
+    required: true
+  production-domain:
+    description: The Production domain, for example product.example.nz
+    required: true
+  environments-file:
+    description: The product's map of 1Password Environment names to ids, relative to the workspace
+    required: false
+    default: scripts/secrets/environments.json
+outputs:
+  deployment-id:
+    description: The staged deployment, dpl_...
+    value: ${{ steps.build.outputs.deployment_id }}
+  deployment-url:
+    description: The staged deployment's own https://<host>.vercel.app URL
+    value: ${{ steps.build.outputs.deployment_url }}
+runs:
+  using: composite
+  steps:
+    - name: production-build.mjs apply
+      id: build
+      shell: bash
+      env:
+        RELEASE_SHA: ${{ inputs.sha }}
+        VERCEL_ORG_ID: ${{ inputs.vercel-org-id }}
+        VERCEL_PROJECT_ID: ${{ inputs.vercel-project-id }}
+        PRODUCTION_DOMAIN: ${{ inputs.production-domain }}
+        ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN -- \
+          node "$GITHUB_ACTION_PATH/production-build.mjs" apply "$RELEASE_SHA" > "$RUNNER_TEMP/production-build"
+        cat "$RUNNER_TEMP/production-build"
+        cat "$RUNNER_TEMP/production-build" >> "$GITHUB_OUTPUT"
