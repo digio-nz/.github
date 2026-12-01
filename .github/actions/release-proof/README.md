@@ -25,7 +25,7 @@ Outputs: `sha`, the proven commit, and `run-id`, the full-suite run that proved 
 ## What it checks
 
 1. The commit is in the history of `main`.
-2. The newest CI run of the commit succeeded. It must be a `push` or `merge_group` run of `ci-workflow` from this repository.
+2. The newest CI run of the commit succeeded. It must be a `merge_group` run, or a `push` run on `main`, of `ci-workflow` from this repository.
 3. A full-suite run of the commit qualifies. It must be a run of `full-suite-workflow` on `main`, from this repository, through `schedule` or `workflow_dispatch`, and it must succeed.
    Each job in `required-jobs` must succeed in it.
    A `workflow_dispatch` run must also pass `Full suite proof` and each job in `dispatch-jobs`.
@@ -33,7 +33,7 @@ Outputs: `sha`, the proven commit, and `run-id`, the full-suite run that proved 
 4. No Production variable whose name starts with `DATABASE_` comes from a Vercel integration.
    An integration that writes Production and Preview variables can point Production at the data of a Preview.
 
-When `sha` is empty, the action reads the full-suite runs of `main`, newest first, and takes the first run that passes step 3. Then it does steps 1 to 4 for that commit.
+When `sha` is empty, the action reads the full-suite runs of `main`, newest first, one page at a time. It takes the first run whose commit passes steps 1 to 3, then does step 4.
 
 ## Refusals
 

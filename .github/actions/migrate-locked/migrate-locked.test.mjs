@@ -26,6 +26,10 @@ function fakeDatabase(applied = []) {
   db.Client = class {
     constructor({ connectionString }) {
       assert.equal(connectionString, URL);
+      db.client = this;
+    }
+    on(event, handler) {
+      if (event === "error") db.onError = handler;
     }
     async connect() {}
     async end() {
@@ -75,6 +79,27 @@ describe("migrate locked", () => {
       migrateLocked({ env: ENV, cwd: checkout(), Client: db.Client, log: () => {}, run: async () => 3 }),
       /npm run db:migrate exited 3/,
     );
+    assert.equal(db.ended, 1);
+  });
+
+  it("stops the script at once when the session that holds the lock drops", async () => {
+    const db = fakeDatabase();
+    let signalSeen;
+    await assert.rejects(
+      migrateLocked({
+        env: ENV,
+        cwd: checkout(),
+        Client: db.Client,
+        log: () => {},
+        run: async (cwd, script, env, signal) => {
+          db.onError(new Error("Connection terminated unexpectedly"));
+          signalSeen = signal.aborted;
+          return 1;
+        },
+      }),
+      /session that held the lock was lost, so npm run db:migrate was stopped/,
+    );
+    assert.equal(signalSeen, true);
     assert.equal(db.ended, 1);
   });
 

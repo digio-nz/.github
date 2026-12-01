@@ -67,11 +67,11 @@ export function childEnv(env, url) {
   return child;
 }
 
-function runScript(cwd, script, env) {
+function runScript(cwd, script, env, signal) {
   return new Promise((done, fail) => {
-    const child = spawn("npm", ["run", script], { cwd, stdio: "inherit", env });
-    child.on("error", fail);
-    child.on("exit", (code, signal) => done(code ?? (signal ? 1 : 0)));
+    const child = spawn("npm", ["run", script], { cwd, stdio: "inherit", env, signal, killSignal: "SIGTERM" });
+    child.on("error", (error) => (error.name === "AbortError" ? done(1) : fail(error)));
+    child.on("exit", (code, exitSignal) => done(code ?? (exitSignal ? 1 : 0)));
   });
 }
 
@@ -80,10 +80,12 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
   requireThat(existsSync(join(cwd, config.folder, "meta", "_journal.json")), `${config.folder}/meta/_journal.json is not in ${cwd}`, 2);
   const tags = migrationTags(cwd, config.folder);
   const client = new Client({ connectionString: config.url });
-  // A dropped session releases the lock; the next query then fails with this error.
+  // A dropped session releases the lock, so the script stops at once and the release stops.
   let lost;
+  const stop = new AbortController();
   client.on?.("error", (error) => {
     lost = error;
+    stop.abort();
   });
   await client.connect();
   try {
@@ -92,9 +94,9 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
     log(`lock held; running npm run ${config.script}`);
     const before = new Set(await appliedHashes(client));
-    const code = await run(cwd, config.script, childEnv(env, config.url));
+    const code = await run(cwd, config.script, childEnv(env, config.url), stop.signal);
+    requireThat(!lost, `the database session that held the lock was lost, so npm run ${config.script} was stopped; the deployment is not promoted`);
     requireThat(code === 0, `npm run ${config.script} exited ${code}; the deployment is not promoted`);
-    requireThat(!lost, "the database session that held the lock was lost; the deployment is not promoted");
     const applied = (await appliedHashes(client)).filter((hash) => !before.has(hash));
     if (applied.length === 0) log("nothing to apply");
     for (const hash of applied) log(`applied ${tags.get(hash) ?? hash}`);

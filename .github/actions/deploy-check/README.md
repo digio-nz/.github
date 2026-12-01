@@ -9,7 +9,7 @@ The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/
 | Input | Required | What it is |
 | --- | --- | --- |
 | `host` | yes | The staged deployment's own host, `<name>.vercel.app`, or the Production domain. For the staged deployment, give the `deployment-host` output of `production-build`. |
-| `deployment-id` | no | The deployment that a `*.vercel.app` host must be. The release gives the `deployment-id` output of `production-build`, so that it checks the deployment that it promotes. |
+| `deployment-id` | for a `*.vercel.app` host | The deployment that the host must be. Give the `deployment-id` output of `production-build`, so that the release checks the deployment that it promotes. |
 | `expected-commit` | yes | The commit that the host must serve. |
 | `vercel-org-id` | yes | The Vercel team id, `team_...`. |
 | `vercel-project-id` | yes | The Vercel project id, `prj_...`. |
@@ -25,7 +25,7 @@ A custom domain gets neither.
 
 Vercel Authentication protects a staged deployment. The bypass secret passes it.
 
-1. The action asks the Vercel API for the deployment at the host. The deployment must be of `vercel-project-id`, and its URL or one of its aliases must be the host. When `deployment-id` is set, the deployment must be that one. If not, the check fails, names the host and sends nothing to it.
+1. The action asks the Vercel API for the deployment at the host. The deployment must be of `vercel-project-id`, and its URL or one of its aliases must be the host. The deployment must also be `deployment-id`. If not, the check fails, names the host and sends nothing to it.
 2. The action starts a proxy on `127.0.0.1`. The proxy is the only code that holds the secret.
    It sends each request to `https://<host>` only, with the header `x-vercel-protection-bypass`, and follows no redirect.
    It removes a bypass header that a caller sends.

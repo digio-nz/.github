@@ -8,7 +8,7 @@ inputs:
     description: The staged deployment's own *.vercel.app host, or the Production domain
     required: true
   deployment-id:
-    description: For a *.vercel.app host, the deployment that the host must be, dpl_... The release passes the output of production-build.
+    description: The deployment that a *.vercel.app host must be, dpl_..., from production-build. Required for a *.vercel.app host.
     required: false
     default: ""
   expected-commit:

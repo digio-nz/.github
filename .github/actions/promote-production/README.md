@@ -18,11 +18,11 @@ Secret: `VERCEL_PROMOTE_TOKEN` from `<repo>-ci-release`.
 
 ## What it does
 
-1. It reads the deployment. The deployment must be of this project, have the target `production`, be `READY`, and be `STAGED` or `PROMOTED`. If not, it does not request a promotion.
+1. It reads the deployment. The deployment must be of this project, have the target `production`, be `READY`, and not be in a rolling release. `production-build` uses the same rule. If not, the action stops and writes nothing.
 2. It requests the promotion. A conflict (HTTP 409) can mean that the deployment is already current, so step 3 decides.
 3. It reads the project's Production target and the domain's alias every 5 seconds, for a maximum of 300 seconds. Both must name the deployment.
    If the alias is missing (HTTP 404), the action reads it again, as on a project's first promotion.
-4. Whatever the result, it sets `autoAssignCustomDomains` to `false` and reads it back. If the value is not `false`, it fails, so that a merge to `main` never takes the domain.
+4. Whatever the result of steps 2 and 3, it sets `autoAssignCustomDomains` to `false` and reads it back. If the value is not `false`, it fails, so that a merge to `main` never takes the domain. If step 3 also failed, the error names both.
 
 ## Refusals
 

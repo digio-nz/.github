@@ -46,7 +46,10 @@ function fake(world = {}) {
   const github = async (path) => {
     calls.push(path);
     const [route, query] = path.split("?");
-    if (route.startsWith("/repos/digio-nz/full/compare/")) return { data: { status: state.compare } };
+    if (route.startsWith("/repos/digio-nz/full/compare/")) {
+      const sha = route.split("/").at(-1).split("...")[0];
+      return { data: { status: state.compareBySha?.[sha] ?? state.compare } };
+    }
     if (route === "/repos/digio-nz/full/actions/workflows/ci.yml/runs") {
       const sha = new URLSearchParams(query).get("head_sha");
       return { data: { workflow_runs: (state.ciBySha?.[sha] ?? state.ci).map((r) => ({ ...r, head_sha: sha })) } };
@@ -145,6 +148,12 @@ describe("release proof", () => {
     const nightly = [run(4, { created_at: "2026-11-20T00:00:00Z" }), run(5, { head_sha: red, created_at: "2026-11-30T00:00:00Z" })];
     const ciBySha = { [red]: [ciRun({ conclusion: "failure" })] };
     assert.deepEqual(await prove({ nightly, jobs: { 4: green, 5: green }, ciBySha }, { INPUT_SHA: "" }), { sha: SHA, runId: 4 });
+  });
+
+  it("with no SHA, skips a proven commit that is no longer in main", async () => {
+    const gone = "e".repeat(40);
+    const nightly = [run(4, { created_at: "2026-11-20T00:00:00Z" }), run(6, { head_sha: gone, created_at: "2026-11-30T00:00:00Z" })];
+    assert.deepEqual(await prove({ nightly, jobs: { 4: green, 6: green }, compareBySha: { [gone]: "diverged" } }, { INPUT_SHA: "" }), { sha: SHA, runId: 4 });
   });
 
   it("refuses when Vercel pages the environment variables", async () => {

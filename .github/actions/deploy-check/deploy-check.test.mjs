@@ -19,6 +19,7 @@ const ENV = {
   EXPECTED_COMMIT: SHA,
   VERCEL_TOKEN: "vercel-token",
   VERCEL_AUTOMATION_BYPASS_SECRET: SECRET,
+  DEPLOYMENT_ID: "dpl_abc",
 };
 
 // The deployed host. Each request is recorded with its headers.
@@ -130,6 +131,7 @@ describe("deployment check", () => {
   it("refuses a deployment host without a token or a secret", async () => {
     await assert.rejects(check({ VERCEL_TOKEN: "" }), (error) => error.exitCode === 2);
     await assert.rejects(check({ VERCEL_AUTOMATION_BYPASS_SECRET: "" }), (error) => error.exitCode === 2);
+    await assert.rejects(check({ DEPLOYMENT_ID: "" }), (error) => error.exitCode === 2 && /needs DEPLOYMENT_ID/.test(error.message));
     assert.deepEqual(site.requests, []);
   });
 

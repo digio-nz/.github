@@ -1,5 +1,5 @@
 # The Production build self-test, for each pull request that touches the action, the shared release code or this workflow.
-# It uses stub APIs, so it needs no network, dependency or credential.
+# It uses stub APIs, so it needs no network or credential. The shared wiring test needs PyYAML.
 name: Check Production Build
 
 on:

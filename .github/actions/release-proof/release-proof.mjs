@@ -78,6 +78,13 @@ async function failedJob(github, config, run) {
   return null;
 }
 
+async function historyFailure(github, config, sha) {
+  const { data: compare } = await github(`/repos/${config.repo}/compare/${sha}...main`);
+  return ["ahead", "identical"].includes(compare?.status)
+    ? null
+    : `${sha} is not in the history of main (compare status '${compare?.status}')`;
+}
+
 // The newest CI run of the commit, from a push to main or a merge group, or a refusal message.
 async function ciFailure(github, config, sha) {
   const runs = (await pages(github, `/repos/${config.repo}/actions/workflows/${config.ciWorkflow}/runs?head_sha=${sha}`, "workflow_runs"))
@@ -103,7 +110,10 @@ async function selectNewest(github, config, log) {
     );
     requireThat(Array.isArray(data?.workflow_runs), "GitHub returned no workflow_runs", 3);
     for (const run of fullSuiteCandidates(data.workflow_runs, config)) {
-      const failure = (await failedJob(github, config, run)) ?? (await ciFailure(github, config, run.head_sha)).message;
+      const failure =
+        (await failedJob(github, config, run)) ??
+        (await historyFailure(github, config, run.head_sha)) ??
+        (await ciFailure(github, config, run.head_sha)).message;
       if (!failure) return run;
       log(`not proven by run ${run.id} of ${run.head_sha}: ${failure}`);
     }
@@ -124,9 +134,8 @@ export async function releaseProof({ github, vercel, env, log = () => {} }) {
     log(`the newest proven commit of main is ${sha}`);
   }
 
-  const { data: compare } = await github(`/repos/${config.repo}/compare/${sha}...main`);
-  if (!["ahead", "identical"].includes(compare?.status))
-    throw refuse("main-history", `${sha} is not in the history of main (compare status '${compare?.status}')`);
+  const history = await historyFailure(github, config, sha);
+  if (history) throw refuse("main-history", history);
   log(`${sha} is in the history of main`);
 
   const ci = await ciFailure(github, config, sha);

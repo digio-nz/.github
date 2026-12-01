@@ -29,7 +29,7 @@ function workspace() {
   writeFileSync(join(dir, "rel.env"), envFile(RELEASE));
   writeFileSync(join(dir, "maint.env"), envFile(MAINTENANCE));
   writeFileSync(join(dir, "scripts", "secrets", "environments.json"), JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }));
-  writeFileSync(join(bin, "op"), `#!/usr/bin/env bash\nset -a; . "${dir}/$3.env"; set +a; shift 4; exec "$@"\n`);
+  writeFileSync(join(bin, "op"), `#!/usr/bin/env bash\nmapfile -t vars < "${dir}/$4.env"; shift 5; exec env "\${vars[@]}" "$@"\n`);
   writeFileSync(join(bin, "node"), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${dir}/args"; env > "${dir}/env"; pwd > "${dir}/cwd"; echo out=1; echo deployment_url=https://full-abc-digio.vercel.app\n`);
   for (const stub of ["op", "node"]) chmodSync(join(bin, stub), 0o755);
   return dir;

@@ -24,11 +24,11 @@ The product's release workflow prepares and publishes its own notes.
 
 The step that uses an action sets `OP_SERVICE_ACCOUNT_TOKEN`, the token of a service account that reads both Environments.
 The input `environments-file` names the product's map of Environment names to ids. The default is `scripts/secrets/environments.json`, under `environments`.
-The wrapper runs `op run` for each Environment, then removes the 1Password token and each Environment value that the script did not ask for.
-For a name that the step asks for, a value in the step's own environment does not count. The value must come from 1Password.
 
-Each Environment gives only the values that the step asks of it. A value in the other Environment does not count.
-If the step's own environment holds a name that an Environment also holds, the script gets the step's value, not the 1Password value.
+The wrapper runs `op run` with `printenv` for each value, so no other value of an Environment reaches the script.
+Each value comes only from its own Environment. A value in the other Environment does not count.
+For a name that the step asks for, a value in the step's own environment does not count either.
+The wrapper removes the 1Password token before the script runs.
 
 Outside GitHub Actions, with no `OP_SERVICE_ACCOUNT_TOKEN`, the wrapper reads each value from the environment under the script's name, for example `VERCEL_TOKEN`.
 Use this to run a script by hand.

@@ -145,9 +145,10 @@ export async function deployCheck({ env, host, api, upstream, cwd = process.cwd(
   let secret = "";
   if (deployment) {
     requireThat(Boolean(config.token && config.secret), `a check of ${host} needs VERCEL_TOKEN and VERCEL_AUTOMATION_BYPASS_SECRET`, 2);
+    requireThat(Boolean(config.deploymentId), `a check of ${host} needs DEPLOYMENT_ID, the deployment that the release promotes`, 2);
     const named = await verifyHost(api ?? vercelApi(config.token), config, host);
     requireThat(
-      config.deploymentId === "" || named.id === config.deploymentId,
+      named.id === config.deploymentId,
       `${host} is deployment ${named.id}, not ${config.deploymentId}; the check stops before it sends the bypass secret`,
     );
     log(`ok   ${host} is deployment ${named.id} of ${config.project}`);

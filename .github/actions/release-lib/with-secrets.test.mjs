@@ -13,16 +13,16 @@ function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "with-secrets-"));
   writeFileSync(
     join(dir, "op"),
-    `#!/usr/bin/env bash
-[ "$1 $2" = "run --environment" ] && [ "$4" = "--" ] || exit 9
-set -a; . "${dir}/$3.env"; set +a
-shift 4
-exec "$@"
+`#!/usr/bin/env bash
+[ "$1 $2 $3" = "run --no-masking --environment" ] && [ "$5" = "--" ] || exit 9
+mapfile -t vars < "${dir}/$4.env"
+shift 5
+exec env "\${vars[@]}" "$@"
 `,
   );
   chmodSync(join(dir, "op"), 0o755);
   writeFileSync(join(dir, "rel.env"), "VERCEL_PROMOTE_TOKEN=promote-value\nPRODUCTION_DATABASE_URL_UNPOOLED=db-value\n");
-  writeFileSync(join(dir, "maint.env"), "VERCEL_AUTOMATION_BYPASS_SECRET=bypass-value\nRELEASE_SLACK_TOKEN=slack-value\nEMPTY=\n");
+  writeFileSync(join(dir, "maint.env"), "VERCEL_AUTOMATION_BYPASS_SECRET=bypass-value\nRELEASE_SLACK_TOKEN=slack-value\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n");
   writeFileSync(
     join(dir, "environments.json"),
     JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }),
@@ -58,6 +58,8 @@ describe("with-secrets", () => {
     assert.equal(result.env.VERCEL_TOKEN, "promote-value");
     assert.equal(result.env.VERCEL_AUTOMATION_BYPASS_SECRET, "bypass-value");
     assert.equal(result.env.STEP_VALUE, "kept");
+    assert.doesNotMatch(result.stdout, /leak/);
+    assert.match(result.env.PATH, /^\//);
     for (const absent of ["VERCEL_PROMOTE_TOKEN", "PRODUCTION_DATABASE_URL_UNPOOLED", "RELEASE_SLACK_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "WITH_SECRETS_KEEP"])
       assert.equal(result.env[absent], undefined, absent);
   });
@@ -65,7 +67,7 @@ describe("with-secrets", () => {
   it("does not take a named value from the step's environment", () => {
     const result = run(["ci-maintenance:RELEASE_SLACK_CHANNEL", "--", "env"], { RELEASE_SLACK_CHANNEL: "from-step" });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /RELEASE_SLACK_CHANNEL is empty or absent in its 1Password Environment/);
+    assert.match(result.stderr, /RELEASE_SLACK_CHANNEL is empty or absent in 1Password Environment/);
     assert.doesNotMatch(result.stdout, /from-step/);
   });
 
@@ -83,13 +85,13 @@ describe("with-secrets", () => {
   it("takes each value only from its own Environment", () => {
     const result = run(["ci-maintenance:VERCEL_PROMOTE_TOKEN", "ci-release:VERCEL_AUTOMATION_BYPASS_SECRET", "--", "env"]);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /is empty or absent in its 1Password Environment/);
+    assert.match(result.stderr, /is empty or absent in 1Password Environment/);
   });
 
   it("refuses an empty value", () => {
     const result = run(["ci-maintenance:EMPTY", "--", "env"]);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /EMPTY is empty or absent in its/);
+    assert.match(result.stderr, /EMPTY is empty or absent in 1Password Environment full-ci-maintenance/);
   });
 
   it("refuses an Environment that the map does not name", () => {
