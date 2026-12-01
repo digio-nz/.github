@@ -35,7 +35,7 @@ The step sets two values in its environment:
 `mint` refuses, names each field that differs and makes no link, if one of these is not true:
 
 - The deployment is `deployment-id` and is of `vercel-project-id`.
-- Its target is Preview. A Production deployment is always refused.
+- Its target is Preview, and it has no custom environment. The action always refuses a Production deployment.
 - Each commit that it reports is `expected-commit`, and it reports at least one.
 - It is `READY`, and its URL is a `*.vercel.app` host.
 - The vault holds no item named `link-item`. One link at a time exists.
@@ -44,14 +44,18 @@ The step sets two values in its environment:
 
 The API page documents no body for the 200 response.
 The action reads the fields that Vercel's own [Terraform provider](https://github.com/vercel/terraform-provider-vercel) reads: `protectionBypass`, a map from each secret to its `scope` and `expires`.
-If the response holds no single `shareable-link` entry whose `expires` falls within the `ttl`, the action fails with the HTTP status and writes nothing.
+If the response holds no single `shareable-link` entry, the action fails with the HTTP status and writes nothing.
+An entry with no `expires`, or an `expires` after the `ttl`, does not expire in time.
+For that entry, the action revokes the link, fails with the HTTP status and writes nothing.
+
 The link is `https://<deployment URL>/?_vercel_share=<secret>`, the form that the provider builds.
 If the vault write fails, the action revokes the new link.
 
-`revoke` refuses an item whose `deployment-id` field is another deployment.
+`revoke` refuses an item whose `deployment-id` field is another deployment, and a deployment of another project.
+If the Vercel API names no such deployment, `revoke` fails and the item stays. Check the deployment, then delete the item by hand.
 It deletes the item only after the response no longer lists the link. If the revoke is not proved, the item stays, so that a rerun can revoke the link.
 
-The action prints no link, secret or token. It masks the secret and the link in the job's log.
+The action prints no link, secret or token. In both modes, it masks the secret and the link in the job's log.
 No command argument holds the link: the action gives the item to `op` on stdin.
 `op` gets the writer token only. The Vercel token goes to the Vercel API only.
 
@@ -92,6 +96,7 @@ A product calls the action from a workflow on `main` that checks out no PR code.
 
 Before the action, the job checks out `main` and installs Node 24 or later and the 1Password CLI, as `release-lib` says.
 Run `revoke` with the same `deployment-id`, `link-vault` and `link-item` after the bench run.
+Give the workflow a `concurrency` group for each `link-item`, so that one mint and its revoke run at a time.
 
 ## Proof
 
@@ -103,7 +108,10 @@ Run `revoke` with the same `deployment-id`, `link-vault` and `link-item` after t
 - A revoke that the response does not prove keeps the item.
 - No log line and no `op` argument holds the secret.
 
-It does not prove live Vercel behaviour, such as the 200 body or whether a deployment id works as the `{id}` of the API.
+It does not prove live behaviour. The live steps of phase 4 of #86 prove these:
+
+- the 200 body, and a deployment id as the `{id}` of the API
+- the `op` CLI with the item on stdin, `--reveal` and the writer service account
 
 ```sh
 node --test '.github/actions/preview-share-link/*.test.mjs'

@@ -5,11 +5,12 @@ import { createServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { DEPLOYMENT_ID, ReleaseError, SHA, deploymentCommits, requireThat, runMain, vercelApi, vercelConfig } from "../release-lib/common.mjs";
+import { DEPLOYMENT_ID, ReleaseError, SHA, deploymentCommits, githubMask, requireThat, runMain, vercelApi, vercelConfig } from "../release-lib/common.mjs";
 
 export const DEPLOYMENT_HOST = /^[a-z0-9-]+\.vercel\.app$/;
 export const OIDC_HEADER = "x-vercel-trusted-oidc-idp-token";
 const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const AUDIENCE = /^[\x21-\x7e]{1,200}$/;
 const RETRY_MS = 20000;
 const PRODUCT_CHECK_MS = 300000;
@@ -17,22 +18,23 @@ const REFRESH_S = 60;
 const MASK = "<OIDC token>";
 const HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "trailer", "content-length"]);
 const NOT_FORWARDED = new Set(["host", "accept-encoding", "x-vercel-protection-bypass", "x-vercel-set-bypass-cookie", OIDC_HEADER]);
-const SECRET_NAMES = ["VERCEL_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"];
+const SECRET_NAMES = ["VERCEL_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "VERCEL_AUTOMATION_BYPASS_SECRET"];
 
 export function parseHost(host) {
   requireThat(DOMAIN.test(host ?? ""), `'${host}' is not a host name`, 2);
+  requireThat(!host.endsWith(".vercel.app") || DEPLOYMENT_HOST.test(host), `${host} is not a deployment's own <name>.vercel.app host`, 2);
   return host;
 }
 
 /** The Vercel API must name the host as the approved deployment. A refusal names each field that differs, and nothing reaches the host. */
 export async function verifyDeployment(api, config, host) {
   requireThat(DEPLOYMENT_HOST.test(host), `${host} is not a *.vercel.app deployment host; no token is sent to a custom domain`);
-  const { status, data } = await api(`/v13/deployments/${host}?teamId=${config.team}`, { accept: [400, 403, 404] });
+  const { status, data } = await api(`/v13/deployments/${host}?teamId=${config.team}&withGitRepoInfo=true`, { accept: [400, 403, 404] });
   requireThat(status === 200 && data, `the Vercel API names no deployment at ${host} (HTTP ${status}); nothing was sent to it`);
   const commits = deploymentCommits(data);
   const differs = [];
   if (data.projectId !== config.project) differs.push(`project ${data.projectId ?? "<none>"}, not ${config.project}`);
-  if (data.url !== host && ![data.alias].flat().includes(host)) differs.push(`the deployment does not carry the host`);
+  if (data.url !== host) differs.push(`the host is not the deployment's own URL ${data.url ?? "<none>"}`);
   if (data.id !== config.deploymentId) differs.push(`deployment ${data.id ?? "<none>"}, not ${config.deploymentId}`);
   if (data.target !== "production") differs.push(`target ${data.target ?? "preview"}, not production`);
   if (commits.length === 0 || commits.some((sha) => sha !== config.expected))
@@ -42,8 +44,8 @@ export async function verifyDeployment(api, config, host) {
 }
 
 function jwtExpiry(token) {
-  const parts = typeof token === "string" ? token.split(".") : [];
-  if (parts.length !== 3) return undefined;
+  if (typeof token !== "string" || !JWT.test(token)) return undefined;
+  const parts = token.split(".");
   try {
     const exp = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")).exp;
     return Number.isFinite(exp) ? exp : undefined;
@@ -158,7 +160,7 @@ export function startProxy({ host, token, upstream = { request: httpsRequest, po
   );
 }
 
-async function sharedChecks(origin, expected) {
+async function sharedChecks(origin, expected, deployment) {
   const results = [];
   const check = (name, ok, detail) => results.push({ name, ok, detail });
   const get = async (path) => {
@@ -181,7 +183,7 @@ async function sharedChecks(origin, expected) {
   } catch {
     report = undefined;
   }
-  const denied = [401, 403].includes(health.status) ? "; Vercel Authentication refused the request, so check the Trusted Sources rule" : "";
+  const denied = deployment && [401, 403].includes(health.status) ? "; Vercel Authentication refused the request, so check the Trusted Sources rule" : "";
   check("healthz", health.status === 200 && report?.ok === true, `HTTP ${health.status}${denied}, body ${health.body.slice(0, 200)}`);
   const commit = report?.build?.commit;
   check(`build commit ${expected}`, commit === expected, `serves '${commit ?? "<none>"}'`);
@@ -213,10 +215,6 @@ export function parseCheckEnv(env) {
   return config;
 }
 
-const githubMask = (env) => (value) => {
-  if (env.GITHUB_ACTIONS === "true") process.stdout.write(`::add-mask::${value}\n`);
-};
-
 export async function deployCheck({ env, host, api, oidcFetch, upstream, cwd = process.cwd(), wait = delay, log = console.log, mask = githubMask(env) }) {
   parseHost(host);
   const config = parseCheckEnv(env);
@@ -235,12 +233,12 @@ export async function deployCheck({ env, host, api, oidcFetch, upstream, cwd = p
   for (const name of SECRET_NAMES) delete productEnv[name];
   try {
     for (let attempt = 1; ; attempt++) {
-      const results = await sharedChecks(proxy.origin, config.expected);
+      const results = await sharedChecks(proxy.origin, config.expected, deployment);
+      if (proxy.state.failure) throw proxy.state.failure;
       if (config.productCheck) {
         const failure = await runProductCheck(config.productCheck, productEnv, cwd);
         results.push({ name: `product check ${config.productCheck}`, ok: failure === null, detail: failure });
       }
-      if (proxy.state.failure) throw proxy.state.failure;
       for (const { name, ok, detail } of results) log(ok ? `ok   ${name}` : `FAIL ${name}: ${maskTokens(String(detail), token?.minted ?? [])}`);
       if (results.every((result) => result.ok)) return { host, attempts: attempt };
       if (attempt >= config.attempts)

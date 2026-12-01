@@ -42,12 +42,14 @@ The product's `main` workflow mints the link with [`preview-share-link`](../.git
 The host reads the link from the product's link vault, through the bench's read-only service account, into `TEST_BROWSER_SHARE_LINK`.
 
 - `test-browser-start.sh` stops with a message if the link is not an `https` link to a `*.vercel.app` host with only the `_vercel_share` parameter. The message never prints the link.
-- The init page `test-browser-share.ts` opens the link once for each browser context. Vercel then lets that context into the one Preview.
-- After the link opens, the page must be on the Preview host with no `_vercel_share` parameter. If not, the init page goes to `about:blank` and fails with the host name only.
-- The init page adds no header and logs no link.
+- The init page `test-browser-share.ts` opens the link once for each browser context, through the context's request client. No tab opens the link, so no tab history and no request log of the MCP server holds it.
+- The request client follows no redirect. Vercel's answer to the link sets the cookie of the context.
+- Then the init page asks for the clean Preview address. If Vercel Authentication still refuses it, the init page fails with the host name only.
+- The init page adds no header and logs no link. The MCP server also replaces a `_vercel_share` value with `<redacted>` in its tool answers.
 
 Give the test agent the clean Preview address, `https://<deployment>.vercel.app`. The task text, the runner and the records then hold no link.
 A link works for its own deployment only, until its `ttl` ends or the workflow revokes it.
+Nobody has tested yet whether the cookie that the link sets stops working at the same time. The live steps of phase 4 of #86 test it.
 
 ## test-agent
 

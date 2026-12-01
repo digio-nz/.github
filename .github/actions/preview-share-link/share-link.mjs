@@ -2,7 +2,7 @@
 // It prints no link, secret or token. README.md owns the contract.
 import { spawnSync } from "node:child_process";
 
-import { DEPLOYMENT_ID, ReleaseError, SHA, deploymentCommits, requireThat, runMain, vercelApi, vercelConfig } from "../release-lib/common.mjs";
+import { DEPLOYMENT_ID, ReleaseError, SHA, deploymentCommits, githubMask, requireThat, runMain, vercelApi, vercelConfig } from "../release-lib/common.mjs";
 
 const PREVIEW_HOST = /^[a-z0-9-]+\.vercel\.app$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$/;
@@ -42,12 +42,12 @@ export function parseConfig(env, mode) {
 
 /** The deployment, after a check that it is a ready Preview of the project at the expected commit. A refusal names each field that differs. */
 export async function verifyPreview(api, config) {
-  const { status, data } = await api(`/v13/deployments/${config.deploymentId}?teamId=${config.team}`, { accept: [400, 403, 404] });
-  requireThat(status === 200 && data, `the Vercel API names no deployment ${config.deploymentId} (HTTP ${status}); no link was made`);
+  const data = await readDeployment(api, config, "no link was made");
   const commits = deploymentCommits(data);
   const differs = [];
   if (data.id !== config.deploymentId) differs.push(`deployment ${data.id ?? "<none>"}, not ${config.deploymentId}`);
   if (data.projectId !== config.project) differs.push(`project ${data.projectId ?? "<none>"}, not ${config.project}`);
+  if (data.customEnvironment) differs.push(`custom environment ${data.customEnvironment.id ?? "<set>"}, not preview`);
   if (data.target === "production") differs.push("target production; a share link is for a Preview only");
   else if (data.target !== null && data.target !== undefined && data.target !== "preview") differs.push(`target ${data.target}, not preview`);
   if (commits.length === 0 || commits.some((sha) => sha !== config.expected))
@@ -55,6 +55,14 @@ export async function verifyPreview(api, config) {
   if (data.readyState !== "READY") differs.push(`state ${data.readyState ?? "<none>"}, not READY`);
   if (!PREVIEW_HOST.test(data.url ?? "")) differs.push(`URL ${data.url ?? "<none>"} is not a *.vercel.app host`);
   requireThat(differs.length === 0, `${config.deploymentId} is not the expected Preview: ${differs.join("; ")}; no link was made`);
+  return data;
+}
+
+async function readDeployment(api, config, outcome) {
+  const { status, data } = await api(`/v13/deployments/${config.deploymentId}?teamId=${config.team}&withGitRepoInfo=true`, {
+    accept: [400, 403, 404],
+  });
+  requireThat(status === 200 && data, `the Vercel API names no deployment ${config.deploymentId} (HTTP ${status}); ${outcome}`);
   return data;
 }
 
@@ -98,7 +106,7 @@ const shareLinks = (data) =>
  * Reads the one share link out of the PATCH response. The API page documents no 200 body. The fields are those that
  * Vercel's own Terraform provider reads: `protectionBypass`, a map from each secret to its `scope` and `expires`.
  */
-export function readMinted({ status, data }, config, now) {
+async function readMinted(api, { status, data }, config, now, mask) {
   const links = shareLinks(data);
   requireThat(
     links.length === 1,
@@ -106,12 +114,13 @@ export function readMinted({ status, data }, config, now) {
     3,
   );
   const [[secret, { expires }]] = links;
-  requireThat(
-    Number.isFinite(expires) && expires > now && expires <= now + config.ttl + CLOCK_SLACK_S,
-    `the Vercel API answered HTTP ${status} with a share link that does not expire within the TTL; revoke the link of ${config.deploymentId} by hand`,
-    3,
-  );
-  requireThat(typeof secret === "string" && secret.length > 0, `the Vercel API answered HTTP ${status} with no share link secret`, 3);
+  requireThat(secret.length > 0, `the Vercel API answered HTTP ${status} with no share link secret`, 3);
+  mask(secret);
+  if (!(Number.isFinite(expires) && expires > now && expires <= now + config.ttl + CLOCK_SLACK_S))
+    throw new ReleaseError(
+      `the Vercel API answered HTTP ${status} with a share link that does not expire within the TTL; ${await revokeOrSay(api, config, secret, "the link")}`,
+      3,
+    );
   return { secret, expires };
 }
 
@@ -134,10 +143,19 @@ function secretOf(link, deploymentId) {
   return secret;
 }
 
+async function revokeOrSay(api, config, secret, what) {
+  try {
+    await revokeSecret(api, config, secret);
+    return `${what} was revoked`;
+  } catch (error) {
+    return `the revoke failed too, so revoke ${what} of ${config.deploymentId} by hand: ${error.message}`;
+  }
+}
+
 async function revokeSecret(api, config, secret) {
   const answer = await protectionBypass(api, config, { revoke: { secret, regenerate: false } });
   requireThat(
-    typeof answer.data?.protectionBypass === "object" && answer.data.protectionBypass !== null,
+    typeof answer.data?.protectionBypass === "object" && answer.data.protectionBypass !== null && !Array.isArray(answer.data.protectionBypass),
     `the Vercel API answered HTTP ${answer.status} to the revoke with no protectionBypass, so the revoke is not proved`,
     3,
   );
@@ -147,10 +165,6 @@ async function revokeSecret(api, config, secret) {
     3,
   );
 }
-
-const githubMask = (env) => (value) => {
-  if (env.GITHUB_ACTIONS === "true") process.stderr.write(`::add-mask::${value}\n`);
-};
 
 export async function mint({ env, api, op, mask = githubMask(env), now = () => Math.floor(Date.now() / 1000), log = console.error }) {
   const config = parseConfig(env, "mint");
@@ -162,9 +176,8 @@ export async function mint({ env, api, op, mask = githubMask(env), now = () => M
     `the vault ${config.vault} already holds ${config.item}; revoke that link first, so that one link at a time exists`,
   );
   const answer = await protectionBypass(api, config, { ttl: config.ttl });
-  const { secret, expires } = readMinted(answer, config, now());
+  const { secret, expires } = await readMinted(api, answer, config, now(), mask);
   const link = linkOf(deployment.url, secret);
-  mask(secret);
   mask(link);
   const expiresAt = new Date(expires * 1000).toISOString();
   const item = {
@@ -176,21 +189,22 @@ export async function mint({ env, api, op, mask = githubMask(env), now = () => M
       { id: "expires-at", type: "STRING", label: "expires-at", value: expiresAt },
     ],
   };
-  const created = op(["item", "create", "--vault", config.vault, "--format", "json", "-"], JSON.stringify(item));
-  if (created.status !== 0) {
-    let revoked = "the link was revoked";
-    try {
-      await revokeSecret(api, config, secret);
-    } catch (error) {
-      revoked = `the revoke failed too, so the link works until ${expiresAt}: ${error.message}`;
-    }
-    throw new ReleaseError(`1Password could not write ${config.item} to ${config.vault} (op exit ${created.status}); ${revoked}`, 3);
+  let created;
+  try {
+    created = op(["item", "create", "--vault", config.vault, "--format", "json", "-"], JSON.stringify(item)).status;
+  } catch (error) {
+    created = error.message;
   }
+  if (created !== 0)
+    throw new ReleaseError(
+      `1Password could not write ${config.item} to ${config.vault} (${typeof created === "number" ? `op exit ${created}` : created}); ${await revokeOrSay(api, config, secret, "the link")}`,
+      3,
+    );
   log(`ok   share link of ${config.deploymentId} (${deployment.url}) is in ${config.vault}/${config.item} until ${expiresAt}`);
   return { previewHost: deployment.url, expiresAt };
 }
 
-export async function revoke({ env, api, op, log = console.error }) {
+export async function revoke({ env, api, op, mask = githubMask(env), log = console.error }) {
   const config = parseConfig(env, "revoke");
   api ??= vercelApi(config.token);
   op ??= opCli(config.writer, env);
@@ -198,11 +212,16 @@ export async function revoke({ env, api, op, log = console.error }) {
   requireThat(items.length === 1, `the vault ${config.vault} holds ${items.length} items named ${config.item}, not 1`);
   const item = opJson(op, ["item", "get", items[0].id, "--vault", config.vault, "--reveal"], `read ${config.item}`);
   const field = (label) => (item?.fields ?? []).find((f) => f?.label === label)?.value;
+  if (typeof field(LINK_FIELD) === "string") mask(field(LINK_FIELD));
   requireThat(
     field("deployment-id") === config.deploymentId,
     `${config.vault}/${config.item} is the link of ${field("deployment-id") ?? "<none>"}, not ${config.deploymentId}; nothing was revoked`,
   );
-  await revokeSecret(api, config, secretOf(field(LINK_FIELD), config.deploymentId));
+  const secret = secretOf(field(LINK_FIELD), config.deploymentId);
+  mask(secret);
+  const deployment = await readDeployment(api, config, "nothing was revoked; check the deployment, then delete the item by hand");
+  requireThat(deployment.projectId === config.project, `${config.deploymentId} is of project ${deployment.projectId ?? "<none>"}, not ${config.project}; nothing was revoked`);
+  await revokeSecret(api, config, secret);
   const deleted = op(["item", "delete", items[0].id, "--vault", config.vault]);
   requireThat(deleted.status === 0, `the link is revoked, but 1Password could not delete ${config.vault}/${config.item} (op exit ${deleted.status})`, 3);
   log(`ok   share link of ${config.deploymentId} is revoked and ${config.vault}/${config.item} is deleted`);

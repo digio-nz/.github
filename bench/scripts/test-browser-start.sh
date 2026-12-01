@@ -86,7 +86,10 @@ mcp_args=(
 
 init_pages=()
 [ "$rule_count" -gt 0 ] && init_pages+=("$bypass_page")
-[ -n "$share_link" ] && init_pages+=("$share_page")
+if [ -n "$share_link" ]; then
+  init_pages+=("$share_page")
+  mcp_args+=(--redact-url-params _vercel_share)
+fi
 for page in "${init_pages[@]}"; do
   [ -f "$page" ] || fail "missing init page: $page"
 done

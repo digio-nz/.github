@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { githubMask } from "../release-lib/common.mjs";
 import { mint, opCli, revoke } from "./share-link.mjs";
 
 const SHA = "c".repeat(40);
@@ -29,7 +30,11 @@ function fakeVercel({ deployment = PREVIEW, minted, revoked } = {}) {
   const calls = [];
   const api = async (path, { method = "GET", body } = {}) => {
     calls.push({ path, method, body });
-    if (method === "GET") return { status: 200, data: deployment };
+    if (method === "GET") {
+      const data = structuredClone(deployment);
+      if (new URLSearchParams(path.split("?")[1]).get("withGitRepoInfo") !== "true") delete data.gitSource;
+      return { status: 200, data };
+    }
     if (body.ttl !== undefined)
       return minted ?? { status: 200, data: { protectionBypass: { [SECRET]: { scope: "shareable-link", createdAt: NOW * 1000, expires: NOW + body.ttl } } } };
     return revoked ?? { status: 200, data: { protectionBypass: {} } };
@@ -92,6 +97,7 @@ describe("mint", () => {
     ["another commit", { ...PREVIEW, gitSource: { sha: "d".repeat(40) } }, /commit d{40}, not c{40}/],
     ["a deployment that is not ready", { ...PREVIEW, readyState: "BUILDING" }, /state BUILDING, not READY/],
     ["a custom environment", { ...PREVIEW, target: "staging" }, /target staging, not preview/],
+    ["a custom environment with no target", { ...PREVIEW, target: null, customEnvironment: { id: "env_1" } }, /custom environment env_1, not preview/],
   ])
     it(`refuses ${what} and makes no link`, async () => {
       const { run, vercel, vault } = await runMint({}, { vercel: fakeVercel({ deployment }) });
@@ -122,8 +128,6 @@ describe("mint", () => {
   for (const [what, minted, named] of [
     ["no protectionBypass", { status: 200, data: {} }, /HTTP 200 with 0 share links, not 1/],
     ["two share links", { status: 200, data: { protectionBypass: { a: { scope: "shareable-link", expires: NOW + 60 }, b: { scope: "shareable-link", expires: NOW + 60 } } } }, /with 2 share links/],
-    ["a link with no expiry", { status: 200, data: { protectionBypass: { [SECRET]: { scope: "shareable-link" } } } }, /does not expire within the TTL/],
-    ["a link that outlives the TTL", { status: 200, data: { protectionBypass: { [SECRET]: { scope: "shareable-link", expires: NOW + 7200 + 3600 } } } }, /does not expire within the TTL/],
   ])
     it(`fails loudly with the HTTP status on a response with ${what}, and writes nothing`, async () => {
       const { run, out, vault } = await runMint({}, { vercel: fakeVercel({ minted }) });
@@ -132,25 +136,46 @@ describe("mint", () => {
       assert.deepEqual(out.masked, []);
     });
 
-  it("revokes the new link when the vault write fails", async () => {
-    const vercel = fakeVercel();
-    const { run } = await runMint({}, { vercel, vault: fakeVault({ create: 1 }) });
-    await assert.rejects(run, /could not write bench .*; the link was revoked/);
-    assert.deepEqual(vercel.patches().map((call) => call.body), [{ ttl: 7200 }, { revoke: { secret: SECRET, regenerate: false } }]);
+  for (const [what, links] of [
+    ["no expiry", { [SECRET]: { scope: "shareable-link" } }],
+    ["an expiry after the TTL", { [SECRET]: { scope: "shareable-link", expires: NOW + 7200 + 3600 } }],
+  ])
+    it(`revokes a new link with ${what}, fails with the HTTP status, and writes nothing`, async () => {
+      const vercel = fakeVercel({ minted: { status: 200, data: { protectionBypass: links } } });
+      const { run, out, vault } = await runMint({}, { vercel });
+      await assert.rejects(run, (error) => error.exitCode === 3 && /HTTP 200 .*does not expire within the TTL; the link was revoked/.test(error.message) && !error.message.includes(SECRET));
+      assert.deepEqual(vercel.patches().map((call) => call.body), [{ ttl: 7200 }, { revoke: { secret: SECRET, regenerate: false } }]);
+      assert.ok(!vault.calls.some((call) => call.args[1] === "create"));
+      assert.deepEqual(out.masked, [SECRET]);
+    });
+
+  it("revokes the new link when the vault write fails or op cannot start", async () => {
+    const broken = fakeVault();
+    const op = (args, input) => {
+      if (args[1] === "create") throw new Error("the 1Password CLI could not start: ENOENT");
+      return broken.op(args, input);
+    };
+    for (const vault of [fakeVault({ create: 1 }), { op, calls: broken.calls }]) {
+      const vercel = fakeVercel();
+      const { run } = await runMint({}, { vercel, vault });
+      await assert.rejects(run, /could not write bench .*; the link was revoked/);
+      assert.deepEqual(vercel.patches().map((call) => call.body), [{ ttl: 7200 }, { revoke: { secret: SECRET, regenerate: false } }]);
+    }
   });
 });
 
 describe("revoke", () => {
-  const runRevoke = (env = {}, { vercel = fakeVercel(), vault = fakeVault({ items: [stored()] }) } = {}) => ({
-    run: revoke({ env: { ...ENV, TTL: "", EXPECTED_COMMIT: "", ...env }, api: vercel.api, op: vault.op, log: () => {} }),
-    vercel,
-    vault,
-  });
+  const runRevoke = (env = {}, { vercel = fakeVercel(), vault = fakeVault({ items: [stored()] }) } = {}) => {
+    const masked = [];
+    const run = revoke({ env: { ...ENV, TTL: "", EXPECTED_COMMIT: "", ...env }, api: vercel.api, op: vault.op, mask: (v) => masked.push(v), log: () => {} });
+    return { run, vercel, vault, masked };
+  };
 
-  it("reads the item, revokes the link with regenerate false, and deletes the item", async () => {
-    const { run, vercel, vault } = runRevoke();
+  it("reads the item, masks it, revokes the link with regenerate false, and deletes the item", async () => {
+    const { run, vercel, vault, masked } = runRevoke();
     await run;
-    assert.deepEqual(vercel.calls, [{ path: "/aliases/dpl_prev/protection-bypass?teamId=team_shared", method: "PATCH", body: { revoke: { secret: SECRET, regenerate: false } } }]);
+    assert.deepEqual(vercel.patches(), [{ path: "/aliases/dpl_prev/protection-bypass?teamId=team_shared", method: "PATCH", body: { revoke: { secret: SECRET, regenerate: false } } }]);
+    assert.deepEqual(masked, [LINK, SECRET]);
     assert.deepEqual(vault.calls.map((call) => call.args.slice(0, 2).join(" ")), ["item list", "item get", "item delete"]);
     assert.ok(vault.calls.every((call) => !call.args.join(" ").includes(SECRET)));
   });
@@ -161,8 +186,15 @@ describe("revoke", () => {
     assert.deepEqual(vercel.calls, []);
   });
 
+  it("refuses a deployment of another project and revokes nothing", async () => {
+    const { run, vercel, vault } = runRevoke({}, { vercel: fakeVercel({ deployment: { ...PREVIEW, projectId: "prj_other" } }) });
+    await assert.rejects(run, /project prj_other, not prj_full; nothing was revoked/);
+    assert.deepEqual(vercel.patches(), []);
+    assert.ok(!vault.calls.some((call) => call.args[1] === "delete"));
+  });
+
   it("keeps the item when the revoke is not proved", async () => {
-    for (const revoked of [{ status: 200, data: null }, { status: 200, data: { protectionBypass: { [SECRET]: { scope: "shareable-link" } } } }]) {
+    for (const revoked of [{ status: 200, data: null }, { status: 200, data: { protectionBypass: [] } }, { status: 200, data: { protectionBypass: { [SECRET]: { scope: "shareable-link" } } } }]) {
       const { run, vault } = runRevoke({}, { vercel: fakeVercel({ revoked }) });
       await assert.rejects(run, (error) => error.exitCode === 3 && /HTTP 200/.test(error.message) && !error.message.includes(SECRET));
       assert.ok(!vault.calls.some((call) => call.args[1] === "delete"));
@@ -187,5 +219,14 @@ describe("1Password CLI", () => {
     assert.match(stdout, /^args=item create -$/m);
     assert.match(stdout, /^stdin=template$/m);
     assert.doesNotMatch(stdout, /vercel-token|preview-reader/);
+  });
+});
+
+describe("log mask", () => {
+  it("encodes the characters that the runner decodes, and masks only in GitHub Actions", () => {
+    const lines = [];
+    githubMask({ GITHUB_ACTIONS: "true" }, (line) => lines.push(line))("a%25b\nc");
+    githubMask({}, (line) => lines.push(line))("x");
+    assert.deepEqual(lines, ["::add-mask::a%2525b%0Ac\n"]);
   });
 });

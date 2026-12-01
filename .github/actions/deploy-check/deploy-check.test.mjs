@@ -1,6 +1,6 @@
 // Offline fixtures only: a fake Vercel API, a fake GitHub OIDC endpoint and a local HTTP server in place of the deployed host.
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +60,8 @@ function fakeVercel(answers = {}) {
   const api = async (path, { accept = [] } = {}) => {
     calls.push(path);
     const host = path.match(/^\/v13\/deployments\/([^?]+)/)?.[1];
-    const answer = answers[host] ?? { status: 200, data: STAGED };
+    const answer = structuredClone(answers[host] ?? { status: 200, data: STAGED });
+    if (answer.data && new URLSearchParams(path.split("?")[1]).get("withGitRepoInfo") !== "true") delete answer.data.gitSource;
     assert.ok(answer.status === 200 || accept.includes(answer.status));
     return answer;
   };
@@ -97,18 +98,23 @@ const run = (env = {}, host = HOST, { vercel = fakeVercel(), oidc = fakeOidc(), 
 describe("deployment check", () => {
   it("accepts a host that the Vercel API names as the approved deployment", async () => {
     assert.deepEqual(await verifyDeployment(fakeVercel().api, CONFIG, HOST), { id: "dpl_abc", target: "production" });
+  });
+
+  it("refuses an alias, which can move to another deployment, and a host that is not a deployment's own", async () => {
     const alias = "full-git-main-digio.vercel.app";
     const vercel = fakeVercel({ [alias]: { status: 200, data: { ...STAGED, alias: [alias] } } });
-    assert.equal((await verifyDeployment(vercel.api, CONFIG, alias)).id, "dpl_abc");
+    await assert.rejects(verifyDeployment(vercel.api, CONFIG, alias), /not the deployment's own URL/);
+    await assert.rejects(run({}, "a.b.vercel.app").result, (error) => error.exitCode === 2 && /not a deployment's own/.test(error.message));
   });
 
   for (const [what, data, named] of [
     ["another project", { projectId: "prj_other" }, /project prj_other, not prj_full/],
     ["another commit", { gitSource: { sha: "b".repeat(40) } }, new RegExp(`commit ${"b".repeat(40)}, ${SHA}, not ${SHA}`)],
     ["a commit that the API does not report", { gitSource: undefined, meta: {} }, /commit <none>, not/],
+    ["a Git commit that differs from the reported one", { meta: {}, gitSource: { sha: "b".repeat(40) } }, /commit b{40}, not/],
     ["a Preview target", { target: null }, /target preview, not production/],
     ["another deployment", { id: "dpl_other" }, /deployment dpl_other, not dpl_abc/],
-    ["a deployment that does not carry the host", { url: "full-zzz-digio.vercel.app", alias: [] }, /does not carry the host/],
+    ["a host that is not the deployment's own URL", { url: "full-zzz-digio.vercel.app", alias: [HOST] }, /not the deployment's own URL/],
   ])
     it(`refuses ${what}, names it, and sends nothing`, async () => {
       const vercel = fakeVercel({ [HOST]: { status: 200, data: { ...STAGED, ...data } } });
@@ -195,13 +201,18 @@ describe("deployment check", () => {
     assert.deepEqual(site.requests, []);
   });
 
-  it("stops before the first request when GitHub gives no token", async () => {
-    for (const oidc of [fakeOidc({ status: 500 }), fakeOidc({ values: ["not-a-jwt"] })]) {
-      const { result, masked } = run({}, HOST, { oidc });
+  it("stops before the first request and before the product check when GitHub gives no token", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "deploy-check-"));
+    const script = join(dir, "product-check.sh");
+    writeFileSync(script, `#!/usr/bin/env bash\ntouch "${dir}/ran"\n`);
+    chmodSync(script, 0o755);
+    for (const oidc of [fakeOidc({ status: 500 }), fakeOidc({ values: ["not-a-jwt"] }), fakeOidc({ values: [`${jwt(1)}\n::stop-commands::x`] })]) {
+      const { result, masked } = run({ PRODUCT_CHECK: script }, HOST, { oidc });
       await assert.rejects(result, (error) => error.exitCode === 3 && /OIDC token/.test(error.message));
       assert.deepEqual(masked, []);
     }
     assert.deepEqual(site.requests, []);
+    assert.ok(!existsSync(join(dir, "ran")));
   });
 
   it("mints a new token when the current one has less than a minute left", async () => {
@@ -274,10 +285,10 @@ curl -sS -o /dev/null -w '%{http_code}' -H 'Cookie: __session=junk' "$DEPLOY_ORI
     );
     chmodSync(script, 0o755);
     const oidc = fakeOidc();
-    const { result } = run({ PRODUCT_CHECK: script, OP_SERVICE_ACCOUNT_TOKEN: "op" }, HOST, { oidc });
+    const { result } = run({ PRODUCT_CHECK: script, OP_SERVICE_ACCOUNT_TOKEN: "op", VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value" }, HOST, { oidc });
     await result;
     const productEnv = readFileSync(join(dir, "env"), "utf8");
-    for (const name of ["VERCEL_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"])
+    for (const name of ["VERCEL_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "VERCEL_AUTOMATION_BYPASS_SECRET"])
       assert.doesNotMatch(productEnv, new RegExp(`^${name}=`, "m"));
     assert.ok(!productEnv.includes(oidc.values[0]));
     const reached = site.requests.find((r) => r.path === "/api/auth/session");

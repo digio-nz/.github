@@ -34,17 +34,19 @@ There is no bypass secret and no other way through. If Vercel refuses the token,
    - The deployment is of `vercel-project-id`.
    - Its target is `production`.
    - Each commit that it reports is `expected-commit`, and it reports at least one.
-   - Its URL or one of its aliases is the host.
+   - The host is the deployment's own URL. An alias can move to another deployment, so the action refuses an alias.
 2. After the match, the proxy asks GitHub for the job's OIDC token, for `oidc-audience`, before its first request. It masks the token in the job's log before it uses it.
-3. The action starts a proxy on `127.0.0.1`. The proxy is the only code that holds the token.
+3. The action starts a proxy on `127.0.0.1`. The proxy holds the token, and the action gives no other process the token.
    It sends each request to `https://<host>` only, with the OIDC header, and follows no redirect.
    It mints a new token when the current token has less than one minute left.
    It removes an OIDC header or a bypass header that a caller sends, and never sends `x-vercel-protection-bypass`.
    It replaces each token with `<OIDC token>` in each response that it returns.
 4. The shared checks and the product check reach the host through the proxy, at `DEPLOY_ORIGIN`.
-   Neither gets the token, the Vercel token or the variables that let a process mint a token.
+   Their environments do not hold the token, the Vercel token or the variables that let a process mint a token.
+   If GitHub gives no token, the check stops before the product check runs.
+   The product check runs as the same user as the action, so this is not a boundary. Keep the product check in the checkout of `main`.
 
-The action never sends a token to a host that is not `*.vercel.app`. For a custom domain, it mints no token and asks no API.
+The action never sends a token to a host that is not `*.vercel.app`. It refuses a `*.vercel.app` host with more than one label before `.vercel.app`. For a custom domain, it mints no token and asks no API.
 No command argument holds a token.
 
 ## The caller's setup
