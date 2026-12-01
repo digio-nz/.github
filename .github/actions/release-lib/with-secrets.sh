@@ -70,13 +70,19 @@ done
 
 # The runner masks each value, and the password inside a URL, in the rest of the job's log.
 # The lines go to stderr, because some steps send stdout to $GITHUB_OUTPUT.
+# The runner decodes %25, %0D and %0A in command data, so the data is encoded first.
+mask() {
+  local data="${1//%/%25}"
+  data="${data//$'\r'/%0D}"
+  printf '::add-mask::%s\n' "${data//$'\n'/%0A}" >&2
+}
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
   for name in "${names[@]}"; do
     while IFS= read -r line; do
-      [ -z "$line" ] || printf '::add-mask::%s\n' "$line" >&2
+      [ -z "$line" ] || mask "$line"
     done <<< "${value[$name]}"
     if [[ "${value[$name]}" =~ ^[a-z][a-z0-9+.-]*://[^:/@]*:([^@]+)@ ]]; then
-      printf '::add-mask::%s\n' "${BASH_REMATCH[1]}" >&2
+      mask "${BASH_REMATCH[1]}"
     fi
   done
 fi

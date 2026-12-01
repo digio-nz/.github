@@ -23,7 +23,7 @@ Secret: `PRODUCTION_DATABASE_URL_UNPOOLED` from `<repo>-ci-release`. It must be 
 
 ## What it does
 
-1. It refuses a URL whose host contains `-pooler`. A transaction-mode pooler does not hold a session between statements, so the lock would not hold.
+1. It refuses a URL whose host contains `-pooler`, and a URL with a `host` or `hostaddr` query parameter. A transaction-mode pooler does not hold a session between statements, so the lock would not hold.
 2. It connects, logs the database host only, and takes `pg_advisory_lock(<lock-key>)`.
 3. It reads the drizzle ledger, `drizzle.__drizzle_migrations`.
 4. It runs `npm run <npm-script>` with `DATABASE_URL` set to the direct URL. It removes `PRODUCTION_DATABASE_URL_UNPOOLED`, `DATABASE_URL_UNPOOLED` and `DATABASE_URL_DIRECT` from the script's environment, so that no other URL overrides it.
@@ -31,7 +31,9 @@ Secret: `PRODUCTION_DATABASE_URL_UNPOOLED` from `<repo>-ci-release`. It must be 
 6. It releases the lock. If a step fails, the end of the session releases the lock.
 
 The script runs in its own process group.
-If the session that holds the lock fails or closes during the script, the lock is gone. The action then stops each process of the group, waits until all have exited, and fails the release.
+If the session that holds the lock fails or closes, the lock is gone. A SIGINT or SIGTERM to the action has the same result.
+The action then sends SIGTERM to the group, and SIGKILL after 10 seconds. It waits until each process has exited, and fails the release.
+If a process outlives SIGKILL, the step fails and names the group.
 
 A failed script stops the release before the promotion.
 The product owns its migration files, its journal checks and the connection settings of its migration script.

@@ -28,6 +28,12 @@ export function parseEnv(env) {
     throw new ReleaseError("PRODUCTION_DATABASE_URL_UNPOOLED must be a postgres:// URL", 2);
   }
   requireThat(["postgres:", "postgresql:"].includes(parsed.protocol), "PRODUCTION_DATABASE_URL_UNPOOLED must be a postgres:// URL", 2);
+  // pg connects to a host or hostaddr query parameter in place of the URL's host.
+  requireThat(
+    !parsed.searchParams.has("host") && !parsed.searchParams.has("hostaddr"),
+    "PRODUCTION_DATABASE_URL_UNPOOLED must not name its host in a query parameter",
+    2,
+  );
   config.host = parsed.hostname;
   // A transaction-mode pooler does not hold a session between statements, so the lock would not hold.
   requireThat(
@@ -77,53 +83,64 @@ const groupAlive = (pid) => {
   }
 };
 
-// The script runs in its own process group. An abort signals the whole group, so no child keeps migrating
-// without the lock, and the promise settles only when every process of the group has exited.
+// The script runs in its own process group, so that no process of it keeps migrating without the lock.
+// An abort sends SIGTERM to the group, then SIGKILL after graceMs. The promise settles only when the group is gone,
+// and fails loudly if any process outlives the SIGKILL.
 export function runScript(cwd, script, env, signal, graceMs = 10000) {
+  if (signal?.aborted) return Promise.resolve(1);
   return new Promise((done, fail) => {
     const child = spawn("npm", ["run", script], { cwd, stdio: "inherit", env, detached: true });
-    let exitCode;
+    let killTimer;
     const kill = (sig) => {
       try {
         process.kill(-child.pid, sig);
       } catch {}
     };
-    const settleWhenGone = async () => {
-      const deadline = Date.now() + graceMs;
+    const stopGroup = () => {
+      kill("SIGTERM");
+      killTimer ??= setTimeout(() => kill("SIGKILL"), graceMs);
+    };
+    signal?.addEventListener("abort", stopGroup, { once: true });
+    const settle = (finish) => {
+      clearTimeout(killTimer);
+      signal?.removeEventListener("abort", stopGroup);
+      finish();
+    };
+    child.on("error", (error) => settle(() => fail(error)));
+    child.on("exit", async (code, exitSignal) => {
+      const deadline = Date.now() + 2 * graceMs;
+      // A process that npm leaves behind would run after the lock is released, so it is stopped too.
+      if (groupAlive(child.pid)) stopGroup();
       while (groupAlive(child.pid)) {
-        if (Date.now() >= deadline) kill("SIGKILL");
+        if (Date.now() >= deadline)
+          return settle(() =>
+            fail(new ReleaseError(`a process of npm run ${script} (group ${child.pid}) is still alive after SIGKILL; stop it before any release`)),
+          );
         await delay(100);
       }
-      done(signal?.aborted ? 1 : exitCode);
-    };
-    const onAbort = () => kill("SIGTERM");
-    signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", fail);
-    child.on("exit", (code, exitSignal) => {
-      signal?.removeEventListener("abort", onAbort);
-      exitCode = code ?? (exitSignal ? 1 : 0);
-      if (signal?.aborted) kill("SIGTERM");
-      settleWhenGone();
+      settle(() => done(signal?.aborted ? 1 : (code ?? (exitSignal ? 1 : 0))));
     });
   });
 }
 
-export async function migrateLocked({ env, cwd, Client, run = runScript, log = console.log }) {
+export async function migrateLocked({ env, cwd, Client, run = runScript, log = console.log, signal }) {
   const config = parseEnv(env);
   requireThat(existsSync(join(cwd, config.folder, "meta", "_journal.json")), `${config.folder}/meta/_journal.json is not in ${cwd}`, 2);
   const tags = migrationTags(cwd, config.folder);
-  const client = new Client({ connectionString: config.url, keepAlive: true });
-  // A dropped or closed session releases the lock, so the script stops at once and the release stops.
-  let lost;
+  const client = new Client({ connectionString: config.url, keepAlive: true, keepAliveInitialDelayMillis: 10000 });
+  // A dropped or closed session releases the lock, and a signal to this process stops the run.
+  // Either stops the script at once, and the release stops.
+  let stopped;
   let closing = false;
   const stop = new AbortController();
-  const onLost = (error) => {
+  const onStop = (reason) => {
     if (closing) return;
-    lost = error ?? new Error("the session closed");
+    stopped ??= reason;
     stop.abort();
   };
-  client.on?.("error", onLost);
-  client.on?.("end", () => onLost());
+  client.on?.("error", () => onStop("the database session that held the lock was lost"));
+  client.on?.("end", () => onStop("the database session that held the lock was lost"));
+  signal?.addEventListener("abort", () => onStop("the run was stopped by a signal"), { once: true });
   await client.connect();
   try {
     log(`database host: ${config.host}`);
@@ -131,8 +148,9 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
     log(`lock held; running npm run ${config.script}`);
     const before = new Set(await appliedHashes(client));
+    requireThat(!stopped, `${stopped}, so npm run ${config.script} did not start; the deployment is not promoted`);
     const code = await run(cwd, config.script, childEnv(env, config.url), stop.signal);
-    requireThat(!lost, `the database session that held the lock was lost, so npm run ${config.script} was stopped; the deployment is not promoted`);
+    requireThat(!stopped, `${stopped}, so npm run ${config.script} was stopped; the deployment is not promoted`);
     requireThat(code === 0, `npm run ${config.script} exited ${code}; the deployment is not promoted`);
     const applied = (await appliedHashes(client)).filter((hash) => !before.has(hash));
     if (applied.length === 0) log("nothing to apply");
@@ -157,10 +175,14 @@ export function loadClient(cwd) {
 runMain(import.meta.url, "migrate-locked", async (argv) => {
   requireThat(argv.length === 0, "Usage: migrate-locked.mjs, from the released commit's checkout", 2);
   const cwd = process.cwd();
+  // The script's process group does not get this process's signals, so they stop it through the abort.
+  const interrupted = new AbortController();
+  for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => interrupted.abort());
   await migrateLocked({
     env: process.env,
     cwd,
     Client: loadClient(cwd),
     log: (line) => console.log(`[migrate-locked] ${line}`),
+    signal: interrupted.signal,
   });
 });

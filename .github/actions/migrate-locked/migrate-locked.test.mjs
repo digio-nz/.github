@@ -1,13 +1,16 @@
 // Offline fixtures only: a fake pg client and a fake migration script.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { childEnv, loadClient, migrateLocked, parseEnv, runScript } from "./migrate-locked.mjs";
 
+const HERE = dirname(fileURLToPath(import.meta.url));
 const URL = "postgresql://owner:pw@ep-direct-1.example.neon.tech/app?sslmode=require";
 const ENV = { PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042", PATH: "/usr/bin" };
 const SQL = { "0001_first": "CREATE TABLE a (id int);", "0002_second": "CREATE TABLE b (id int);" };
@@ -45,6 +48,30 @@ function fakeDatabase(applied = []) {
   };
   return db;
 }
+
+
+// A checkout whose migration script starts a grandchild, writes its pid, and waits. `trap` makes the grandchild ignore SIGTERM.
+function hangingCheckout({ trap = false } = {}) {
+  const dir = checkout();
+  const pidFile = join(dir, "grandchild.pid");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node grandchild.mjs" } }));
+  writeFileSync(
+    join(dir, "grandchild.mjs"),
+    `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+const code = ${JSON.stringify(trap ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);" : "setInterval(() => {}, 1000);")};
+const grandchild = spawn(process.execPath, ["-e", code], { stdio: "ignore" });
+setTimeout(() => writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid)), 200);
+setInterval(() => {}, 1000);`,
+  );
+  return { dir, pidFile };
+}
+
+async function pidFrom(pidFile) {
+  while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 50));
+  return Number(readFileSync(pidFile, "utf8"));
+}
+
+const gone = (pid) => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 
 describe("migrate locked", () => {
   it("runs the script under the lock, names what it applied and releases the lock", async () => {
@@ -113,23 +140,69 @@ describe("migrate locked", () => {
   });
 
   it("stops every process of the script's group on abort, and settles only when they have exited", async () => {
-    const dir = checkout();
-    const pidFile = join(dir, "grandchild.pid");
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node grandchild.mjs" } }));
-    writeFileSync(
-      join(dir, "grandchild.mjs"),
-      `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
-const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
-writeFileSync(${JSON.stringify(pidFile)}, String(sleeper.pid));
-setInterval(() => {}, 1000);`,
-    );
+    const { dir, pidFile } = hangingCheckout();
     const stop = new AbortController();
     const running = runScript(dir, "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, stop.signal, 3000);
-    while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 50));
-    const sleeper = Number(readFileSync(pidFile, "utf8"));
+    const grandchild = await pidFrom(pidFile);
     stop.abort();
     assert.equal(await running, 1);
-    assert.throws(() => process.kill(sleeper, 0), { code: "ESRCH" });
+    gone(grandchild);
+  });
+
+  it("sends SIGKILL to a process that ignores SIGTERM, after the grace period", async () => {
+    const { dir, pidFile } = hangingCheckout({ trap: true });
+    const stop = new AbortController();
+    const running = runScript(dir, "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, stop.signal, 500);
+    const grandchild = await pidFrom(pidFile);
+    stop.abort();
+    assert.equal(await running, 1);
+    gone(grandchild);
+  });
+
+  it("does not start the script after an abort", async () => {
+    const { dir, pidFile } = hangingCheckout();
+    const stop = new AbortController();
+    stop.abort();
+    assert.equal(await runScript(dir, "db:migrate", { PATH: process.env.PATH }, stop.signal), 1);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(existsSync(pidFile), false);
+  });
+
+  it("refuses to start the script when the session drops before it", async () => {
+    const db = fakeDatabase();
+    let started = false;
+    const query = db.Client.prototype.query;
+    db.Client.prototype.query = async function (sql, params) {
+      if (sql.startsWith("SELECT to_regclass")) db.onEnd();
+      return query.call(this, sql, params);
+    };
+    await assert.rejects(
+      migrateLocked({ env: ENV, cwd: checkout(), Client: db.Client, log: () => {}, run: async () => ((started = true), 0) }),
+      /session that held the lock was lost, so npm run db:migrate did not start/,
+    );
+    assert.equal(started, false);
+  });
+
+  it("stops the script's group when the action's own process gets SIGTERM", async () => {
+    const { dir, pidFile } = hangingCheckout();
+    mkdirSync(join(dir, "node_modules", "pg"), { recursive: true });
+    writeFileSync(
+      join(dir, "node_modules", "pg", "index.js"),
+      `exports.Client = class { on() {} async connect() {} async end() {} async query(sql) { return { rows: sql.includes("to_regclass") ? [{ ledger: null }] : [] }; } };`,
+    );
+    const action = spawn(process.execPath, [join(HERE, "migrate-locked.mjs")], {
+      cwd: dir,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042" },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    action.stderr.on("data", (chunk) => (stderr += chunk));
+    const grandchild = await pidFrom(pidFile);
+    action.kill("SIGTERM");
+    const code = await new Promise((r) => action.on("exit", r));
+    assert.equal(code, 1, stderr);
+    assert.match(stderr, /stopped by a signal, so npm run db:migrate was stopped/);
+    gone(grandchild);
   });
 
   it("refuses the pooler host, a bad URL, a bad lock key or a bad script name before connecting", () => {
@@ -140,6 +213,7 @@ setInterval(() => {}, 1000);`,
       { LOCK_KEY: "" },
       { LOCK_KEY: "9223372036854775808" },
       { NPM_SCRIPT: "db:migrate; rm -rf /" },
+      { PRODUCTION_DATABASE_URL_UNPOOLED: "postgresql://o:p@ep-direct.example.neon.tech/app?host=ep-direct-pooler.example.neon.tech" },
     ])
       assert.throws(() => parseEnv({ ...ENV, ...env }), (error) => error.exitCode === 2 && !error.message.includes(":p@"));
   });

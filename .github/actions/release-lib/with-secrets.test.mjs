@@ -22,7 +22,7 @@ exec env "\${vars[@]}" "$@"
   );
   chmodSync(join(dir, "op"), 0o755);
   writeFileSync(join(dir, "rel.env"), "VERCEL_PROMOTE_TOKEN=promote-value\nPRODUCTION_DATABASE_URL_UNPOOLED=postgresql://owner:pw@ep-direct.example.neon.tech/app\n");
-  writeFileSync(join(dir, "maint.env"), "VERCEL_AUTOMATION_BYPASS_SECRET=bypass-value\nRELEASE_SLACK_TOKEN=slack-value\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n");
+  writeFileSync(join(dir, "maint.env"), "VERCEL_AUTOMATION_BYPASS_SECRET=bypass-value\nRELEASE_SLACK_TOKEN=slack-value\nPCT=postgresql://o:a%25b@h.example/db\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n");
   writeFileSync(
     join(dir, "environments.json"),
     JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }),
@@ -122,6 +122,15 @@ describe("with-secrets", () => {
     assert.equal(result.stdout, "");
     const masks = result.stderr.split("\n").filter((line) => line.startsWith("::add-mask::"));
     assert.deepEqual(masks.sort(), ["::add-mask::postgresql://owner:pw@ep-direct.example.neon.tech/app", "::add-mask::promote-value", "::add-mask::pw"]);
+  });
+
+  it("encodes % in a mask line, as the runner decodes it", () => {
+    const result = run(["ci-maintenance:PCT", "--", "true"], { GITHUB_ACTIONS: "true" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      result.stderr.split("\n").filter((line) => line.startsWith("::add-mask::")).sort(),
+      ["::add-mask::a%2525b", "::add-mask::postgresql://o:a%2525b@h.example/db"],
+    );
   });
 
   it("refuses an unknown Environment suffix and a missing command", () => {
