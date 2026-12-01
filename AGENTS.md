@@ -25,6 +25,11 @@ This public repo holds the org issue forms, the PR template, the shared workflow
 - `discipline.yml` stays advisory: each gate continues on error, except no-secret and the setup steps.
 - Pin each action to a commit in `discipline.yml`. `selftest-workflow.sh` checks this.
 
+## Design
+
+- EGM artifact directory: .dev/docs. EGM writes its briefs, drafts and reports there, and git ignores the folder. Only an approved design goes to `docs/designs/`, with a row in `docs/designs/SITEMAP.md`.
+- A design here is public. It names a repo and no other private detail.
+
 ## Read
 
 | Read | When |
@@ -33,3 +38,4 @@ This public repo holds the org issue forms, the PR template, the shared workflow
 | [`image/README.md`](image/README.md) | Before you change the workbench image, `hooks/` or `lib/`. |
 | [`bench/README.md`](bench/README.md) | Before you change the test bench. |
 | [`.github/actions/preview-provision/README.md`](.github/actions/preview-provision/README.md) | Before you change Preview provisioning. |
+| [`docs/designs/SITEMAP.md`](docs/designs/SITEMAP.md) | Before you change a shared action or workflow that has a design. |
