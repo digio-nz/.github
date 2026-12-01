@@ -29,7 +29,8 @@ The wrapper runs `op run` with `printenv` for each value, so no other value of a
 Each value comes only from its own Environment. A value in the other Environment does not count.
 For a name that the step asks for, a value in the step's own environment does not count either.
 The wrapper removes the 1Password token before the script runs.
-In GitHub Actions, it tells the runner to mask each value in the rest of the job's log, and the password inside a URL value too.
+
+In GitHub Actions, the runner then masks each value in the job's log. It also masks the password inside a URL.
 
 Outside GitHub Actions, with no `OP_SERVICE_ACCOUNT_TOKEN`, the wrapper reads each value from the environment under the script's name, for example `VERCEL_TOKEN`.
 Use this to run a script by hand.
