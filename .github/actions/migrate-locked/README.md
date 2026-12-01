@@ -32,7 +32,7 @@ Secret: `PRODUCTION_DATABASE_URL_UNPOOLED` from `<repo>-ci-release`. It must be 
 
 The script runs in its own process group.
 If the session that holds the lock fails or closes, the lock is gone. A SIGINT or SIGTERM to the action has the same result.
-The action then sends SIGTERM to the group, and SIGKILL after 10 seconds. It waits until each process has exited, and fails the release.
+The action then sends SIGTERM to the group, and SIGKILL after 5 seconds. It waits until each process has exited, and fails the release.
 If a process outlives SIGKILL, the step fails and names the group.
 
 A failed script stops the release before the promotion.

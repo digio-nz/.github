@@ -1,6 +1,6 @@
 // Offline fixtures only: a fake pg client and a fake migration script.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,7 +57,7 @@ function hangingCheckout({ trap = false } = {}) {
   writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node grandchild.mjs" } }));
   writeFileSync(
     join(dir, "grandchild.mjs"),
-    `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+    `import { execFileSync, spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
 const code = ${JSON.stringify(trap ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);" : "setInterval(() => {}, 1000);")};
 const grandchild = spawn(process.execPath, ["-e", code], { stdio: "ignore" });
 setTimeout(() => writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid)), 200);
@@ -69,6 +69,37 @@ setInterval(() => {}, 1000);`,
 async function pidFrom(pidFile) {
   while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 50));
   return Number(readFileSync(pidFile, "utf8"));
+}
+
+
+const actionEnv = () => ({ PATH: process.env.PATH, HOME: process.env.HOME, PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042" });
+
+// A pg module for a real process of the action. With lockWaits, the lock query waits until the session ends.
+function fakePg(dir, { lockWaits = false } = {}) {
+  mkdirSync(join(dir, "node_modules", "pg"), { recursive: true });
+  writeFileSync(
+    join(dir, "node_modules", "pg", "index.js"),
+    `const { writeFileSync } = require("node:fs");
+exports.Client = class {
+  on() {}
+  async connect() {}
+  async end() { clearInterval(this.timer); this.reject?.(new Error("Connection terminated")); }
+  query(sql) {
+    if (${lockWaits} && sql.includes("pg_advisory_lock")) {
+      writeFileSync(${JSON.stringify(join(dir, "waiting"))}, "");
+      return new Promise((resolve, reject) => { this.reject = reject; this.timer = setInterval(() => {}, 1000); });
+    }
+    return Promise.resolve({ rows: sql.includes("to_regclass") ? [{ ledger: null }] : [] });
+  }
+};`,
+  );
+}
+
+function startAction(dir) {
+  const child = spawn(process.execPath, [join(HERE, "migrate-locked.mjs")], { cwd: dir, env: actionEnv(), stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  return { process: child, stderr: () => stderr, exit: new Promise((r) => child.on("exit", r)) };
 }
 
 const gone = (pid) => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
@@ -139,7 +170,7 @@ describe("migrate locked", () => {
     );
   });
 
-  it("stops every process of the script's group on abort, and settles only when they have exited", async () => {
+  it("stops every process of the script's group on abort, and settles only when they have exited", { timeout: 20000 }, async () => {
     const { dir, pidFile } = hangingCheckout();
     const stop = new AbortController();
     const running = runScript(dir, "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, stop.signal, 3000);
@@ -149,7 +180,7 @@ describe("migrate locked", () => {
     gone(grandchild);
   });
 
-  it("sends SIGKILL to a process that ignores SIGTERM, after the grace period", async () => {
+  it("sends SIGKILL to a process that ignores SIGTERM, after the grace period", { timeout: 20000 }, async () => {
     const { dir, pidFile } = hangingCheckout({ trap: true });
     const stop = new AbortController();
     const running = runScript(dir, "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, stop.signal, 500);
@@ -183,25 +214,63 @@ describe("migrate locked", () => {
     assert.equal(started, false);
   });
 
-  it("stops the script's group when the action's own process gets SIGTERM", async () => {
+  it("stops the script's group when the action's own process gets SIGTERM", { timeout: 20000 }, async () => {
     const { dir, pidFile } = hangingCheckout();
-    mkdirSync(join(dir, "node_modules", "pg"), { recursive: true });
+    fakePg(dir);
+    const action = startAction(dir);
+    const grandchild = await pidFrom(pidFile);
+    action.process.kill("SIGTERM");
+    assert.equal(await action.exit, 1, action.stderr());
+    assert.match(action.stderr(), /stopped by a signal, so npm run db:migrate was stopped/);
+    gone(grandchild);
+  });
+
+  it("stops a wait for the lock at once on SIGTERM, and starts no script", { timeout: 20000 }, async () => {
+    const { dir, pidFile } = hangingCheckout();
+    fakePg(dir, { lockWaits: true });
+    const action = startAction(dir);
+    while (!existsSync(join(dir, "waiting"))) await new Promise((r) => setTimeout(r, 50));
+    action.process.kill("SIGTERM");
+    assert.equal(await action.exit, 1, action.stderr());
+    assert.match(action.stderr(), /stopped by a signal, so npm run db:migrate did not start/);
+    assert.equal(existsSync(pidFile), false);
+  });
+
+  it("fails when the script exits but leaves a process running, and stops that process", async () => {
+    const dir = checkout();
+    const pidFile = join(dir, "leftover.pid");
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node leave.mjs" } }));
     writeFileSync(
-      join(dir, "node_modules", "pg", "index.js"),
-      `exports.Client = class { on() {} async connect() {} async end() {} async query(sql) { return { rows: sql.includes("to_regclass") ? [{ ledger: null }] : [] }; } };`,
+      join(dir, "leave.mjs"),
+      `import { execFileSync, spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+const left = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+left.unref();
+writeFileSync(${JSON.stringify(pidFile)}, String(left.pid));`,
     );
-    const action = spawn(process.execPath, [join(HERE, "migrate-locked.mjs")], {
+    await assert.rejects(runScript(dir, "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, undefined, 500), /left a process running/);
+    gone(Number(readFileSync(pidFile, "utf8")));
+  });
+
+  it("stops the migration when the runner cancels the composite step", { timeout: 20000 }, async () => {
+    const { dir, pidFile } = hangingCheckout();
+    fakePg(dir);
+    const step = JSON.parse(
+      execFileSync("python3", ["-c", "import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))['runs']['steps'][0]['run']))", join(HERE, "action.yml")]),
+    );
+    // The runner runs a step as a script file, and signals the bash that runs it.
+    writeFileSync(join(dir, "step.sh"), step);
+    const runner = spawn("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(dir, "step.sh")], {
       cwd: dir,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042" },
+      env: { ...actionEnv(), GITHUB_ACTION_PATH: HERE, GITHUB_REPOSITORY: "digio-nz/full" },
       stdio: ["ignore", "ignore", "pipe"],
     });
     let stderr = "";
-    action.stderr.on("data", (chunk) => (stderr += chunk));
+    runner.stderr.on("data", (chunk) => (stderr += chunk));
     const grandchild = await pidFrom(pidFile);
-    action.kill("SIGTERM");
-    const code = await new Promise((r) => action.on("exit", r));
-    assert.equal(code, 1, stderr);
-    assert.match(stderr, /stopped by a signal, so npm run db:migrate was stopped/);
+    runner.kill("SIGINT");
+    const code = await new Promise((r) => runner.on("exit", r));
+    assert.notEqual(code, 0, stderr);
+    assert.match(stderr, /stopped by a signal/);
     gone(grandchild);
   });
 

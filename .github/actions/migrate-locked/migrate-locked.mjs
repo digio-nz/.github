@@ -84,9 +84,9 @@ const groupAlive = (pid) => {
 };
 
 // The script runs in its own process group, so that no process of it keeps migrating without the lock.
-// An abort sends SIGTERM to the group, then SIGKILL after graceMs. The promise settles only when the group is gone,
+// An abort sends SIGTERM to the group, then SIGKILL after graceMs, inside the runner's 7.5 s before its own SIGTERM. The promise settles only when the group is gone,
 // and fails loudly if any process outlives the SIGKILL.
-export function runScript(cwd, script, env, signal, graceMs = 10000) {
+export function runScript(cwd, script, env, signal, graceMs = 5000) {
   if (signal?.aborted) return Promise.resolve(1);
   return new Promise((done, fail) => {
     const child = spawn("npm", ["run", script], { cwd, stdio: "inherit", env, detached: true });
@@ -109,7 +109,8 @@ export function runScript(cwd, script, env, signal, graceMs = 10000) {
     child.on("error", (error) => settle(() => fail(error)));
     child.on("exit", async (code, exitSignal) => {
       const deadline = Date.now() + 2 * graceMs;
-      // A process that npm leaves behind would run after the lock is released, so it is stopped too.
+      // A process that npm leaves behind would run after the lock is released, so it is stopped, and the step fails.
+      const leftover = !signal?.aborted && groupAlive(child.pid);
       if (groupAlive(child.pid)) stopGroup();
       while (groupAlive(child.pid)) {
         if (Date.now() >= deadline)
@@ -118,6 +119,10 @@ export function runScript(cwd, script, env, signal, graceMs = 10000) {
           );
         await delay(100);
       }
+      if (leftover)
+        return settle(() =>
+          fail(new ReleaseError(`npm run ${script} exited but left a process running; it was stopped, and the deployment is not promoted`)),
+        );
       settle(() => done(signal?.aborted ? 1 : (code ?? (exitSignal ? 1 : 0))));
     });
   });
@@ -132,23 +137,37 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
   // Either stops the script at once, and the release stops.
   let stopped;
   let closing = false;
+  let started = false;
+  let ending;
+  const endClient = () => (ending ??= client.end().catch(() => {}));
   const stop = new AbortController();
   const onStop = (reason) => {
     if (closing) return;
     stopped ??= reason;
     stop.abort();
+    // Before the script starts, the end of the session stops a wait for the connection or the lock at once.
+    if (!started) endClient();
   };
+  const notStarted = () =>
+    new ReleaseError(`${stopped}, so npm run ${config.script} did not start; the deployment is not promoted`);
   client.on?.("error", () => onStop("the database session that held the lock was lost"));
   client.on?.("end", () => onStop("the database session that held the lock was lost"));
   signal?.addEventListener("abort", () => onStop("the run was stopped by a signal"), { once: true });
-  await client.connect();
   try {
-    log(`database host: ${config.host}`);
-    log(`waiting for advisory lock ${config.lockKey}`);
-    await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
-    log(`lock held; running npm run ${config.script}`);
-    const before = new Set(await appliedHashes(client));
-    requireThat(!stopped, `${stopped}, so npm run ${config.script} did not start; the deployment is not promoted`);
+    let before;
+    try {
+      await client.connect();
+      log(`database host: ${config.host}`);
+      log(`waiting for advisory lock ${config.lockKey}`);
+      await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
+      log(`lock held; running npm run ${config.script}`);
+      before = new Set(await appliedHashes(client));
+    } catch (error) {
+      if (stopped) throw notStarted();
+      throw error;
+    }
+    if (stopped) throw notStarted();
+    started = true;
     const code = await run(cwd, config.script, childEnv(env, config.url), stop.signal);
     requireThat(!stopped, `${stopped}, so npm run ${config.script} was stopped; the deployment is not promoted`);
     requireThat(code === 0, `npm run ${config.script} exited ${code}; the deployment is not promoted`);
@@ -160,7 +179,7 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     return applied.map((hash) => tags.get(hash) ?? hash);
   } finally {
     closing = true;
-    await client.end().catch(() => {});
+    await endClient();
   }
 }
 
