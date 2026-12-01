@@ -150,15 +150,21 @@ describe("mint", () => {
       assert.deepEqual(out.masked, [SECRET]);
     });
 
-  it("asks for a manual revoke when the mint request fails in transport", async () => {
+  it("asks for a manual revoke when the mint outcome is unknown, and not after a refusal", async () => {
     const vercel = fakeVercel();
     const api = async (path, init = {}) => {
       if (init.method === "PATCH") throw new Error("Vercel PATCH request failed; transport details withheld");
       return vercel.api(path, init);
     };
     const { run, vault } = await runMint({}, { vercel: { ...vercel, api } });
-    await assert.rejects(run, (error) => error.exitCode === 3 && /revoke each link of dpl_prev by hand/.test(error.message));
+    await assert.rejects(run, (error) => error.exitCode === 3 && /Vercel may have made a link.*revoke it/.test(error.message));
     assert.ok(!vault.calls.some((call) => call.args[1] === "create"));
+    const refusing = async (path, init = {}) => {
+      if (init.method === "PATCH") throw new Error("Vercel PATCH /aliases/dpl_prev/protection-bypass failed with HTTP 403; response withheld");
+      return vercel.api(path, init);
+    };
+    const refused = await runMint({}, { vercel: { ...vercel, api: refusing } });
+    await assert.rejects(refused.run, (error) => /HTTP 403/.test(error.message) && !/may have made a link/.test(error.message));
   });
 
   it("revokes the new link when the vault write fails or op cannot start", async () => {

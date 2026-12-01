@@ -50,7 +50,9 @@ For that entry, the action revokes the link, fails with the HTTP status and writ
 
 The link is `https://<deployment URL>/?_vercel_share=<secret>`, the form that the provider builds.
 If the vault write fails, the action revokes the new link.
-If the mint request fails in transport, the action cannot know whether Vercel made a link. It fails and asks for a manual revoke.
+A mint request can fail in transport, or get a 5xx answer or an answer that is not JSON.
+Then the action cannot know whether Vercel made a link.
+It then fails and asks for a manual revoke. After a 4xx answer, Vercel made no link, so the action fails with that answer only.
 
 `revoke` refuses an item whose `deployment-id` field is another deployment, and a deployment of another project.
 If the item's `expires-at` is more than 5 minutes in the past, the link no longer works.

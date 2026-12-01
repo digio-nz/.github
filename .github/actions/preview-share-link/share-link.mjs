@@ -181,7 +181,8 @@ export async function mint({ env, api, op, mask = githubMask(env), now = () => M
   try {
     answer = await protectionBypass(api, config, { ttl: config.ttl });
   } catch (error) {
-    throw new ReleaseError(`${error.message}; if Vercel made a link, it works until its TTL ends, so revoke each link of ${config.deploymentId} by hand`, 3);
+    if (/failed with HTTP 4\d\d/.test(error.message)) throw error;
+    throw new ReleaseError(`${error.message}; Vercel may have made a link, which works until its TTL ends: find it in the dashboard and revoke it`, 3);
   }
   const { secret, expires } = await readMinted(api, answer, config, now(), mask);
   const link = linkOf(deployment.url, secret);

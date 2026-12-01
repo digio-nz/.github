@@ -44,11 +44,13 @@ async function withLink(link, run) {
 }
 
 describe("share-link init page", () => {
-  it("accepts a link that answers 200 and a Preview that answers 200", () =>
+  it("accepts a link that answers 200 or redirects to a relative address, and a Preview that redirects to its own sign-in", () =>
     withLink(LINK, async () => {
-      const context = fakeContext({ [LINK]: answer(200), [CLEAN]: answer(200) });
-      await initPage({ page: fakePage(context) });
-      assert.equal(context.requests.length, 2);
+      for (const answers of [{ [LINK]: answer(200), [CLEAN]: answer(200) }, { [LINK]: answer(307, "/"), [CLEAN]: answer(307, "/login") }]) {
+        const context = fakeContext(answers);
+        await initPage({ page: fakePage(context) });
+        assert.equal(context.requests.length, 2);
+      }
     }));
 
   it("opens the link once for each context through the request client, and never in a tab", () =>
@@ -73,6 +75,9 @@ describe("share-link init page", () => {
     ["a Preview that still refuses", { ...LET_IN, [CLEAN]: answer(403) }],
     ["a failed request", { ...LET_IN, [LINK]: new Error(`net::ERR_FAILED at ${LINK}`) }],
     ["a link that redirects to another host", { ...LET_IN, [LINK]: answer(307, "https://elsewhere.example/") }],
+    ["a link that redirects to another port", { ...LET_IN, [LINK]: answer(307, `https://${HOST}:8443/`) }],
+    ["a link that redirects to a relative address with the secret", { ...LET_IN, [LINK]: answer(307, "/?_vercel_share=dummy-share-secret") }],
+    ["a Preview that redirects to the Vercel login over http", { ...LET_IN, [CLEAN]: answer(302, "http://vercel.com/login") }],
     ["a link that redirects with the secret still in the address", { ...LET_IN, [LINK]: answer(307, LINK) }],
     ["a link with a redirect that is not a URL", { ...LET_IN, [LINK]: answer(307, "http://[::1") }],
     ["a Preview that answers with a server error", { ...LET_IN, [CLEAN]: answer(503) }],

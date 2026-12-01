@@ -4,19 +4,22 @@
 // test-browser-start.sh checks the form of the link.
 const opened = new WeakMap<object, Promise<void>>();
 
-// The host that a redirect names, or undefined for an address that is not a URL.
-function redirectHost(response): string | undefined {
+/**
+ * The target of a redirect, resolved against the address that was asked for: undefined when the answer is not a
+ * redirect, null when its Location is not a URL or still holds the secret.
+ */
+function redirectTarget(response, asked: string): URL | null | undefined {
   const location = response.headers()['location'];
   if (!location) return undefined;
   try {
-    const url = new URL(location, 'https://invalid.example');
-    return url.searchParams.has('_vercel_share') ? '' : `${url.protocol}//${url.hostname}`;
+    const url = new URL(location, asked);
+    return url.searchParams.has('_vercel_share') ? null : url;
   } catch {
-    return '';
+    return null;
   }
 }
 
-const isVercel = (origin: string) => /^https:\/\/(.+\.)?vercel\.com$/.test(origin);
+const isVercel = (url: URL) => url.hostname === 'vercel.com' || url.hostname.endsWith('.vercel.com');
 
 async function open(context, link: URL) {
   const host = link.hostname;
@@ -31,13 +34,13 @@ async function open(context, link: URL) {
   // The link must answer 2xx, or redirect to the Preview itself without the secret.
   const share = await get(link.href);
   const shareStatus = share.status();
-  const shareTarget = redirectHost(share);
-  const shareOk = shareStatus >= 200 && shareStatus < 300 ? true : shareStatus >= 300 && shareStatus < 400 && shareTarget === `https://${host}`;
+  const shareTarget = redirectTarget(share, link.href);
+  const shareOk = shareStatus >= 200 && shareStatus < 300 ? true : shareStatus >= 300 && shareStatus < 400 && shareTarget?.origin === link.origin;
   if (!shareOk) throw new Error(fail);
   // The clean address must answer below 400. The app can redirect to its own sign-in, but not to the Vercel login.
-  const clean = await get(`https://${host}/`);
-  const cleanTarget = redirectHost(clean);
-  if (clean.status() >= 400 || cleanTarget === '' || (cleanTarget !== undefined && isVercel(cleanTarget))) throw new Error(fail);
+  const clean = await get(`${link.origin}/`);
+  const cleanTarget = redirectTarget(clean, `${link.origin}/`);
+  if (clean.status() >= 400 || cleanTarget === null || (cleanTarget !== undefined && isVercel(cleanTarget))) throw new Error(fail);
 }
 
 export default async ({ page }) => {

@@ -48,7 +48,7 @@ The host reads the link from the product's link vault, through the bench's read-
 - If a check fails, the init page fails with the host name only.
 - The init page adds no header and logs no link. The MCP server also replaces a `_vercel_share` value with `<redacted>` in its tool answers.
 
-Give the test agent the clean Preview address, `https://<deployment>.vercel.app`. The task text, the runner and the records then hold no link.
+Give the test agent the clean Preview address, `https://<deployment>.vercel.app`. The task text, the runner, the reports and the transcripts then hold no link.
 A link works for its own deployment only, until its `ttl` ends or the workflow revokes it.
 Nobody has tested yet whether the cookie that the link sets stops working at the same time. The live steps of phase 4 of #86 test it.
 
