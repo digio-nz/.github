@@ -1,0 +1,62 @@
+# The share-link issuer of a Gated product's Preview as a composite action. README.md owns the contract.
+# The step that uses this action sets OP_SERVICE_ACCOUNT_TOKEN, which reads <repo>-ci-preview, and OP_LINK_WRITER_TOKEN.
+# Inputs go in through env, never into the script text.
+name: Preview Share Link
+description: Mint a short-lived share link for one Preview deployment into the product's link vault, or revoke it.
+inputs:
+  mode:
+    description: mint or revoke
+    required: true
+  deployment-id:
+    description: The Preview deployment, dpl_...
+    required: true
+  expected-commit:
+    description: The commit that the Preview must report, 40 hex characters. Required for mint.
+    required: false
+    default: ""
+  ttl:
+    description: How long the link works, in seconds, from 60 to 86400. Required for mint.
+    required: false
+    default: ""
+  vercel-org-id:
+    description: The Vercel team id, team_...
+    required: true
+  vercel-project-id:
+    description: The Vercel project id, prj_...
+    required: true
+  link-vault:
+    description: The product's 1Password vault of share links
+    required: true
+  link-item:
+    description: The item of the link in that vault
+    required: true
+  environments-file:
+    description: The product's map of 1Password Environment names to ids, relative to the workspace
+    required: false
+    default: scripts/secrets/environments.json
+outputs:
+  preview-host:
+    description: After mint, the Preview's own <host>.vercel.app, with no link secret
+    value: ${{ steps.link.outputs.preview_host }}
+  expires-at:
+    description: After mint, the time that the link stops working, in ISO 8601
+    value: ${{ steps.link.outputs.expires_at }}
+runs:
+  using: composite
+  steps:
+    - name: share-link.mjs ${{ inputs.mode }}
+      id: link
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        DEPLOYMENT_ID: ${{ inputs.deployment-id }}
+        EXPECTED_COMMIT: ${{ inputs.expected-commit }}
+        TTL: ${{ inputs.ttl }}
+        VERCEL_ORG_ID: ${{ inputs.vercel-org-id }}
+        VERCEL_PROJECT_ID: ${{ inputs.vercel-project-id }}
+        LINK_VAULT: ${{ inputs.link-vault }}
+        LINK_ITEM: ${{ inputs.link-item }}
+        ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-preview:VERCEL_TOKEN=VERCEL_PREVIEW_TOKEN -- \
+          node "$GITHUB_ACTION_PATH/share-link.mjs" "$MODE" >> "$GITHUB_OUTPUT"

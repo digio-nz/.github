@@ -1,6 +1,6 @@
 # The deployment check of a Gated release as a composite action. README.md owns the contract.
 # Inputs go in through env, never into the script text.
-# Only a *.vercel.app host gets the Vercel token and the bypass secret; a custom domain gets neither.
+# Only a *.vercel.app host gets the Vercel token and the job's OIDC token; a custom domain gets neither.
 name: Deploy Check
 description: Check that a Gated product's staged deployment or Production domain serves the commit, and run the product's own checks.
 inputs:
@@ -14,6 +14,10 @@ inputs:
   expected-commit:
     description: The commit that the host must serve, 40 hex characters
     required: true
+  oidc-audience:
+    description: The audience of the product's Vercel Trusted Sources rule. Required for a *.vercel.app host.
+    required: false
+    default: ""
   vercel-org-id:
     description: The Vercel team id, team_...
     required: true
@@ -46,6 +50,7 @@ runs:
         DEPLOY_HOST: ${{ inputs.host }}
         DEPLOYMENT_ID: ${{ inputs.deployment-id }}
         EXPECTED_COMMIT: ${{ inputs.expected-commit }}
+        OIDC_AUDIENCE: ${{ inputs.oidc-audience }}
         VERCEL_ORG_ID: ${{ inputs.vercel-org-id }}
         VERCEL_PROJECT_ID: ${{ inputs.vercel-project-id }}
         PRODUCT_CHECK: ${{ inputs.product-check }}
@@ -56,8 +61,7 @@ runs:
         wrap=()
         case "$DEPLOY_HOST" in
           *.vercel.app)
-            wrap=(bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh"
-              ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN ci-maintenance:VERCEL_AUTOMATION_BYPASS_SECRET --) ;;
-          *) unset VERCEL_TOKEN VERCEL_AUTOMATION_BYPASS_SECRET OP_SERVICE_ACCOUNT_TOKEN ;;
+            wrap=(bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN --) ;;
+          *) unset VERCEL_TOKEN OP_SERVICE_ACCOUNT_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL ;;
         esac
         "${wrap[@]}" node "$GITHUB_ACTION_PATH/deploy-check.mjs" check "$DEPLOY_HOST"

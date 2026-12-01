@@ -31,8 +31,26 @@ The two names do not change. A machine can also run a browser that agents share 
 | `TEST_BROWSER_MCP_ALLOWED_HOSTS` | loopback only; `test-browser:8931` in the compose file | The `Host` values, each a name with its port, that a client can use for the MCP server |
 | `TEST_BROWSER_ALLOWED_ORIGINS` | each origin | The origins that the browser can request. Playwright MCP states that this list is not a security boundary |
 | `TEST_BROWSER_SECRETS_FILE` | none | A dotenv file of login values. The agent types a value by its name and does not see it |
-| `TEST_BROWSER_BYPASS` | none | The bypass rules, with a comma or a space between them. A rule is `<host pattern>=<secret>`: the hosts of one Vercel project and its [Protection Bypass for Automation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation) secret. A host can have `*` in its first label, after a name, such as `product-*-team.vercel.app`. The browser adds the secret of a rule to each request for its hosts and to no other request |
+| `TEST_BROWSER_BYPASS` | none | For a product that has not moved to a share link: the bypass rules, with a comma or a space between them. A rule is `<host pattern>=<secret>`: the hosts of one Vercel project and its [Protection Bypass for Automation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation) secret. A host can have `*` in its first label, after a name, such as `product-*-team.vercel.app`. The browser adds the secret of a rule to each request for its hosts and to no other request |
+| `TEST_BROWSER_SHARE_LINK` | none | A share link for one Preview deployment, `https://<deployment>.vercel.app/?_vercel_share=<secret>`. See [A share link](#a-share-link) |
 | `TEST_BROWSER_NO_SANDBOX` | `1` in the image | Turns off Chromium's own sandbox, which Docker's default seccomp profile refuses |
+
+## A share link
+
+A product that has moved off its bypass secret gives the bench a share link for one Preview deployment. he-mobility is the first.
+The product's `main` workflow mints the link with [`preview-share-link`](../.github/actions/preview-share-link/README.md), with a short `ttl`, and revokes it after the run.
+The host reads the link from the product's link vault, through the bench's read-only service account, into `TEST_BROWSER_SHARE_LINK`.
+
+- `test-browser-start.sh` stops with a message if the link is not an `https` link to a `*.vercel.app` host with only the `_vercel_share` parameter. The message never prints the link.
+- The init page `test-browser-share.ts` opens the link once for each browser context, through the context's request client. No tab opens the link, so no tab history and no request log of the MCP server holds it.
+- The request client follows no redirect. Vercel's answer to the link sets the cookie of the context. The answer must be 2xx, or a redirect to the Preview without `_vercel_share`.
+- Then the init page asks for the clean Preview address. The answer must be below 400 and must not redirect to the Vercel login. A redirect to the app's own sign-in is correct.
+- If a check fails, the init page fails with the host name only.
+- The init page adds no header and logs no link. The MCP server also replaces a `_vercel_share` value with `<redacted>` in its tool answers.
+
+Give the test agent the clean Preview address, `https://<deployment>.vercel.app`. The task text, the runner, the reports and the transcripts then hold no link.
+A link works for its own deployment only, until its `ttl` ends or the workflow revokes it.
+Nobody has tested yet whether the cookie that the link sets stops working at the same time. The live steps of phase 4 of #86 test it.
 
 ## test-agent
 
@@ -62,7 +80,8 @@ The compose file reads these variables from the environment or from a `.env` fil
 | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | the start needs one | The model credential |
 | `TEST_AGENT_IMAGE` | `ghcr.io/digio-nz/workbench:latest` | The image of `test-agent` |
 | `TEST_BROWSER_VIEW_PORT` | `6080` | The port of the viewer on the loopback address of the host |
-| `TEST_BROWSER_BYPASS` | none | The bypass rules, one for each product whose Preview is behind Vercel Authentication |
+| `TEST_BROWSER_BYPASS` | none | The bypass rules, one for each product that has not moved to a share link |
+| `TEST_BROWSER_SHARE_LINK` | none | The share link of the Preview under test. The host fills it from the product's link vault |
 
 ```sh
 cd bench
@@ -106,11 +125,16 @@ Three failed runs in a row stop the runner. It exits 1 when a run failed.
 `test-agent-run-selftest.sh` checks the runner offline, with a stub of `docker`.
 `test-browser-selftest.sh` checks a running `test-browser`: the viewer answers, the MCP server opens a session, and the browser opens a page.
 `test-agent-start-selftest.sh` checks each refusal of `test-agent-start.sh` offline.
+`test-browser-share.test.mjs` runs the share-link init page against a fake page.
+It proves that the page opens the link once for each context, and fails on a wrong landing with no link in the message.
+`check-bench.yml` runs these, and checks that a wrong bypass rule or a wrong share link stops the start of `test-browser`.
 
 ## Limits
 
 - The viewer and the MCP server have no password. The compose file publishes the viewer on the loopback address and keeps the MCP port on the network of the bench. Give a person the viewer through the tailnet.
-- A client of the MCP server can run Playwright code inside `test-browser`, so it can read each variable of that container. The settings of `test-agent` deny that tool, and the container is the limit. Give `test-browser` no mount and no variable that holds a secret of another system. The bypass secret is the one exception: it opens only the Previews of one project, which hold fake data.
+- A client of the MCP server can run Playwright code inside `test-browser`, so it can read each variable of that container. The settings of `test-agent` deny that tool, and the container is the limit. Give `test-browser` no mount and no variable that holds a secret of another system.
+- A share link and a bypass secret are the exceptions, because each Preview holds fake data. A share link opens one Preview deployment until its `ttl` ends. A bypass secret opens each Preview of one project.
+- A trace or a session file in the output folder can hold the Preview cookie, and a trace can hold the share link. Treat the output folder as a Preview credential until the link expires.
 - Put only a Preview login with fake data in the profile. A login that can change a real system gives the agent that system.
 - `test-agent` reaches the internet, because the model API is there. Its limits are the tool list and the content of its container, not its network.
 - The settings of `test-agent` deny file writes, web tools and subagents. Claude Code still runs a shell command that only reads, such as `ls`. The container holds nothing for such a command to find but the skills, the brief and the model credential.

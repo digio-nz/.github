@@ -28,6 +28,19 @@ export function vercelConfig(env, { domain = false } = {}) {
   return config;
 }
 
+/** Each commit that a Vercel deployment reports. A deployment of one commit reports at least one, and only that one. */
+export function deploymentCommits(deployment) {
+  return [deployment?.gitSource?.sha, deployment?.meta?.githubCommitSha].filter((sha) => sha !== undefined);
+}
+
+/** Masks a value in the rest of the job's log. The runner decodes %25, %0D and %0A in command data, so the value is encoded first. */
+export function githubMask(env, write = (line) => process.stderr.write(line)) {
+  return (value) => {
+    if (env.GITHUB_ACTIONS !== "true" || !value) return;
+    write(`::add-mask::${value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}\n`);
+  };
+}
+
 export function repository(env) {
   const repo = env.GITHUB_REPOSITORY ?? "";
   requireThat(/^[\w.-]+\/[\w.-]+$/.test(repo), "GITHUB_REPOSITORY must be owner/name", 2);
@@ -60,7 +73,7 @@ export function jsonClient(base, label, headers, fetchImpl = fetch) {
       const text = await response.text();
       return { status: response.status, data: text === "" ? null : JSON.parse(text) };
     } catch {
-      throw new ReleaseError(`${label} returned invalid JSON`, 3);
+      throw new ReleaseError(`${label} ${method} ${path.split("?")[0]} answered HTTP ${response.status} with invalid JSON`, 3);
     }
   };
 }

@@ -26,6 +26,13 @@ jobs:
       - name: Self-Test the Runner of test-agent
         shell: bash
         run: bash bench/scripts/test-agent-run-selftest.sh
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Self-Test the Share-Link Init Page
+        shell: bash
+        run: node --test bench/scripts/test-browser-share.test.mjs
       - name: Start test-browser
         shell: bash
         run: docker compose -f bench/compose.yaml up -d --build --wait test-browser
@@ -67,6 +74,23 @@ jobs:
           refused "a bypass host and no secret" "has no secret" "product-*-team.vercel.app="
           refused "a bypass host that names each Vercel site" "is not a host name" "*.vercel.app=selftest-secret"
           refused "one good rule and one wrong rule" "is not a host name" "product-*-team.vercel.app=selftest-secret,*.vercel.app=selftest-secret"
+      - name: Check That a Wrong Share Link Stops the Start
+        shell: bash
+        run: |
+          # refused <what> <value of TEST_BROWSER_SHARE_LINK>
+          refused() {
+            local out
+            if out="$(docker run --rm -e "TEST_BROWSER_SHARE_LINK=$2" test-browser 2>&1)"; then
+              echo "FAIL: test-browser started with $1" >&2; exit 1
+            fi
+            grep -Fq "TEST_BROWSER_SHARE_LINK is not https://<deployment>.vercel.app/?_vercel_share=<secret>" <<< "$out" \
+              || { echo "FAIL: the start with $1 did not name the fault: $out" >&2; exit 1; }
+            ! grep -Fq "selftest-share" <<< "$out" || { echo "FAIL: the start with $1 printed the link" >&2; exit 1; }
+          }
+          refused "a link to a custom domain" "https://product.example.nz/?_vercel_share=selftest-share"
+          refused "a link over http" "http://product-abc-team.vercel.app/?_vercel_share=selftest-share"
+          refused "a link with no secret" "https://product-abc-team.vercel.app/?_vercel_share="
+          refused "a link with another parameter" "https://product-abc-team.vercel.app/?_vercel_share=selftest-share&next=/"
       - name: Print the Log of test-browser
         if: failure()
         shell: bash

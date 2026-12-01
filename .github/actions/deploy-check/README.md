@@ -2,7 +2,7 @@
 
 This action checks a deployed host of a Gated product from outside, the way a user reaches it.
 A release runs it two times: on the staged deployment's own `*.vercel.app` host before the promotion, and on the Production domain after it.
-The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#protected-deployments) owns the rules for the bypass secret. [`release-lib`](../release-lib/README.md) says how the actions get their secrets.
+The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#protected-deployments) owns the rules for protected deployments. [`release-lib`](../release-lib/README.md) says how the actions get their secrets.
 
 ## Inputs
 
@@ -10,7 +10,8 @@ The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/
 | --- | --- | --- |
 | `host` | yes | The staged deployment's own host, `<name>.vercel.app`, or the Production domain. For the staged deployment, give the `deployment-host` output of `production-build`. |
 | `deployment-id` | for a `*.vercel.app` host | The deployment that the host must be. Give the `deployment-id` output of `production-build`, so that the release checks the deployment that it promotes. |
-| `expected-commit` | yes | The commit that the host must serve. |
+| `expected-commit` | yes | The commit that the host must serve. For a `*.vercel.app` host, the Vercel API must also report this commit for the deployment. |
+| `oidc-audience` | for a `*.vercel.app` host | The audience of the product's Trusted Sources rule. See [The caller's setup](#the-callers-setup). |
 | `vercel-org-id` | yes | The Vercel team id, `team_...`. |
 | `vercel-project-id` | yes | The Vercel project id, `prj_...`. |
 | `product-check` | no | An executable file in `working-directory` that runs the product's own checks. |
@@ -18,22 +19,57 @@ The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/
 | `working-directory` | no | The directory that the product check runs in, relative to the workspace. The default is the workspace. |
 | `environments-file` | no | The map of 1Password Environments, relative to the workspace. See `release-lib`. |
 
-Secrets, for a `*.vercel.app` host only: `VERCEL_PROMOTE_TOKEN` from `<repo>-ci-release` and `VERCEL_AUTOMATION_BYPASS_SECRET` from `<repo>-ci-maintenance`.
-A custom domain gets neither.
+For a `*.vercel.app` host, the action reads `VERCEL_PROMOTE_TOKEN` from `<repo>-ci-release` and sends it to the Vercel API only, to check the host.
+The host itself gets only the job's GitHub OIDC token, after that check.
+For a custom domain, the action reads no secret and mints no token.
 
-## The bypass secret
+## The OIDC token
 
-Vercel Authentication protects a staged deployment. The bypass secret passes it.
+Vercel Authentication protects a staged deployment.
+A [Trusted Sources](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/trusted-sources) rule of the product's Vercel project lets the release job through.
+The job sends its GitHub OIDC token in the header `x-vercel-trusted-oidc-idp-token`.
+There is no bypass secret and no other way through. If Vercel refuses the token, the check fails.
 
-1. The action asks the Vercel API for the deployment at the host. The deployment must be of `vercel-project-id`, and its URL or one of its aliases must be the host. The deployment must also be `deployment-id`. If not, the check fails, names the host and sends nothing to it.
-2. The action starts a proxy on `127.0.0.1`. The proxy is the only code that holds the secret.
-   It sends each request to `https://<host>` only, with the header `x-vercel-protection-bypass`, and follows no redirect.
-   It removes a bypass header that a caller sends.
-   It replaces the secret with `<bypass secret>` in each response that it returns.
-3. The shared checks and the product check reach the host through the proxy, at `DEPLOY_ORIGIN`. Neither gets the secret or the Vercel token.
+1. The action asks the Vercel API for the deployment at the host. It refuses the host if one of these is not true, names each field that differs and sends nothing to the host:
+   - The deployment is `deployment-id`.
+   - The deployment is of `vercel-project-id`.
+   - Its target is `production`.
+   - Each commit that it reports is `expected-commit`, and it reports at least one.
+   - The host is the deployment's own URL. An alias can move to another deployment, so the action refuses an alias.
+2. After the match, the proxy asks GitHub for the job's OIDC token, for `oidc-audience`, before its first request. It masks the token in the job's log before it uses it.
+3. The action starts a proxy on `127.0.0.1`. The proxy holds the token, and the action gives no other process the token.
+   It sends each request to `https://<host>` only, with the OIDC header, and follows no redirect.
+   It mints a new token when the current token has less than one minute left.
+   It removes an OIDC header or a bypass header that a caller sends, and never sends `x-vercel-protection-bypass`.
+   It replaces each token with `<OIDC token>` in each response that it returns.
+4. The shared checks and the product check reach the host through the proxy, at `DEPLOY_ORIGIN`.
+   Their environments do not hold the token, the Vercel token or the variables that let a process mint a token.
+   If GitHub gives no token, the check fails with that error, before the product check or after it. A product check that passes does not hide the error.
+   The product check runs as the same user as the action, so this is not a boundary. Keep the product check in the checkout of `main`.
 
-The action never sends the secret to a host that is not `*.vercel.app`. If the secret is set for a custom domain, the check stops before any request.
-No command argument holds the secret.
+The action never sends a token to a host that is not `*.vercel.app`. It refuses a `*.vercel.app` host with more than one label before `.vercel.app`. For a custom domain, it mints no token and asks no API.
+No command argument holds a token.
+
+## The caller's setup
+
+The release job needs these, in names only:
+
+- `permissions: id-token: write` on the release job, and `environment: Production`.
+- A Trusted Sources rule on the product's own Vercel project, set through the [Update Project API](https://vercel.com/docs/rest-api/projects/update-an-existing-project) under `trustedSources.oidcProviders`.
+  The issuer is `https://token.actions.githubusercontent.com`. Keep each claim in one rule, so that each claim must match:
+
+  | Claim | Value |
+  | --- | --- |
+  | `aud` | The value of `oidc-audience`. |
+  | `repository` | `digio-nz/<repo>` |
+  | `workflow_ref` | `digio-nz/<repo>/.github/workflows/release-manual.yml@refs/heads/main` |
+  | `ref` | `refs/heads/main` |
+  | `environment` | `Production` |
+
+  The rule's `to.slugs` is `["production"]`.
+- Give each product its own audience. Do not use GitHub's default audience `https://github.com/<owner>`, because a rule that the dashboard makes accepts it.
+
+The dashboard field "Workflow" matches the `workflow` claim, which is the name of the workflow, not its file. Use `workflow_ref` through the API.
 
 ## What it checks
 
@@ -54,31 +90,23 @@ The action runs the file with these variables:
 | `DEPLOY_TARGET` | `deployment` for a `*.vercel.app` host, `domain` for a custom domain. |
 | `EXPECTED_COMMIT` | The commit that the host must serve. |
 
-The file must not send a request to `DEPLOY_HOST` directly, except a check of TLS, which needs no secret.
+The file must not send a request to `DEPLOY_HOST` directly, except a check of TLS, which needs no token.
 It has a maximum of 300 seconds.
 
 Keep the product check in the checkout of `main`, the default working directory.
 A rollback to an older commit then runs the current check.
 If the check needs a file of the released source, it reads the file from the checkout of the released commit.
 
-## Use in a scheduled job
-
-A scheduled job that sends the bypass secret must first run the host check:
-
-```sh
-VERCEL_TOKEN=... VERCEL_ORG_ID=team_... VERCEL_PROJECT_ID=prj_... \
-  node .github/actions/deploy-check/deploy-check.mjs host <name>.vercel.app
-```
-
-Exit 0 prints `deployment_id=` and `target=`. Exit 1 names the host, and the job must then send nothing.
-After exit 0, send the secret from a header file, never in an argument, and mask it in the output.
-To run all the checks, use `deploy-check.mjs check <host>` with the same variables as the action.
-
 ## Proof
 
-`deploy-check.test.mjs` uses a fake Vercel API and a local server in place of the host.
-It proves that no request reaches a host that the API does not name, and that a custom domain gets no bypass header.
-It does not prove live Vercel behaviour.
+`deploy-check.test.mjs` uses a fake Vercel API, a fake GitHub token endpoint and a local server in place of the host. It proves these:
+
+- A host that matches gets the token, for the audience, on each request, and only after the match.
+- A host of another project, another commit, a Preview target, another deployment or a custom domain gets no request, and the action mints no token.
+- No log line and no environment of the product check holds the token.
+- No request carries `x-vercel-protection-bypass`, even when the step's environment or a caller holds a value.
+
+It does not prove live Vercel behaviour, such as how Vercel classes a staged deployment for a rule.
 
 ```sh
 node --test .github/actions/deploy-check/deploy-check.test.mjs
