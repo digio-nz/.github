@@ -78,26 +78,47 @@ async function failedJob(github, config, run) {
   return null;
 }
 
-async function firstProven(github, config, runs, log) {
-  for (const run of runs) {
-    const failure = await failedJob(github, config, run);
-    if (!failure) return run;
-    log(`not proven by run ${run.id} of ${run.head_sha}: ${failure}`);
+// The newest CI run of the commit, from a push to main or a merge group, or a refusal message.
+async function ciFailure(github, config, sha) {
+  const runs = (await pages(github, `/repos/${config.repo}/actions/workflows/${config.ciWorkflow}/runs?head_sha=${sha}`, "workflow_runs"))
+    .filter(
+      (run) =>
+        fromThisRepo(run, config, config.ciWorkflow) &&
+        run.head_sha === sha &&
+        ((run.event === "push" && run.head_branch === "main") || run.event === "merge_group"),
+    )
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const ci = runs[0];
+  if (!ci) return { message: `no ${config.ciWorkflow} run of ${sha} on a push to main or a merge group` };
+  if (ci.status !== "completed" || ci.conclusion !== "success")
+    return { message: `the newest ${config.ciWorkflow} run of ${sha}, ${ci.id}, is ${ci.status} with conclusion '${ci.conclusion}'` };
+  return { run: ci };
+}
+
+// The newest full-suite run of main whose commit has every proof, read one page at a time.
+async function selectNewest(github, config, log) {
+  for (let page = 1; ; page++) {
+    const { data } = await github(
+      `/repos/${config.repo}/actions/workflows/${config.fullSuiteWorkflow}/runs?branch=main&status=success&per_page=100&page=${page}`,
+    );
+    requireThat(Array.isArray(data?.workflow_runs), "GitHub returned no workflow_runs", 3);
+    for (const run of fullSuiteCandidates(data.workflow_runs, config)) {
+      const failure = (await failedJob(github, config, run)) ?? (await ciFailure(github, config, run.head_sha)).message;
+      if (!failure) return run;
+      log(`not proven by run ${run.id} of ${run.head_sha}: ${failure}`);
+    }
+    if (data.workflow_runs.length < 100) return undefined;
   }
-  return undefined;
 }
 
 export async function releaseProof({ github, vercel, env, log = () => {} }) {
   const config = parseEnv(env);
-  const workflowRuns = (query) =>
-    pages(github, `/repos/${config.repo}/actions/workflows/${config.fullSuiteWorkflow}/runs?${query}`, "workflow_runs");
   let sha = config.sha;
   let proof;
 
   if (sha === "") {
-    const runs = fullSuiteCandidates(await workflowRuns("branch=main&status=success"), config);
-    proof = await firstProven(github, config, runs, log);
-    if (!proof) throw refuse("full-suite", `no qualifying ${config.fullSuiteWorkflow} run of main has every required job green`);
+    proof = await selectNewest(github, config, log);
+    if (!proof) throw refuse("full-suite", `no ${config.fullSuiteWorkflow} run of main proves a commit with green CI`);
     sha = proof.head_sha;
     requireThat(SHA.test(sha), "[full-suite] the newest proven run reports no commit");
     log(`the newest proven commit of main is ${sha}`);
@@ -108,18 +129,24 @@ export async function releaseProof({ github, vercel, env, log = () => {} }) {
     throw refuse("main-history", `${sha} is not in the history of main (compare status '${compare?.status}')`);
   log(`${sha} is in the history of main`);
 
-  const ciRuns = (await pages(github, `/repos/${config.repo}/actions/workflows/${config.ciWorkflow}/runs?head_sha=${sha}`, "workflow_runs"))
-    .filter((run) => fromThisRepo(run, config, config.ciWorkflow) && ["push", "merge_group"].includes(run.event) && run.head_sha === sha)
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  const ci = ciRuns[0];
-  if (!ci) throw refuse("ci-green", `no ${config.ciWorkflow} run of ${sha} on a push to main or a merge group`);
-  if (ci.status !== "completed" || ci.conclusion !== "success")
-    throw refuse("ci-green", `the newest ${config.ciWorkflow} run of ${sha}, ${ci.id}, is ${ci.status} with conclusion '${ci.conclusion}'`);
-  log(`${config.ciWorkflow} run ${ci.id} of ${sha} succeeded`);
+  const ci = await ciFailure(github, config, sha);
+  if (ci.message) throw refuse("ci-green", ci.message);
+  log(`${config.ciWorkflow} run ${ci.run.id} of ${sha} succeeded`);
 
   if (!proof) {
-    const runs = fullSuiteCandidates(await workflowRuns(`head_sha=${sha}&branch=main`), config, sha);
-    proof = await firstProven(github, config, runs, log);
+    const runs = fullSuiteCandidates(
+      await pages(github, `/repos/${config.repo}/actions/workflows/${config.fullSuiteWorkflow}/runs?head_sha=${sha}&branch=main`, "workflow_runs"),
+      config,
+      sha,
+    );
+    for (const run of runs) {
+      const failure = await failedJob(github, config, run);
+      if (!failure) {
+        proof = run;
+        break;
+      }
+      log(`not proven by run ${run.id} of ${sha}: ${failure}`);
+    }
     if (!proof)
       throw refuse("full-suite", `no qualifying ${config.fullSuiteWorkflow} run of ${sha} has every required job green`);
   }
@@ -127,6 +154,7 @@ export async function releaseProof({ github, vercel, env, log = () => {} }) {
 
   const { data: envs } = await vercel(`/v10/projects/${config.project}/env?teamId=${config.team}`);
   requireThat(Array.isArray(envs?.envs), "[production-env] Vercel returned no environment variables", 3);
+  requireThat(!envs.pagination?.next, "[production-env] Vercel returned the environment variables in more than one page; none was checked", 3);
   const linked = envs.envs.filter(
     (entry) =>
       String(entry.key).startsWith("DATABASE_") &&

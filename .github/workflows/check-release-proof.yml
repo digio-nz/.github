@@ -1,5 +1,5 @@
-# The the release proof self-test, for each pull request that touches the action, the shared release code or this workflow.
-# It uses stub APIs, so it needs no network, dependency or credential. The shared tests also run each release action's step.
+# The release proof self-test, for each pull request that touches the action, the shared release code or this workflow.
+# It uses stub APIs, so it needs no network or credential. The shared wiring test needs PyYAML. The shared tests also run each release action's step.
 name: Check Release Proof
 
 on:

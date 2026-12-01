@@ -69,7 +69,7 @@ describe("slack report", () => {
   });
 
   it("refuses a malformed tag or commit before any request", async () => {
-    await assert.rejects(report({}, { RELEASE_TAG: "../x" }).result, (e) => e.exitCode === 2);
+    await assert.rejects(report({}, { RELEASE_TAG: ".." }).result, (e) => e.exitCode === 2);
     await assert.rejects(report({}, { RELEASE_SHA: "main" }).result, (e) => e.exitCode === 2);
   });
 

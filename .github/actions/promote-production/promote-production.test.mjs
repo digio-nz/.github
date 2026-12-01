@@ -75,14 +75,24 @@ describe("promote production", () => {
     assert.equal(stale.state.autoAssign, false);
   });
 
-  it("refuses a deployment of another project, a Preview, a failed build or a rolling release, and makes no promote request", async () => {
+  it("refuses a deployment of another project, a Preview, a failed build or a rolling release, and writes nothing", async () => {
     for (const change of [{ projectId: "prj_other" }, { target: null }, { readyState: "ERROR" }, { readySubstate: "ROLLING" }]) {
       const vercel = fakeVercel();
       vercel.state.deployment = { ...vercel.state.deployment, ...change };
       await assert.rejects(run(vercel), /\[deployment\]/);
-      assert.ok(!vercel.calls.some((c) => c.startsWith("POST")));
-      assert.equal(vercel.state.autoAssign, false);
+      assert.ok(!vercel.calls.some((c) => c.startsWith("POST") || c.startsWith("PATCH")));
     }
+  });
+
+  it("promotes a READY deployment that reports no substate, as production-build reuses it", async () => {
+    const vercel = fakeVercel();
+    delete vercel.state.deployment.readySubstate;
+    await run(vercel);
+  });
+
+  it("names the promotion failure and the domain-switch failure together", async () => {
+    clock = 0;
+    await assert.rejects(run(fakeVercel({ promoteStatus: 409, patchSticks: false })), /\[promotion\].*; also \[auto-assign\]/);
   });
 
   it("fails loudly when the domain switch does not read back false, after a successful move", async () => {

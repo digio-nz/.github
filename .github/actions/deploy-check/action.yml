@@ -7,6 +7,10 @@ inputs:
   host:
     description: The staged deployment's own *.vercel.app host, or the Production domain
     required: true
+  deployment-id:
+    description: For a *.vercel.app host, the deployment that the host must be, dpl_... The release passes the output of production-build.
+    required: false
+    default: ""
   expected-commit:
     description: The commit that the host must serve, 40 hex characters
     required: true
@@ -40,6 +44,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         DEPLOY_HOST: ${{ inputs.host }}
+        DEPLOYMENT_ID: ${{ inputs.deployment-id }}
         EXPECTED_COMMIT: ${{ inputs.expected-commit }}
         VERCEL_ORG_ID: ${{ inputs.vercel-org-id }}
         VERCEL_PROJECT_ID: ${{ inputs.vercel-project-id }}
@@ -53,6 +58,6 @@ runs:
           *.vercel.app)
             wrap=(bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh"
               ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN ci-maintenance:VERCEL_AUTOMATION_BYPASS_SECRET --) ;;
-          *) unset VERCEL_TOKEN VERCEL_AUTOMATION_BYPASS_SECRET ;;
+          *) unset VERCEL_TOKEN VERCEL_AUTOMATION_BYPASS_SECRET OP_SERVICE_ACCOUNT_TOKEN ;;
         esac
         "${wrap[@]}" node "$GITHUB_ACTION_PATH/deploy-check.mjs" check "$DEPLOY_HOST"

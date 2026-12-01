@@ -65,14 +65,31 @@ describe("with-secrets", () => {
   it("does not take a named value from the step's environment", () => {
     const result = run(["ci-maintenance:RELEASE_SLACK_CHANNEL", "--", "env"], { RELEASE_SLACK_CHANNEL: "from-step" });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /RELEASE_SLACK_CHANNEL is empty or absent in 1Password/);
+    assert.match(result.stderr, /RELEASE_SLACK_CHANNEL is empty or absent in its 1Password Environment/);
     assert.doesNotMatch(result.stdout, /from-step/);
+  });
+
+  it("keeps the step's own value of a name that 1Password also holds but the step did not ask for", () => {
+    const result = run(["ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN", "ci-maintenance:VERCEL_AUTOMATION_BYPASS_SECRET", "--", "env"], {
+      PRODUCTION_DATABASE_URL_UNPOOLED: "",
+      RELEASE_SLACK_TOKEN: "step-value",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.env.PRODUCTION_DATABASE_URL_UNPOOLED, "");
+    assert.equal(result.env.RELEASE_SLACK_TOKEN, "step-value");
+    assert.ok(!result.stdout.includes("db-value") && !result.stdout.includes("slack-value"));
+  });
+
+  it("takes each value only from its own Environment", () => {
+    const result = run(["ci-maintenance:VERCEL_PROMOTE_TOKEN", "ci-release:VERCEL_AUTOMATION_BYPASS_SECRET", "--", "env"]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /is empty or absent in its 1Password Environment/);
   });
 
   it("refuses an empty value", () => {
     const result = run(["ci-maintenance:EMPTY", "--", "env"]);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /EMPTY is empty or absent/);
+    assert.match(result.stderr, /EMPTY is empty or absent in its/);
   });
 
   it("refuses an Environment that the map does not name", () => {
@@ -88,6 +105,13 @@ describe("with-secrets", () => {
     const missing = run(["ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN", "--", "env"], { OP_SERVICE_ACCOUNT_TOKEN: "" });
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /VERCEL_TOKEN is not set/);
+  });
+
+  it("in GitHub Actions, refuses to run without a 1Password token", () => {
+    const result = run(["ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN", "--", "env"], { OP_SERVICE_ACCOUNT_TOKEN: "", GITHUB_ACTIONS: "true", VERCEL_TOKEN: "from-a-github-secret" });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /must come from 1Password/);
+    assert.equal(result.stdout, "");
   });
 
   it("refuses an unknown Environment suffix and a missing command", () => {

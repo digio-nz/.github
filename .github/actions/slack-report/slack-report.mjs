@@ -2,7 +2,7 @@
 import { ReleaseError, SHA, githubApi, jsonClient, repository, requireThat, runMain } from "../release-lib/common.mjs";
 
 const EVENT = "digio_release";
-const TAG = /^[\w.-]+$/;
+const TAG = /^[A-Za-z0-9][\w.-]*$/;
 
 export function parseEnv(env) {
   const config = {
@@ -32,6 +32,7 @@ export async function slackReport({ github, slack, env, token, channel }) {
   const config = parseEnv(env);
   const { status, data: release } = await github(`/repos/${config.repo}/releases/tags/${config.tag}`, { accept: [404] });
   requireThat(status === 200 && release?.draft === false, `no published release ${config.tag} to report`);
+  requireThat(!Number.isNaN(Date.parse(release.published_at || release.created_at)), `release ${config.tag} reports no publication time`, 3);
   const where = `${release.html_url}; production stays promoted`;
   requireThat(Boolean(token && channel), `RELEASE_SLACK_TOKEN and RELEASE_SLACK_CHANNEL must both be set, so Slack was not told of ${where}`, 2);
   const identity = `${config.repo}:${config.tag}`;
@@ -40,7 +41,7 @@ export async function slackReport({ github, slack, env, token, channel }) {
     do {
       const history = await slack("conversations.history", {
         channel,
-        oldest: String(Math.floor(Date.parse(release.published_at ?? release.created_at) / 1000) - 60),
+        oldest: String(Math.floor(Date.parse(release.published_at || release.created_at) / 1000) - 60),
         limit: "100",
         include_all_metadata: "true",
         ...(cursor ? { cursor } : {}),

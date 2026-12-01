@@ -108,6 +108,12 @@ describe("deployment check", () => {
     assert.deepEqual(site.requests, []);
   });
 
+  it("refuses a host that is another deployment than the one the release promotes", async () => {
+    await assert.rejects(check({ DEPLOYMENT_ID: "dpl_other" }), /is deployment dpl_abc, not dpl_other/);
+    assert.deepEqual(site.requests, []);
+    assert.deepEqual(await check({ DEPLOYMENT_ID: "dpl_abc" }), { host: HOST, attempts: 1 });
+  });
+
   it("refuses a bypass secret for a custom domain, and sends no request", async () => {
     await assert.rejects(check({}, "full.example.nz"), (error) => error.exitCode === 2 && /custom domain/.test(error.message));
     assert.deepEqual(site.requests, []);

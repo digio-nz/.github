@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import { childEnv, loadClient, migrateLocked, parseEnv } from "./migrate-locked.mjs";
 
 const URL = "postgresql://owner:pw@ep-direct-1.example.neon.tech/app?sslmode=require";
-const ENV = { PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "7262000000000000001", PATH: "/usr/bin" };
+const ENV = { PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042", PATH: "/usr/bin" };
 const SQL = { "0001_first": "CREATE TABLE a (id int);", "0002_second": "CREATE TABLE b (id int);" };
 const hash = (sql) => createHash("sha256").update(sql).digest("hex");
 
@@ -62,8 +62,8 @@ describe("migrate locked", () => {
     assert.deepEqual(applied, ["0002_second"]);
     assert.equal(scriptEnv.DATABASE_URL, URL);
     for (const name of ["PRODUCTION_DATABASE_URL_UNPOOLED", "DATABASE_URL_DIRECT", "DATABASE_URL_UNPOOLED"]) assert.equal(scriptEnv[name], undefined);
-    assert.ok(db.queries.includes("SELECT pg_advisory_lock($1::bigint) 7262000000000000001"));
-    assert.equal(db.queries.at(-1), "SELECT pg_advisory_unlock($1::bigint) 7262000000000000001");
+    assert.ok(db.queries.includes("SELECT pg_advisory_lock($1::bigint) 4242000000000000042"));
+    assert.equal(db.queries.at(-1), "SELECT pg_advisory_unlock($1::bigint) 4242000000000000042");
     assert.equal(db.ended, 1);
     assert.ok(lines.includes("database host: ep-direct-1.example.neon.tech"));
     assert.ok(!lines.join("\n").includes("pw"), "no credential in the log");

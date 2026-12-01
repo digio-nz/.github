@@ -16,7 +16,8 @@ The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/
 | `github-token` | no | The default is `github.token`. The job needs `contents: read`. |
 
 Secrets: `RELEASE_SLACK_TOKEN` and `RELEASE_SLACK_CHANNEL` from `<repo>-ci-maintenance`.
-The Slack token needs the scopes `chat:write` and `channels:history`.
+The Slack token needs the scope `chat:write`, and `channels:history` for a public channel or `groups:history` for a private one.
+The bot must be a member of the channel, because the action reads the channel's history before it posts.
 
 ## What it does
 

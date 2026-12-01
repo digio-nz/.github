@@ -26,6 +26,9 @@ outputs:
   deployment-url:
     description: The staged deployment's own https://<host>.vercel.app URL
     value: ${{ steps.build.outputs.deployment_url }}
+  deployment-host:
+    description: The staged deployment's own <host>.vercel.app, the host input of deploy-check
+    value: ${{ steps.build.outputs.deployment_host }}
 runs:
   using: composite
   steps:
@@ -43,3 +46,4 @@ runs:
           node "$GITHUB_ACTION_PATH/production-build.mjs" apply "$RELEASE_SHA" > "$RUNNER_TEMP/production-build"
         cat "$RUNNER_TEMP/production-build"
         cat "$RUNNER_TEMP/production-build" >> "$GITHUB_OUTPUT"
+        sed -n 's#^deployment_url=https://#deployment_host=#p' "$RUNNER_TEMP/production-build" >> "$GITHUB_OUTPUT"

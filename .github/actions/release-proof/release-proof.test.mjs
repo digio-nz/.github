@@ -47,7 +47,10 @@ function fake(world = {}) {
     calls.push(path);
     const [route, query] = path.split("?");
     if (route.startsWith("/repos/digio-nz/full/compare/")) return { data: { status: state.compare } };
-    if (route === "/repos/digio-nz/full/actions/workflows/ci.yml/runs") return { data: { workflow_runs: state.ci } };
+    if (route === "/repos/digio-nz/full/actions/workflows/ci.yml/runs") {
+      const sha = new URLSearchParams(query).get("head_sha");
+      return { data: { workflow_runs: (state.ciBySha?.[sha] ?? state.ci).map((r) => ({ ...r, head_sha: sha })) } };
+    }
     if (route === "/repos/digio-nz/full/actions/workflows/nightly.yml/runs") {
       const sha = new URLSearchParams(query).get("head_sha");
       return { data: { workflow_runs: state.nightly.filter((r) => !sha || r.head_sha === sha) } };
@@ -59,7 +62,7 @@ function fake(world = {}) {
   const vercel = async (path) => {
     calls.push(path);
     assert.equal(path, "/v10/projects/prj_full/env?teamId=team_shared");
-    return { data: { envs: state.envs } };
+    return { data: { envs: state.envs, pagination: state.pagination } };
   };
   return { github, vercel, calls };
 }
@@ -87,9 +90,10 @@ describe("release proof", () => {
     await assert.rejects(prove({ ci }), /\[ci-green\].*6.*failure/);
   });
 
-  it("refuses CI from a pull request, a fork or another workflow file", async () => {
+  it("refuses CI from a pull request, a push to another branch, a fork or another workflow file", async () => {
     for (const ci of [
       [ciRun({ event: "pull_request" })],
+      [ciRun({ event: "push", head_branch: "feature" })],
       [ciRun({ head_repository: { full_name: "someone/full" } })],
       [ciRun({ path: ".github/workflows/other.yml" })],
     ])
@@ -134,6 +138,17 @@ describe("release proof", () => {
     ];
     const jobs = { 3: green, 4: green, 5: [job("Full suite / Check", "failure")] };
     assert.deepEqual(await prove({ nightly, jobs }, { INPUT_SHA: "" }), { sha: SHA, runId: 4 });
+  });
+
+  it("with no SHA, skips a proven commit whose CI is red", async () => {
+    const red = "d".repeat(40);
+    const nightly = [run(4, { created_at: "2026-11-20T00:00:00Z" }), run(5, { head_sha: red, created_at: "2026-11-30T00:00:00Z" })];
+    const ciBySha = { [red]: [ciRun({ conclusion: "failure" })] };
+    assert.deepEqual(await prove({ nightly, jobs: { 4: green, 5: green }, ciBySha }, { INPUT_SHA: "" }), { sha: SHA, runId: 4 });
+  });
+
+  it("refuses when Vercel pages the environment variables", async () => {
+    await assert.rejects(prove({ pagination: { next: 123 } }), /more than one page/);
   });
 
   it("refuses a malformed SHA and missing configuration before any request", async () => {

@@ -30,7 +30,7 @@ function workspace() {
   writeFileSync(join(dir, "maint.env"), envFile(MAINTENANCE));
   writeFileSync(join(dir, "scripts", "secrets", "environments.json"), JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }));
   writeFileSync(join(bin, "op"), `#!/usr/bin/env bash\nset -a; . "${dir}/$3.env"; set +a; shift 4; exec "$@"\n`);
-  writeFileSync(join(bin, "node"), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${dir}/args"; env > "${dir}/env"; pwd > "${dir}/cwd"; echo out=1\n`);
+  writeFileSync(join(bin, "node"), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${dir}/args"; env > "${dir}/env"; pwd > "${dir}/cwd"; echo out=1; echo deployment_url=https://full-abc-digio.vercel.app\n`);
   for (const stub of ["op", "node"]) chmodSync(join(bin, stub), 0o755);
   return dir;
 }
@@ -41,6 +41,7 @@ function runStep(name, inputs, env = {}) {
   const dir = workspace();
   const expand = (text) =>
     String(text)
+      .replace(/\$\{\{ inputs\.([\w-]+) \|\| github\.token \}\}/g, (_, key) => values[key] || "github-token")
       .replace(/\$\{\{ inputs\.([\w-]+) \}\}/g, (_, key) => values[key])
       .replace(/\$\{\{ github\.workspace \}\}/g, dir);
   const [step] = action.runs.steps;
@@ -76,11 +77,11 @@ const VERCEL = { "vercel-org-id": "team_shared", "vercel-project-id": "prj_full"
 
 describe("action wiring", () => {
   it("release-proof gets its inputs and only the promote token", () => {
-    const run = runStep("release-proof", { ...VERCEL, sha: SHA, "full-suite-workflow": "nightly.yml", "required-jobs": "A\nB", "github-token": "gh" });
+    const run = runStep("release-proof", { ...VERCEL, sha: SHA, "full-suite-workflow": "nightly.yml", "required-jobs": "A\nB" });
     assert.match(run.args[0], /release-proof\.mjs$/);
     assert.deepEqual(run.secrets, ["VERCEL_TOKEN"]);
     assert.equal(run.env.INPUT_SHA, SHA);
-    assert.equal(run.env.GITHUB_TOKEN, "gh");
+    assert.equal(run.env.GITHUB_TOKEN, "github-token");
     assert.equal(run.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
     assert.match(run.output, /out=1/);
   });
@@ -90,14 +91,14 @@ describe("action wiring", () => {
     assert.deepEqual(run.args.slice(1), ["apply", SHA]);
     assert.deepEqual(run.secrets, ["VERCEL_TOKEN"]);
     assert.equal(run.env.PRODUCTION_DOMAIN, "full.example.nz");
-    assert.match(run.output, /out=1/);
+    assert.match(run.output, /^deployment_host=full-abc-digio\.vercel\.app$/m);
   });
 
   it("migrate-locked runs in the released checkout with only the database URL", () => {
-    const run = runStep("migrate-locked", { "working-directory": "promoted", "lock-key": "7262000000000000001" });
+    const run = runStep("migrate-locked", { "working-directory": "promoted", "lock-key": "4242000000000000042" });
     assert.equal(run.cwd, join(run.dir, "promoted"));
     assert.deepEqual(run.secrets, ["PRODUCTION_DATABASE_URL_UNPOOLED"]);
-    assert.equal(run.env.LOCK_KEY, "7262000000000000001");
+    assert.equal(run.env.LOCK_KEY, "4242000000000000042");
   });
 
   it("promote-production gets the deployment and the promote token", () => {
@@ -107,16 +108,18 @@ describe("action wiring", () => {
   });
 
   it("deploy-check gives a deployment host the token and the bypass secret", () => {
-    const run = runStep("deploy-check", { ...VERCEL, host: "full-abc-digio.vercel.app", "expected-commit": SHA, "product-check": "check.sh", attempts: "5" });
+    const run = runStep("deploy-check", { ...VERCEL, host: "full-abc-digio.vercel.app", "deployment-id": "dpl_abc", "expected-commit": SHA, "product-check": "check.sh", attempts: "5" });
     assert.deepEqual(run.args.slice(1), ["check", "full-abc-digio.vercel.app"]);
     assert.deepEqual(run.secrets, ["VERCEL_AUTOMATION_BYPASS_SECRET", "VERCEL_TOKEN"]);
     assert.equal(run.env.PRODUCT_CHECK, join(run.dir, "check.sh"));
+    assert.equal(run.env.DEPLOYMENT_ID, "dpl_abc");
   });
 
   it("deploy-check gives a custom domain no secret, even one in the step's environment", () => {
     const run = runStep("deploy-check", { ...VERCEL, host: "full.example.nz", "expected-commit": SHA }, { VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value" });
     assert.deepEqual(run.args.slice(1), ["check", "full.example.nz"]);
     assert.deepEqual(run.secrets, []);
+    assert.equal(run.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
   });
 
   it("slack-report gets only the Slack values", () => {

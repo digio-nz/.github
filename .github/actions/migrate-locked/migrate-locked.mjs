@@ -80,6 +80,11 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
   requireThat(existsSync(join(cwd, config.folder, "meta", "_journal.json")), `${config.folder}/meta/_journal.json is not in ${cwd}`, 2);
   const tags = migrationTags(cwd, config.folder);
   const client = new Client({ connectionString: config.url });
+  // A dropped session releases the lock; the next query then fails with this error.
+  let lost;
+  client.on?.("error", (error) => {
+    lost = error;
+  });
   await client.connect();
   try {
     log(`database host: ${config.host}`);
@@ -89,6 +94,7 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     const before = new Set(await appliedHashes(client));
     const code = await run(cwd, config.script, childEnv(env, config.url));
     requireThat(code === 0, `npm run ${config.script} exited ${code}; the deployment is not promoted`);
+    requireThat(!lost, "the database session that held the lock was lost; the deployment is not promoted");
     const applied = (await appliedHashes(client)).filter((hash) => !before.has(hash));
     if (applied.length === 0) log("nothing to apply");
     for (const hash of applied) log(`applied ${tags.get(hash) ?? hash}`);
@@ -96,7 +102,7 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     log("lock released");
     return applied.map((hash) => tags.get(hash) ?? hash);
   } finally {
-    await client.end();
+    await client.end().catch(() => {});
   }
 }
 

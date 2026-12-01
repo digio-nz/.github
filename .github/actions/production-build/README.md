@@ -17,7 +17,7 @@ A step in `.github/workflows/release-manual.yml` uses this folder as a composite
 | `production-domain` | yes | The Production domain. |
 | `environments-file` | no | The map of 1Password Environments. See `release-lib`. |
 
-Outputs: `deployment-id` and `deployment-url`.
+Outputs: `deployment-id`, `deployment-url` and `deployment-host`. Give `deployment-host` and `deployment-id` to `deploy-check`.
 
 A product can also run `production-build.mjs apply <sha>` from a sparse checkout of this repository, under its own secret wrapper.
 The script then reads `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `GITHUB_REPOSITORY` and `PRODUCTION_DOMAIN` from its environment.

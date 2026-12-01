@@ -25,9 +25,12 @@ The product's release workflow prepares and publishes its own notes.
 The step that uses an action sets `OP_SERVICE_ACCOUNT_TOKEN`, the token of a service account that reads both Environments.
 The input `environments-file` names the product's map of Environment names to ids. The default is `scripts/secrets/environments.json`, under `environments`.
 The wrapper runs `op run` for each Environment, then removes the 1Password token and each Environment value that the script did not ask for.
-A value that the step's own environment holds does not count. The value must come from 1Password.
+For a name that the step asks for, a value in the step's own environment does not count. The value must come from 1Password.
 
-With no `OP_SERVICE_ACCOUNT_TOKEN`, the wrapper reads each value from the environment under the script's name, for example `VERCEL_TOKEN`.
+Each Environment gives only the values that the step asks of it. A value in the other Environment does not count.
+If the step's own environment holds a name that an Environment also holds, the script gets the step's value, not the 1Password value.
+
+Outside GitHub Actions, with no `OP_SERVICE_ACCOUNT_TOKEN`, the wrapper reads each value from the environment under the script's name, for example `VERCEL_TOKEN`.
 Use this to run a script by hand.
 
 ## A product's release workflow
@@ -45,8 +48,13 @@ Each action is a composite action. Pin it to a commit on `main` of this reposito
     production-domain: ${{ env.PRODUCTION_DOMAIN }}
 ```
 
-The job must check out the product's `main` first, so that the map of Environments is in the workspace.
-Each script needs Node 24 or later on the runner. Install it with `actions/setup-node` from the product's `.nvmrc`.
+Before the first release action, the job does these steps:
+
+1. Check out the product's `main`, so that the map of Environments is in the workspace.
+2. Install Node 24 or later with `actions/setup-node`, from the product's `.nvmrc`.
+3. Install the 1Password CLI with `1password/install-cli-action`, pinned to a commit.
+
+In GitHub Actions, an empty `OP_SERVICE_ACCOUNT_TOKEN` stops the step. It usually means that the job has no `environment:` or that the secret name is wrong.
 
 ## Proof
 

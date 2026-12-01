@@ -32,9 +32,9 @@ inputs:
     required: false
     default: scripts/secrets/environments.json
   github-token:
-    description: A token that reads the repository's Actions runs and commits
+    description: A token that reads the repository's Actions runs and commits. Empty uses github.token
     required: false
-    default: ${{ github.token }}
+    default: ""
 outputs:
   sha:
     description: The proven commit
@@ -57,7 +57,7 @@ runs:
         DISPATCH_JOBS: ${{ inputs.dispatch-jobs }}
         CI_WORKFLOW: ${{ inputs.ci-workflow }}
         ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
-        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GITHUB_TOKEN: ${{ inputs.github-token || github.token }}
       run: |
         bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN -- \
           node "$GITHUB_ACTION_PATH/release-proof.mjs" > "$RUNNER_TEMP/release-proof"
