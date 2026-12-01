@@ -127,6 +127,7 @@ describe("mint", () => {
 
   for (const [what, minted, named] of [
     ["no protectionBypass", { status: 200, data: {} }, /HTTP 200 with 0 share links, not 1/],
+    ["a list in place of a map", { status: 200, data: { protectionBypass: [{ scope: "shareable-link", expires: NOW + 60 }] } }, /with 0 share links/],
     ["two share links", { status: 200, data: { protectionBypass: { a: { scope: "shareable-link", expires: NOW + 60 }, b: { scope: "shareable-link", expires: NOW + 60 } } } }, /with 2 share links/],
   ])
     it(`fails loudly with the HTTP status on a response with ${what}, and writes nothing`, async () => {
@@ -148,6 +149,17 @@ describe("mint", () => {
       assert.ok(!vault.calls.some((call) => call.args[1] === "create"));
       assert.deepEqual(out.masked, [SECRET]);
     });
+
+  it("asks for a manual revoke when the mint request fails in transport", async () => {
+    const vercel = fakeVercel();
+    const api = async (path, init = {}) => {
+      if (init.method === "PATCH") throw new Error("Vercel PATCH request failed; transport details withheld");
+      return vercel.api(path, init);
+    };
+    const { run, vault } = await runMint({}, { vercel: { ...vercel, api } });
+    await assert.rejects(run, (error) => error.exitCode === 3 && /revoke each link of dpl_prev by hand/.test(error.message));
+    assert.ok(!vault.calls.some((call) => call.args[1] === "create"));
+  });
 
   it("revokes the new link when the vault write fails or op cannot start", async () => {
     const broken = fakeVault();
@@ -178,6 +190,21 @@ describe("revoke", () => {
     assert.deepEqual(masked, [LINK, SECRET]);
     assert.deepEqual(vault.calls.map((call) => call.args.slice(0, 2).join(" ")), ["item list", "item get", "item delete"]);
     assert.ok(vault.calls.every((call) => !call.args.join(" ").includes(SECRET)));
+  });
+
+  it("deletes the item of an expired link with no Vercel call", async () => {
+    const item = stored();
+    item.fields.push({ label: "expires-at", value: new Date((NOW - 3600) * 1000).toISOString() });
+    const vault = fakeVault({ items: [item] });
+    const vercel = fakeVercel();
+    await revoke({ env: { ...ENV, TTL: "" }, api: vercel.api, op: vault.op, now: () => NOW, mask: () => {}, log: () => {} });
+    assert.deepEqual(vercel.calls, []);
+    assert.ok(vault.calls.some((call) => call.args[1] === "delete"));
+    const live = stored();
+    live.fields.push({ label: "expires-at", value: new Date((NOW + 3600) * 1000).toISOString() });
+    const later = fakeVercel();
+    await revoke({ env: { ...ENV, TTL: "" }, api: later.api, op: fakeVault({ items: [live] }).op, now: () => NOW, mask: () => {}, log: () => {} });
+    assert.equal(later.patches().length, 1);
   });
 
   it("refuses an item of another deployment and revokes nothing", async () => {
@@ -227,6 +254,7 @@ describe("log mask", () => {
     const lines = [];
     githubMask({ GITHUB_ACTIONS: "true" }, (line) => lines.push(line))("a%25b\nc");
     githubMask({}, (line) => lines.push(line))("x");
+    githubMask({ GITHUB_ACTIONS: "true" }, (line) => lines.push(line))("");
     assert.deepEqual(lines, ["::add-mask::a%2525b%0Ac\n"]);
   });
 });

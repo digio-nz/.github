@@ -43,8 +43,9 @@ The host reads the link from the product's link vault, through the bench's read-
 
 - `test-browser-start.sh` stops with a message if the link is not an `https` link to a `*.vercel.app` host with only the `_vercel_share` parameter. The message never prints the link.
 - The init page `test-browser-share.ts` opens the link once for each browser context, through the context's request client. No tab opens the link, so no tab history and no request log of the MCP server holds it.
-- The request client follows no redirect. Vercel's answer to the link sets the cookie of the context.
-- Then the init page asks for the clean Preview address. If Vercel Authentication still refuses it, the init page fails with the host name only.
+- The request client follows no redirect. Vercel's answer to the link sets the cookie of the context. The answer must be 2xx, or a redirect to the Preview without `_vercel_share`.
+- Then the init page asks for the clean Preview address. The answer must be below 400 and must not redirect to the Vercel login. A redirect to the app's own sign-in is correct.
+- If a check fails, the init page fails with the host name only.
 - The init page adds no header and logs no link. The MCP server also replaces a `_vercel_share` value with `<redacted>` in its tool answers.
 
 Give the test agent the clean Preview address, `https://<deployment>.vercel.app`. The task text, the runner and the records then hold no link.
@@ -133,6 +134,7 @@ It proves that the page opens the link once for each context, and fails on a wro
 - The viewer and the MCP server have no password. The compose file publishes the viewer on the loopback address and keeps the MCP port on the network of the bench. Give a person the viewer through the tailnet.
 - A client of the MCP server can run Playwright code inside `test-browser`, so it can read each variable of that container. The settings of `test-agent` deny that tool, and the container is the limit. Give `test-browser` no mount and no variable that holds a secret of another system.
 - A share link and a bypass secret are the exceptions, because each Preview holds fake data. A share link opens one Preview deployment until its `ttl` ends. A bypass secret opens each Preview of one project.
+- A trace or a session file in the output folder can hold the Preview cookie, and a trace can hold the share link. Treat the output folder as a Preview credential until the link expires.
 - Put only a Preview login with fake data in the profile. A login that can change a real system gives the agent that system.
 - `test-agent` reaches the internet, because the model API is there. Its limits are the tool list and the content of its container, not its network.
 - The settings of `test-agent` deny file writes, web tools and subagents. Claude Code still runs a shell command that only reads, such as `ls`. The container holds nothing for such a command to find but the skills, the brief and the model credential.

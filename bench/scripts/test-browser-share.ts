@@ -4,14 +4,19 @@
 // test-browser-start.sh checks the form of the link.
 const opened = new WeakMap<object, Promise<void>>();
 
-// Vercel Authentication answers a request that it refuses with 401 or 403, or with a redirect to vercel.com.
-function refused(response): boolean {
-  if ([401, 403].includes(response.status())) return true;
+// The host that a redirect names, or undefined for an address that is not a URL.
+function redirectHost(response): string | undefined {
   const location = response.headers()['location'];
-  if (!location) return false;
-  const host = new URL(location, 'https://invalid.example').hostname;
-  return host === 'vercel.com' || host.endsWith('.vercel.com');
+  if (!location) return undefined;
+  try {
+    const url = new URL(location, 'https://invalid.example');
+    return url.searchParams.has('_vercel_share') ? '' : `${url.protocol}//${url.hostname}`;
+  } catch {
+    return '';
+  }
 }
+
+const isVercel = (origin: string) => /^https:\/\/(.+\.)?vercel\.com$/.test(origin);
 
 async function open(context, link: URL) {
   const host = link.hostname;
@@ -23,10 +28,16 @@ async function open(context, link: URL) {
       throw new Error(`test-browser-share: the browser could not reach ${host}`);
     }
   };
+  // The link must answer 2xx, or redirect to the Preview itself without the secret.
   const share = await get(link.href);
-  if (share.status() >= 400 || refused(share)) throw new Error(fail);
+  const shareStatus = share.status();
+  const shareTarget = redirectHost(share);
+  const shareOk = shareStatus >= 200 && shareStatus < 300 ? true : shareStatus >= 300 && shareStatus < 400 && shareTarget === `https://${host}`;
+  if (!shareOk) throw new Error(fail);
+  // The clean address must answer below 400. The app can redirect to its own sign-in, but not to the Vercel login.
   const clean = await get(`https://${host}/`);
-  if (refused(clean)) throw new Error(fail);
+  const cleanTarget = redirectHost(clean);
+  if (clean.status() >= 400 || cleanTarget === '' || (cleanTarget !== undefined && isVercel(cleanTarget))) throw new Error(fail);
 }
 
 export default async ({ page }) => {

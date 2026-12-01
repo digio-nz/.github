@@ -19,8 +19,9 @@ The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/
 | `working-directory` | no | The directory that the product check runs in, relative to the workspace. The default is the workspace. |
 | `environments-file` | no | The map of 1Password Environments, relative to the workspace. See `release-lib`. |
 
-A `*.vercel.app` host gets `VERCEL_PROMOTE_TOKEN` from `<repo>-ci-release` and the job's GitHub OIDC token.
-A custom domain gets neither.
+For a `*.vercel.app` host, the action reads `VERCEL_PROMOTE_TOKEN` from `<repo>-ci-release` and sends it to the Vercel API only, to check the host.
+The host itself gets only the job's GitHub OIDC token, after that check.
+For a custom domain, the action reads no secret and mints no token.
 
 ## The OIDC token
 
@@ -43,7 +44,7 @@ There is no bypass secret and no other way through. If Vercel refuses the token,
    It replaces each token with `<OIDC token>` in each response that it returns.
 4. The shared checks and the product check reach the host through the proxy, at `DEPLOY_ORIGIN`.
    Their environments do not hold the token, the Vercel token or the variables that let a process mint a token.
-   If GitHub gives no token, the check stops before the product check runs.
+   If GitHub gives no token, the check fails with that error, before the product check or after it. A product check that passes does not hide the error.
    The product check runs as the same user as the action, so this is not a boundary. Keep the product check in the checkout of `main`.
 
 The action never sends a token to a host that is not `*.vercel.app`. It refuses a `*.vercel.app` host with more than one label before `.vercel.app`. For a custom domain, it mints no token and asks no API.

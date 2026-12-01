@@ -215,6 +215,28 @@ describe("deployment check", () => {
     assert.ok(!existsSync(join(dir, "ran")));
   });
 
+  it("fails with the token error when a refresh fails during the product check, even if the product check passes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "deploy-check-"));
+    const script = join(dir, "product-check.sh");
+    writeFileSync(script, `#!/usr/bin/env bash\ncurl -s -o /dev/null "$DEPLOY_ORIGIN/late"\nexit 0\n`);
+    chmodSync(script, 0o755);
+    let calls = 0;
+    const oidc = {
+      calls: [],
+      fetchImpl: async () => {
+        calls += 1;
+        if (calls > 1) return new Response("", { status: 503 });
+        return new Response(JSON.stringify({ value: jwt(1) }), { status: 200 });
+      },
+    };
+    // The clock jumps an hour once the shared checks have reached the host, so the product check needs a new token.
+    const now = () => Date.now() + (site.requests.some((r) => r.path === "/api/healthz") ? 3600000 : 0);
+    const { result } = run({ PRODUCT_CHECK: script }, HOST, { oidc, now });
+    await assert.rejects(result, (error) => error.exitCode === 3 && /HTTP 503/.test(error.message));
+    assert.deepEqual(site.requests.map((r) => r.path), ["/", "/api/healthz"]);
+    assert.equal(calls, 2);
+  });
+
   it("mints a new token when the current one has less than a minute left", async () => {
     const now = Math.floor(Date.now() / 1000);
     const oidc = fakeOidc({ values: [jwt(1, now + 30), jwt(2, now + 300)] });

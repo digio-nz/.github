@@ -99,8 +99,10 @@ async function protectionBypass(api, config, body) {
   return api(`/aliases/${config.deploymentId}/protection-bypass?teamId=${config.team}`, { method: "PATCH", body });
 }
 
+const isMap = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+
 const shareLinks = (data) =>
-  Object.entries(data?.protectionBypass ?? {}).filter(([, bypass]) => bypass?.scope === "shareable-link");
+  isMap(data?.protectionBypass) ? Object.entries(data.protectionBypass).filter(([, bypass]) => bypass?.scope === "shareable-link") : [];
 
 /**
  * Reads the one share link out of the PATCH response. The API page documents no 200 body. The fields are those that
@@ -155,7 +157,7 @@ async function revokeOrSay(api, config, secret, what) {
 async function revokeSecret(api, config, secret) {
   const answer = await protectionBypass(api, config, { revoke: { secret, regenerate: false } });
   requireThat(
-    typeof answer.data?.protectionBypass === "object" && answer.data.protectionBypass !== null && !Array.isArray(answer.data.protectionBypass),
+    isMap(answer.data?.protectionBypass),
     `the Vercel API answered HTTP ${answer.status} to the revoke with no protectionBypass, so the revoke is not proved`,
     3,
   );
@@ -175,7 +177,12 @@ export async function mint({ env, api, op, mask = githubMask(env), now = () => M
     itemsNamed(op, config).length === 0,
     `the vault ${config.vault} already holds ${config.item}; revoke that link first, so that one link at a time exists`,
   );
-  const answer = await protectionBypass(api, config, { ttl: config.ttl });
+  let answer;
+  try {
+    answer = await protectionBypass(api, config, { ttl: config.ttl });
+  } catch (error) {
+    throw new ReleaseError(`${error.message}; if Vercel made a link, it works until its TTL ends, so revoke each link of ${config.deploymentId} by hand`, 3);
+  }
   const { secret, expires } = await readMinted(api, answer, config, now(), mask);
   const link = linkOf(deployment.url, secret);
   mask(link);
@@ -204,7 +211,7 @@ export async function mint({ env, api, op, mask = githubMask(env), now = () => M
   return { previewHost: deployment.url, expiresAt };
 }
 
-export async function revoke({ env, api, op, mask = githubMask(env), log = console.error }) {
+export async function revoke({ env, api, op, mask = githubMask(env), now = () => Math.floor(Date.now() / 1000), log = console.error }) {
   const config = parseConfig(env, "revoke");
   api ??= vercelApi(config.token);
   op ??= opCli(config.writer, env);
@@ -219,12 +226,17 @@ export async function revoke({ env, api, op, mask = githubMask(env), log = conso
   );
   const secret = secretOf(field(LINK_FIELD), config.deploymentId);
   mask(secret);
+  const expired = Date.parse(field("expires-at") ?? "") / 1000 + CLOCK_SLACK_S < now();
+  if (!expired) await revokeAtVercel(api, config, secret);
+  const deleted = op(["item", "delete", items[0].id, "--vault", config.vault]);
+  requireThat(deleted.status === 0, `${expired ? "the link has expired" : "the link is revoked"}, but 1Password could not delete ${config.vault}/${config.item} (op exit ${deleted.status})`, 3);
+  log(`ok   share link of ${config.deploymentId} is ${expired ? "expired, so no Vercel call was made," : "revoked"} and ${config.vault}/${config.item} is deleted`);
+}
+
+async function revokeAtVercel(api, config, secret) {
   const deployment = await readDeployment(api, config, "nothing was revoked; check the deployment, then delete the item by hand");
   requireThat(deployment.projectId === config.project, `${config.deploymentId} is of project ${deployment.projectId ?? "<none>"}, not ${config.project}; nothing was revoked`);
   await revokeSecret(api, config, secret);
-  const deleted = op(["item", "delete", items[0].id, "--vault", config.vault]);
-  requireThat(deleted.status === 0, `the link is revoked, but 1Password could not delete ${config.vault}/${config.item} (op exit ${deleted.status})`, 3);
-  log(`ok   share link of ${config.deploymentId} is revoked and ${config.vault}/${config.item} is deleted`);
 }
 
 runMain(import.meta.url, "preview-share-link", async ([mode, ...rest]) => {

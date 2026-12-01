@@ -215,7 +215,7 @@ export function parseCheckEnv(env) {
   return config;
 }
 
-export async function deployCheck({ env, host, api, oidcFetch, upstream, cwd = process.cwd(), wait = delay, log = console.log, mask = githubMask(env) }) {
+export async function deployCheck({ env, host, api, oidcFetch, now, upstream, cwd = process.cwd(), wait = delay, log = console.log, mask = githubMask(env) }) {
   parseHost(host);
   const config = parseCheckEnv(env);
   const deployment = DEPLOYMENT_HOST.test(host);
@@ -224,7 +224,7 @@ export async function deployCheck({ env, host, api, oidcFetch, upstream, cwd = p
     requireThat(Boolean(config.token), `a check of ${host} needs VERCEL_TOKEN, to ask the Vercel API what the host is`, 2);
     requireThat(Boolean(config.deploymentId), `a check of ${host} needs DEPLOYMENT_ID, the deployment that the release promotes`, 2);
     requireThat(Boolean(config.audience), `a check of ${host} needs OIDC_AUDIENCE, the audience of the Trusted Sources rule`, 2);
-    token = oidcTokens({ env, audience: config.audience, mask, ...(oidcFetch ? { fetchImpl: oidcFetch } : {}) });
+    token = oidcTokens({ env, audience: config.audience, mask, ...(oidcFetch ? { fetchImpl: oidcFetch } : {}), ...(now ? { now } : {}) });
     const named = await verifyDeployment(api ?? vercelApi(config.token), config, host);
     log(`ok   ${host} is deployment ${named.id} of ${config.project}, target production, commit ${config.expected}`);
   }
@@ -238,6 +238,7 @@ export async function deployCheck({ env, host, api, oidcFetch, upstream, cwd = p
       if (config.productCheck) {
         const failure = await runProductCheck(config.productCheck, productEnv, cwd);
         results.push({ name: `product check ${config.productCheck}`, ok: failure === null, detail: failure });
+        if (proxy.state.failure) throw proxy.state.failure;
       }
       for (const { name, ok, detail } of results) log(ok ? `ok   ${name}` : `FAIL ${name}: ${maskTokens(String(detail), token?.minted ?? [])}`);
       if (results.every((result) => result.ok)) return { host, attempts: attempt };

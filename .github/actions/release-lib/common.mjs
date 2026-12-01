@@ -36,7 +36,7 @@ export function deploymentCommits(deployment) {
 /** Masks a value in the rest of the job's log. The runner decodes %25, %0D and %0A in command data, so the value is encoded first. */
 export function githubMask(env, write = (line) => process.stderr.write(line)) {
   return (value) => {
-    if (env.GITHUB_ACTIONS !== "true") return;
+    if (env.GITHUB_ACTIONS !== "true" || !value) return;
     write(`::add-mask::${value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}\n`);
   };
 }
