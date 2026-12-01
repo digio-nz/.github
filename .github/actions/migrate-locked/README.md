@@ -54,6 +54,11 @@ If a process outlives SIGKILL, it fails and names the group.
 If the stop comes while it waits for the connection or the lock, the session ends at once and the script does not start.
 If the script exits but leaves a process running, it stops that process and fails.
 
+A process of the group counts as running when `/proc/<pid>/stat` gives its group and a state other than `Z` (zombie) or `X` (dead).
+A zombie has exited and runs no code. It stays in its group until its parent reaps it. In a Vercel build container, PID 1 does not reap orphans.
+
+If the script cannot read `/proc`, it fails. It does not treat the group as stopped. The script runs on Linux only.
+
 A failed migration stops the release before the promotion, and stops the Preview build.
 The product owns its migration files, its journal checks and the connection settings of its migration script.
 
@@ -105,6 +110,7 @@ MIGRATE_DATABASE_URL="$DATABASE_URL_UNPOOLED" LOCK_KEY=<lock-key> ALLOW_REMOTE_D
 ## Proof
 
 `migrate-locked.test.mjs` uses a fake `pg` client. It also runs the script from a folder that holds only the two fetched files.
+It proves that a group that holds only an unreaped zombie passes, and that a group with a running process fails.
 
 `migrate-locked.db.test.mjs` runs two migrations at once against a disposable Postgres. It proves that the second waits for the first and then applies nothing.
 It needs `MIGRATE_LOCKED_TEST_URL` and `MIGRATE_LOCKED_PG`, a folder that holds `node_modules/pg`. Without them it fails. `check-migrate-locked.yml` supplies both.

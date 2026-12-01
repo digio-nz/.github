@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { childEnv, loadClient, migrateLocked, parseEnv, runScript } from "./migrate-locked.mjs";
+import { childEnv, liveMembers, loadClient, migrateLocked, parseEnv, runScript } from "./migrate-locked.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const URL = "postgresql://owner@ep-direct-1.example.neon.tech/app?sslmode=require";
@@ -282,6 +282,36 @@ writeFileSync(${JSON.stringify(pidFile)}, String(left.pid));`,
     );
     await assert.rejects(runScript(dir, "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, undefined, 500), /left a process running/);
     gone(Number(readFileSync(pidFile, "utf8")));
+  });
+
+  it("passes when the only process left in the group is a zombie that nobody reaps", { timeout: 20000 }, async () => {
+    // As in a Vercel build: an orphan of the script exits, and its new parent never reaps it.
+    // The driver is a child subreaper, so the orphan becomes its child, and node reaps only the children it spawned.
+    const dir = checkout();
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node orphan.mjs" } }));
+    writeFileSync(
+      join(dir, "orphan.mjs"),
+      `import { execFileSync } from "node:child_process"; import { writeFileSync } from "node:fs";
+writeFileSync("zombie.pid", execFileSync("sh", ["-c", "true & echo $!"], { encoding: "utf8" }).trim());
+setTimeout(() => {}, 300);`,
+    );
+    writeFileSync(
+      join(dir, "driver.mjs"),
+      `import { readFileSync } from "node:fs";
+import { runScript } from ${JSON.stringify(join(HERE, "migrate-locked.mjs"))};
+const code = await runScript(process.cwd(), "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, undefined, 500).catch((error) => error.message);
+const stat = readFileSync("/proc/" + readFileSync("zombie.pid", "utf8") + "/stat", "utf8");
+console.log(JSON.stringify({ code, state: stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] }));`,
+    );
+    const subreaper = "import ctypes, os, sys; assert ctypes.CDLL(None).prctl(36, 1) == 0; os.execv(sys.argv[1], sys.argv[1:])";
+    const result = spawnSync("python3", ["-c", subreaper, process.execPath, "driver.mjs"], { cwd: dir, encoding: "utf8", timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout.trim().split("\n").at(-1)), { code: 0, state: "Z" });
+  });
+
+  it("fails loudly when it cannot read the processes", () => {
+    for (const proc of [join(tmpdir(), "no-such-proc"), mkdtempSync(join(tmpdir(), "empty-proc-"))])
+      assert.throws(() => liveMembers(1, proc), /cannot read the processes/);
   });
 
   it("stops the migration when the runner cancels the composite step", { timeout: 20000 }, async () => {

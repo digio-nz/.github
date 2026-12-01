@@ -2,7 +2,7 @@
 // It uses the checkout's own `pg` and migration script. README.md owns the contract.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -75,14 +75,32 @@ export function childEnv(env, url) {
   return child;
 }
 
-const groupAlive = (pid) => {
+// The processes of a group that still run. A zombie has exited, but stays in its group until its parent reaps it,
+// and a PID 1 that does not reap, as in a Vercel build container, never does. kill(-pgid, 0) counts zombies, so /proc is read.
+export function liveMembers(pgid, proc = "/proc") {
+  let entries;
   try {
-    process.kill(-pid, 0);
-    return true;
+    entries = readdirSync(proc);
   } catch {
-    return false;
+    entries = [];
   }
-};
+  requireThat(entries.includes(String(process.pid)), `cannot read the processes in ${proc}, so it is not known whether group ${pgid} has stopped`);
+  const live = [];
+  for (const name of entries.filter((entry) => /^\d+$/.test(entry))) {
+    let stat;
+    try {
+      stat = readFileSync(join(proc, name, "stat"), "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ESRCH") continue;
+      throw new ReleaseError(`cannot read ${proc}/${name}/stat, so it is not known whether group ${pgid} has stopped`);
+    }
+    const [state, , pgrp] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    if (Number(pgrp) === pgid && state !== "Z" && state !== "X") live.push(Number(name));
+  }
+  return live;
+}
+
+const groupAlive = (pid) => liveMembers(pid).length > 0;
 
 // The script runs in its own process group, so that no process of it keeps migrating without the lock.
 // An abort sends SIGTERM to the group, then SIGKILL after graceMs, inside the runner's 7.5 s before its own SIGTERM. The promise settles only when the group is gone,
@@ -109,22 +127,26 @@ export function runScript(cwd, script, env, signal, graceMs = 5000) {
     };
     child.on("error", (error) => settle(() => fail(error)));
     child.on("exit", async (code, exitSignal) => {
-      const deadline = Date.now() + 2 * graceMs;
-      // A process that npm leaves behind would run after the lock is released, so it is stopped, and the step fails.
-      const leftover = !signal?.aborted && groupAlive(child.pid);
-      if (groupAlive(child.pid)) stopGroup();
-      while (groupAlive(child.pid)) {
-        if (Date.now() >= deadline)
+      try {
+        const deadline = Date.now() + 2 * graceMs;
+        // A process that npm leaves behind would run after the lock is released, so it is stopped, and the step fails.
+        const leftover = !signal?.aborted && groupAlive(child.pid);
+        if (groupAlive(child.pid)) stopGroup();
+        while (groupAlive(child.pid)) {
+          if (Date.now() >= deadline)
+            return settle(() =>
+              fail(new ReleaseError(`a process of npm run ${script} (group ${child.pid}) is still alive after SIGKILL; stop it before any release`)),
+            );
+          await delay(100);
+        }
+        if (leftover)
           return settle(() =>
-            fail(new ReleaseError(`a process of npm run ${script} (group ${child.pid}) is still alive after SIGKILL; stop it before any release`)),
+            fail(new ReleaseError(`npm run ${script} exited but left a process running; it was stopped, and the migration failed`)),
           );
-        await delay(100);
+        settle(() => done(signal?.aborted ? 1 : (code ?? (exitSignal ? 1 : 0))));
+      } catch (error) {
+        settle(() => fail(error));
       }
-      if (leftover)
-        return settle(() =>
-          fail(new ReleaseError(`npm run ${script} exited but left a process running; it was stopped, and the migration failed`)),
-        );
-      settle(() => done(signal?.aborted ? 1 : (code ?? (exitSignal ? 1 : 0))));
     });
   });
 }
