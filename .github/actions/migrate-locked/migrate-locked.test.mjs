@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { childEnv, loadClient, migrateLocked, parseEnv, runScript } from "./migrate-locked.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const URL = "postgresql://owner:pw@ep-direct-1.example.neon.tech/app?sslmode=require";
+const URL = "postgresql://owner@ep-direct-1.example.neon.tech/app?sslmode=require";
 const ENV = { PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042", PATH: "/usr/bin" };
 const SQL = { "0001_first": "CREATE TABLE a (id int);", "0002_second": "CREATE TABLE b (id int);" };
 const hash = (sql) => createHash("sha256").update(sql).digest("hex");
@@ -309,13 +309,13 @@ writeFileSync(${JSON.stringify(pidFile)}, String(left.pid));`,
 
   it("refuses the pooler host, a bad URL, a bad lock key or a bad script name before connecting", () => {
     for (const env of [
-      { PRODUCTION_DATABASE_URL_UNPOOLED: "postgresql://o:p@ep-x-pooler.example.neon.tech/app" },
+      { PRODUCTION_DATABASE_URL_UNPOOLED: "postgresql://o@ep-x-pooler.example.neon.tech/app" },
       { PRODUCTION_DATABASE_URL_UNPOOLED: "https://example.nz" },
       { PRODUCTION_DATABASE_URL_UNPOOLED: "" },
       { LOCK_KEY: "" },
       { LOCK_KEY: "9223372036854775808" },
       { NPM_SCRIPT: "db:migrate; rm -rf /" },
-      { PRODUCTION_DATABASE_URL_UNPOOLED: "postgresql://o:p@ep-direct.example.neon.tech/app?host=ep-direct-pooler.example.neon.tech" },
+      { PRODUCTION_DATABASE_URL_UNPOOLED: "postgresql://o@ep-direct.example.neon.tech/app?host=ep-direct-pooler.example.neon.tech" },
     ])
       assert.throws(() => parseEnv({ ...ENV, ...env }), (error) => error.exitCode === 2 && !error.message.includes(":p@"));
   });

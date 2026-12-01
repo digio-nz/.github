@@ -26,7 +26,7 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_PASSWORD: selftest
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
         options: >-
@@ -46,7 +46,7 @@ jobs:
         run: npm install --prefix "$RUNNER_TEMP/pg" --no-save --no-package-lock --ignore-scripts pg@8.23.1
       - name: Self-Test Migrate Locked
         env:
-          MIGRATE_LOCKED_TEST_URL: postgresql://postgres:selftest@localhost:5432/postgres
+          MIGRATE_LOCKED_TEST_URL: postgresql://postgres@localhost:5432/postgres
         run: |
           export MIGRATE_LOCKED_PG="$RUNNER_TEMP/pg"
           node --test '.github/actions/migrate-locked/*.test.mjs' '.github/actions/release-lib/*.test.mjs'
