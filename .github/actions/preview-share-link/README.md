@@ -55,8 +55,9 @@ If the mint request fails in transport, the action cannot know whether Vercel ma
 `revoke` refuses an item whose `deployment-id` field is another deployment, and a deployment of another project.
 If the item's `expires-at` is more than 5 minutes in the past, the link no longer works.
 Then `revoke` deletes the item and calls no Vercel API.
+
 If the Vercel API names no such deployment, `revoke` fails and the item stays. Check the deployment, then delete the item by hand.
-It deletes the item only after the response no longer lists the link. If the revoke is not proved, the item stays, so that a rerun can revoke the link.
+`revoke` deletes the item only after the response no longer lists the link. If the revoke is not proved, the item stays, so that a rerun can revoke the link.
 
 The action prints no link, secret or token. In both modes, it masks the secret and the link in the job's log.
 No command argument holds the link: the action gives the item to `op` on stdin.
