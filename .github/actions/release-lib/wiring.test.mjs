@@ -94,10 +94,11 @@ describe("action wiring", () => {
     assert.match(run.output, /^deployment_host=full-abc-digio\.vercel\.app$/m);
   });
 
-  it("migrate-locked runs in the released checkout with only the database URL", () => {
+  it("migrate-locked runs in the released checkout with only the Production URL, as MIGRATE_DATABASE_URL", () => {
     const run = runStep("migrate-locked", { "working-directory": "promoted", "lock-key": "4242000000000000042" });
     assert.equal(run.cwd, join(run.dir, "promoted"));
-    assert.deepEqual(run.secrets, ["PRODUCTION_DATABASE_URL_UNPOOLED"]);
+    assert.deepEqual(run.secrets, ["MIGRATE_DATABASE_URL"]);
+    assert.equal(run.env.MIGRATE_DATABASE_URL, RELEASE.PRODUCTION_DATABASE_URL_UNPOOLED);
     assert.equal(run.env.LOCK_KEY, "4242000000000000042");
   });
 

@@ -34,5 +34,5 @@ runs:
         MIGRATIONS_FOLDER: ${{ inputs.migrations-folder }}
         ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
       run: |
-        exec bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:PRODUCTION_DATABASE_URL_UNPOOLED -- \
+        exec bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:MIGRATE_DATABASE_URL=PRODUCTION_DATABASE_URL_UNPOOLED -- \
           node "$GITHUB_ACTION_PATH/migrate-locked.mjs"

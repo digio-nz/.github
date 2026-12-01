@@ -7,7 +7,7 @@ It is not an action. The README of each action owns that action's inputs.
 | --- | --- |
 | [`release-proof`](../release-proof/README.md) | Prove the commit. |
 | [`production-build`](../production-build/README.md) | Build the commit as a staged Production deployment. |
-| [`migrate-locked`](../migrate-locked/README.md) | Migrate the Production database. |
+| [`migrate-locked`](../migrate-locked/README.md) | Migrate the Production database. Preview builds run the same script. |
 | [`deploy-check`](../deploy-check/README.md) | Check the staged deployment, and later the domain. |
 | [`promote-production`](../promote-production/README.md) | Move the domain to the staged deployment. |
 | [`slack-report`](../slack-report/README.md) | Tell the release channel of the published release. |

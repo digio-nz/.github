@@ -1,4 +1,4 @@
-// Migrate the Production database from the released commit's checkout, under a session advisory lock.
+// Migrate a database from a product checkout, under a session advisory lock.
 // It uses the checkout's own `pg` and migration script. README.md owns the contract.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,11 +12,12 @@ import { ReleaseError, requireThat, runMain } from "../release-lib/common.mjs";
 const BIGINT = /^-?\d{1,19}$/;
 const SCRIPT = /^[\w:.-]+$/;
 // The migration script reads DATABASE_URL; another URL variable could override it.
-const OTHER_URLS = ["PRODUCTION_DATABASE_URL_UNPOOLED", "DATABASE_URL_UNPOOLED", "DATABASE_URL_DIRECT"];
+const OTHER_URLS = ["MIGRATE_DATABASE_URL", "DATABASE_URL_UNPOOLED", "DATABASE_URL_DIRECT"];
 
 export function parseEnv(env) {
+  requireThat(env.VERCEL_ENV !== "production", "a Vercel Production build never migrates; the release workflow does", 2);
   const config = {
-    url: env.PRODUCTION_DATABASE_URL_UNPOOLED ?? "",
+    url: env.MIGRATE_DATABASE_URL ?? "",
     lockKey: env.LOCK_KEY ?? "",
     script: env.NPM_SCRIPT || "db:migrate",
     folder: env.MIGRATIONS_FOLDER || "drizzle",
@@ -25,20 +26,20 @@ export function parseEnv(env) {
   try {
     parsed = new URL(config.url);
   } catch {
-    throw new ReleaseError("PRODUCTION_DATABASE_URL_UNPOOLED must be a postgres:// URL", 2);
+    throw new ReleaseError("MIGRATE_DATABASE_URL must be a postgres:// URL", 2);
   }
-  requireThat(["postgres:", "postgresql:"].includes(parsed.protocol), "PRODUCTION_DATABASE_URL_UNPOOLED must be a postgres:// URL", 2);
+  requireThat(["postgres:", "postgresql:"].includes(parsed.protocol), "MIGRATE_DATABASE_URL must be a postgres:// URL", 2);
   // pg connects to a host or hostaddr query parameter in place of the URL's host.
   requireThat(
     !parsed.searchParams.has("host") && !parsed.searchParams.has("hostaddr"),
-    "PRODUCTION_DATABASE_URL_UNPOOLED must not name its host in a query parameter",
+    "MIGRATE_DATABASE_URL must not name its host in a query parameter",
     2,
   );
   config.host = parsed.hostname;
   // A transaction-mode pooler does not hold a session between statements, so the lock would not hold.
   requireThat(
     !config.host.includes("-pooler"),
-    `PRODUCTION_DATABASE_URL_UNPOOLED names the pooler host ${config.host}; a session lock needs the direct host`,
+    `MIGRATE_DATABASE_URL names the pooler host ${config.host}; a session lock needs the direct host`,
     2,
   );
   requireThat(
@@ -121,7 +122,7 @@ export function runScript(cwd, script, env, signal, graceMs = 5000) {
       }
       if (leftover)
         return settle(() =>
-          fail(new ReleaseError(`npm run ${script} exited but left a process running; it was stopped, and the deployment is not promoted`)),
+          fail(new ReleaseError(`npm run ${script} exited but left a process running; it was stopped, and the migration failed`)),
         );
       settle(() => done(signal?.aborted ? 1 : (code ?? (exitSignal ? 1 : 0))));
     });
@@ -152,7 +153,7 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     ]));
   const stop = new AbortController();
   const notStarted = () =>
-    new ReleaseError(`${stopped}, so npm run ${config.script} did not start; the deployment is not promoted`);
+    new ReleaseError(`${stopped}, so npm run ${config.script} did not start`);
   // Each wait before the script settles when a stop comes, even a pg connect that never settles.
   const halted = new Promise((_, reject) => stop.signal.addEventListener("abort", () => reject(notStarted()), { once: true }));
   halted.catch(() => {});
@@ -192,8 +193,8 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     if (stopped) throw notStarted();
     started = true;
     const code = await run(cwd, config.script, childEnv(env, config.url), stop.signal);
-    requireThat(!stopped, `${stopped}, so npm run ${config.script} was stopped; the deployment is not promoted`);
-    requireThat(code === 0, `npm run ${config.script} exited ${code}; the deployment is not promoted`);
+    requireThat(!stopped, `${stopped}, so npm run ${config.script} was stopped`);
+    requireThat(code === 0, `npm run ${config.script} exited ${code}`);
     const applied = (await appliedHashes(client)).filter((hash) => !before.has(hash));
     if (applied.length === 0) log("nothing to apply");
     for (const hash of applied) log(`applied ${tags.get(hash) ?? hash}`);
@@ -210,12 +211,12 @@ export function loadClient(cwd) {
   try {
     return createRequire(join(resolve(cwd), "package.json"))("pg").Client;
   } catch {
-    throw new ReleaseError(`the checkout in ${cwd} has no installed pg; install the released commit's dependencies first`, 2);
+    throw new ReleaseError(`the checkout in ${cwd} has no installed pg; install its dependencies first`, 2);
   }
 }
 
 runMain(import.meta.url, "migrate-locked", async (argv) => {
-  requireThat(argv.length === 0, "Usage: migrate-locked.mjs, from the released commit's checkout", 2);
+  requireThat(argv.length === 0, "Usage: migrate-locked.mjs, from the product checkout", 2);
   const cwd = process.cwd();
   // The script's process group does not get this process's signals, so they stop it through the abort.
   const interrupted = new AbortController();
