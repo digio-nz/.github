@@ -141,7 +141,15 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
   let ending;
   // pg's end() can wait for a connection that never completes, so the wait has a limit.
   const endClient = () =>
-    (ending ??= Promise.race([client.end().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]));
+    (ending ??= Promise.race([
+      client.end().catch(() => {}),
+      new Promise((r) =>
+        setTimeout(() => {
+          client.connection?.stream?.destroy?.();
+          r();
+        }, 5000).unref(),
+      ),
+    ]));
   const stop = new AbortController();
   const notStarted = () =>
     new ReleaseError(`${stopped}, so npm run ${config.script} did not start; the deployment is not promoted`);
