@@ -1,12 +1,12 @@
 // Offline fixtures only: a fake pg client and a fake migration script.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { childEnv, loadClient, migrateLocked, parseEnv } from "./migrate-locked.mjs";
+import { childEnv, loadClient, migrateLocked, parseEnv, runScript } from "./migrate-locked.mjs";
 
 const URL = "postgresql://owner:pw@ep-direct-1.example.neon.tech/app?sslmode=require";
 const ENV = { PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042", PATH: "/usr/bin" };
@@ -30,6 +30,7 @@ function fakeDatabase(applied = []) {
     }
     on(event, handler) {
       if (event === "error") db.onError = handler;
+      if (event === "end") db.onEnd = handler;
     }
     async connect() {}
     async end() {
@@ -101,6 +102,34 @@ describe("migrate locked", () => {
     );
     assert.equal(signalSeen, true);
     assert.equal(db.ended, 1);
+  });
+
+  it("treats a clean close of the session as a lost lock", async () => {
+    const db = fakeDatabase();
+    await assert.rejects(
+      migrateLocked({ env: ENV, cwd: checkout(), Client: db.Client, log: () => {}, run: async (cwd, script, env, signal) => (db.onEnd(), signal.aborted ? 1 : 0) }),
+      /session that held the lock was lost/,
+    );
+  });
+
+  it("stops every process of the script's group on abort, and settles only when they have exited", async () => {
+    const dir = checkout();
+    const pidFile = join(dir, "grandchild.pid");
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node grandchild.mjs" } }));
+    writeFileSync(
+      join(dir, "grandchild.mjs"),
+      `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+const sleeper = spawn("sleep", ["60"], { stdio: "ignore" });
+writeFileSync(${JSON.stringify(pidFile)}, String(sleeper.pid));
+setInterval(() => {}, 1000);`,
+    );
+    const stop = new AbortController();
+    const running = runScript(dir, "db:migrate", { PATH: process.env.PATH, HOME: process.env.HOME }, stop.signal, 3000);
+    while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 50));
+    const sleeper = Number(readFileSync(pidFile, "utf8"));
+    stop.abort();
+    assert.equal(await running, 1);
+    assert.throws(() => process.kill(sleeper, 0), { code: "ESRCH" });
   });
 
   it("refuses the pooler host, a bad URL, a bad lock key or a bad script name before connecting", () => {

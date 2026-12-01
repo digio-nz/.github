@@ -30,6 +30,9 @@ Secret: `PRODUCTION_DATABASE_URL_UNPOOLED` from `<repo>-ci-release`. It must be 
 5. It reads the ledger again and logs the tag of each migration that the script applied.
 6. It releases the lock. If a step fails, the end of the session releases the lock.
 
+The script runs in its own process group.
+If the session that holds the lock fails or closes during the script, the lock is gone. The action then stops each process of the group, waits until all have exited, and fails the release.
+
 A failed script stops the release before the promotion.
 The product owns its migration files, its journal checks and the connection settings of its migration script.
 

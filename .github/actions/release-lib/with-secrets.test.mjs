@@ -21,7 +21,7 @@ exec env "\${vars[@]}" "$@"
 `,
   );
   chmodSync(join(dir, "op"), 0o755);
-  writeFileSync(join(dir, "rel.env"), "VERCEL_PROMOTE_TOKEN=promote-value\nPRODUCTION_DATABASE_URL_UNPOOLED=db-value\n");
+  writeFileSync(join(dir, "rel.env"), "VERCEL_PROMOTE_TOKEN=promote-value\nPRODUCTION_DATABASE_URL_UNPOOLED=postgresql://owner:pw@ep-direct.example.neon.tech/app\n");
   writeFileSync(join(dir, "maint.env"), "VERCEL_AUTOMATION_BYPASS_SECRET=bypass-value\nRELEASE_SLACK_TOKEN=slack-value\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n");
   writeFileSync(
     join(dir, "environments.json"),
@@ -79,7 +79,7 @@ describe("with-secrets", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.env.PRODUCTION_DATABASE_URL_UNPOOLED, "");
     assert.equal(result.env.RELEASE_SLACK_TOKEN, "step-value");
-    assert.ok(!result.stdout.includes("db-value") && !result.stdout.includes("slack-value"));
+    assert.ok(!result.stdout.includes("ep-direct") && !result.stdout.includes("slack-value"));
   });
 
   it("takes each value only from its own Environment", () => {
@@ -114,6 +114,14 @@ describe("with-secrets", () => {
     assert.equal(result.status, 2);
     assert.match(result.stderr, /must come from 1Password/);
     assert.equal(result.stdout, "");
+  });
+
+  it("in GitHub Actions, masks each value and the password of a URL on stderr, not on stdout", () => {
+    const result = run(["ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN", "ci-release:DB=PRODUCTION_DATABASE_URL_UNPOOLED", "--", "true"], { GITHUB_ACTIONS: "true" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "");
+    const masks = result.stderr.split("\n").filter((line) => line.startsWith("::add-mask::"));
+    assert.deepEqual(masks.sort(), ["::add-mask::postgresql://owner:pw@ep-direct.example.neon.tech/app", "::add-mask::promote-value", "::add-mask::pw"]);
   });
 
   it("refuses an unknown Environment suffix and a missing command", () => {

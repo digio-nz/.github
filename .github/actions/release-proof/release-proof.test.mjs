@@ -48,7 +48,8 @@ function fake(world = {}) {
     const [route, query] = path.split("?");
     if (route.startsWith("/repos/digio-nz/full/compare/")) {
       const sha = route.split("/").at(-1).split("...")[0];
-      return { data: { status: state.compareBySha?.[sha] ?? state.compare } };
+      const status = state.compareBySha?.[sha] ?? state.compare;
+      return status === 404 ? { status: 404, data: null } : { data: { status } };
     }
     if (route === "/repos/digio-nz/full/actions/workflows/ci.yml/runs") {
       const sha = new URLSearchParams(query).get("head_sha");
@@ -154,6 +155,13 @@ describe("release proof", () => {
     const gone = "e".repeat(40);
     const nightly = [run(4, { created_at: "2026-11-20T00:00:00Z" }), run(6, { head_sha: gone, created_at: "2026-11-30T00:00:00Z" })];
     assert.deepEqual(await prove({ nightly, jobs: { 4: green, 6: green }, compareBySha: { [gone]: "diverged" } }, { INPUT_SHA: "" }), { sha: SHA, runId: 4 });
+  });
+
+  it("refuses a commit that GitHub no longer has, and skips it when selecting", async () => {
+    await assert.rejects(prove({ compare: 404 }), /\[main-history\].*HTTP 404/);
+    const gone = "f".repeat(40);
+    const nightly = [run(4, { created_at: "2026-11-20T00:00:00Z" }), run(7, { head_sha: gone, created_at: "2026-11-30T00:00:00Z" })];
+    assert.deepEqual(await prove({ nightly, jobs: { 4: green, 7: green }, compareBySha: { [gone]: 404 } }, { INPUT_SHA: "" }), { sha: SHA, runId: 4 });
   });
 
   it("refuses when Vercel pages the environment variables", async () => {

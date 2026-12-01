@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { ReleaseError, requireThat, runMain } from "../release-lib/common.mjs";
 
@@ -67,11 +68,43 @@ export function childEnv(env, url) {
   return child;
 }
 
-function runScript(cwd, script, env, signal) {
+const groupAlive = (pid) => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// The script runs in its own process group. An abort signals the whole group, so no child keeps migrating
+// without the lock, and the promise settles only when every process of the group has exited.
+export function runScript(cwd, script, env, signal, graceMs = 10000) {
   return new Promise((done, fail) => {
-    const child = spawn("npm", ["run", script], { cwd, stdio: "inherit", env, signal, killSignal: "SIGTERM" });
-    child.on("error", (error) => (error.name === "AbortError" ? done(1) : fail(error)));
-    child.on("exit", (code, exitSignal) => done(code ?? (exitSignal ? 1 : 0)));
+    const child = spawn("npm", ["run", script], { cwd, stdio: "inherit", env, detached: true });
+    let exitCode;
+    const kill = (sig) => {
+      try {
+        process.kill(-child.pid, sig);
+      } catch {}
+    };
+    const settleWhenGone = async () => {
+      const deadline = Date.now() + graceMs;
+      while (groupAlive(child.pid)) {
+        if (Date.now() >= deadline) kill("SIGKILL");
+        await delay(100);
+      }
+      done(signal?.aborted ? 1 : exitCode);
+    };
+    const onAbort = () => kill("SIGTERM");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("error", fail);
+    child.on("exit", (code, exitSignal) => {
+      signal?.removeEventListener("abort", onAbort);
+      exitCode = code ?? (exitSignal ? 1 : 0);
+      if (signal?.aborted) kill("SIGTERM");
+      settleWhenGone();
+    });
   });
 }
 
@@ -79,14 +112,18 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
   const config = parseEnv(env);
   requireThat(existsSync(join(cwd, config.folder, "meta", "_journal.json")), `${config.folder}/meta/_journal.json is not in ${cwd}`, 2);
   const tags = migrationTags(cwd, config.folder);
-  const client = new Client({ connectionString: config.url });
-  // A dropped session releases the lock, so the script stops at once and the release stops.
+  const client = new Client({ connectionString: config.url, keepAlive: true });
+  // A dropped or closed session releases the lock, so the script stops at once and the release stops.
   let lost;
+  let closing = false;
   const stop = new AbortController();
-  client.on?.("error", (error) => {
-    lost = error;
+  const onLost = (error) => {
+    if (closing) return;
+    lost = error ?? new Error("the session closed");
     stop.abort();
-  });
+  };
+  client.on?.("error", onLost);
+  client.on?.("end", () => onLost());
   await client.connect();
   try {
     log(`database host: ${config.host}`);
@@ -104,6 +141,7 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     log("lock released");
     return applied.map((hash) => tags.get(hash) ?? hash);
   } finally {
+    closing = true;
     await client.end().catch(() => {});
   }
 }

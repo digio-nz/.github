@@ -79,7 +79,9 @@ async function failedJob(github, config, run) {
 }
 
 async function historyFailure(github, config, sha) {
-  const { data: compare } = await github(`/repos/${config.repo}/compare/${sha}...main`);
+  // GitHub answers 404 for a commit that a rewrite of history removed.
+  const { status, data: compare } = await github(`/repos/${config.repo}/compare/${sha}...main`, { accept: [404] });
+  if (status === 404) return `${sha} is not in the history of main (HTTP 404)`;
   return ["ahead", "identical"].includes(compare?.status)
     ? null
     : `${sha} is not in the history of main (compare status '${compare?.status}')`;
