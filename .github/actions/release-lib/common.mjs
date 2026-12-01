@@ -28,6 +28,11 @@ export function vercelConfig(env, { domain = false } = {}) {
   return config;
 }
 
+/** Each commit that a Vercel deployment reports. A deployment of one commit reports at least one, and only that one. */
+export function deploymentCommits(deployment) {
+  return [deployment?.gitSource?.sha, deployment?.meta?.githubCommitSha].filter((sha) => sha !== undefined);
+}
+
 export function repository(env) {
   const repo = env.GITHUB_REPOSITORY ?? "";
   requireThat(/^[\w.-]+\/[\w.-]+$/.test(repo), "GITHUB_REPOSITORY must be owner/name", 2);

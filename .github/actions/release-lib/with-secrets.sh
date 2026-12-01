@@ -3,18 +3,18 @@
 #
 #   with-secrets.sh <suffix>:<NAME>[=<SOURCE>] ... -- <command...>
 #
-# <suffix> is ci-release or ci-maintenance. The Environment is <repo>-<suffix>; ENVIRONMENTS_FILE maps its name to its id.
+# <suffix> is ci-release, ci-maintenance or ci-preview. The Environment is <repo>-<suffix>; ENVIRONMENTS_FILE maps its name to its id.
 # The command gets SOURCE's value (default NAME) as NAME. README.md owns the contract.
 set -euo pipefail
 
 usage() {
-  echo "with-secrets: usage: with-secrets.sh <ci-release|ci-maintenance>:<NAME>[=<SOURCE>] ... -- <command...>" >&2
+  echo "with-secrets: usage: with-secrets.sh <ci-release|ci-maintenance|ci-preview>:<NAME>[=<SOURCE>] ... -- <command...>" >&2
   exit 2
 }
 
 specs=()
 while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
-  [[ "$1" =~ ^(ci-release|ci-maintenance):[A-Z][A-Z0-9_]*(=[A-Z][A-Z0-9_]*)?$ ]] || usage
+  [[ "$1" =~ ^(ci-release|ci-maintenance|ci-preview):[A-Z][A-Z0-9_]*(=[A-Z][A-Z0-9_]*)?$ ]] || usage
   specs+=("$1")
   shift
 done

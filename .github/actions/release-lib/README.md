@@ -12,6 +12,8 @@ It is not an action. The README of each action owns that action's inputs.
 | [`promote-production`](../promote-production/README.md) | Move the domain to the staged deployment. |
 | [`slack-report`](../slack-report/README.md) | Tell the release channel of the published release. |
 
+[`preview-share-link`](../preview-share-link/README.md) is not a step of the release. It gives the test bench a short-lived link to one Preview, and uses this library too.
+
 The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#the-gated-path) sets the order of the steps.
 The product's release workflow prepares and publishes its own notes.
 
@@ -20,9 +22,12 @@ The product's release workflow prepares and publishes its own notes.
 `with-secrets.sh` gives a script the values that it needs from the product's 1Password Environments, and no other value.
 
 - `<repo>-ci-release` holds `VERCEL_PROMOTE_TOKEN` and `PRODUCTION_DATABASE_URL_UNPOOLED`.
-- `<repo>-ci-maintenance` holds `VERCEL_AUTOMATION_BYPASS_SECRET`, `RELEASE_SLACK_TOKEN` and `RELEASE_SLACK_CHANNEL`.
+- `<repo>-ci-maintenance` holds `RELEASE_SLACK_TOKEN` and `RELEASE_SLACK_CHANNEL`.
+- `<repo>-ci-preview` holds `VERCEL_PREVIEW_TOKEN`, which `preview-share-link` reads. `preview-provision` reads it with its own wrapper.
 
-The step that uses an action sets `OP_SERVICE_ACCOUNT_TOKEN`, the token of a service account that reads both Environments.
+No Environment holds a bypass secret. `deploy-check` reaches a staged deployment with the job's GitHub OIDC token, and its README gives the setup.
+
+The step that uses a release action sets `OP_SERVICE_ACCOUNT_TOKEN`, the token of a service account that reads `<repo>-ci-release` and `<repo>-ci-maintenance`.
 The input `environments-file` names the product's map of Environment names to ids. The default is `scripts/secrets/environments.json`, under `environments`.
 
 The wrapper runs `op run` with `printenv` for each value, so no other value of an Environment reaches the script.
@@ -50,6 +55,7 @@ Each action is a composite action. Pin it to a commit on `main` of this reposito
     production-domain: ${{ env.PRODUCTION_DOMAIN }}
 ```
 
+The release job needs `permissions: id-token: write` for `deploy-check`.
 Before the first release action, the job does these steps:
 
 1. Check out the product's `main`, so that the map of Environments is in the workspace.

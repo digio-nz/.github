@@ -26,7 +26,7 @@ exec env "\${vars[@]}" "$@"
   );
   chmodSync(join(dir, "op"), 0o755);
   writeFileSync(join(dir, "rel.env"), `VERCEL_PROMOTE_TOKEN=promote-value\nPRODUCTION_DATABASE_URL_UNPOOLED=${DB}\n`);
-  writeFileSync(join(dir, "maint.env"), `VERCEL_AUTOMATION_BYPASS_SECRET=bypass-value\nRELEASE_SLACK_TOKEN=slack-value\nPCT=${PCT}\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n`);
+  writeFileSync(join(dir, "maint.env"), `MAINTENANCE_VALUE=maintenance-value\nRELEASE_SLACK_TOKEN=slack-value\nPCT=${PCT}\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n`);
   writeFileSync(
     join(dir, "environments.json"),
     JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }),
@@ -54,13 +54,13 @@ describe("with-secrets", () => {
   it("gives the command only the named values, under their names", () => {
     const result = run([
       "ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN",
-      "ci-maintenance:VERCEL_AUTOMATION_BYPASS_SECRET",
+      "ci-maintenance:MAINTENANCE_VALUE",
       "--",
       "env",
     ]);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.env.VERCEL_TOKEN, "promote-value");
-    assert.equal(result.env.VERCEL_AUTOMATION_BYPASS_SECRET, "bypass-value");
+    assert.equal(result.env.MAINTENANCE_VALUE, "maintenance-value");
     assert.equal(result.env.STEP_VALUE, "kept");
     assert.doesNotMatch(result.stdout, /leak/);
     assert.match(result.env.PATH, /^\//);
@@ -76,7 +76,7 @@ describe("with-secrets", () => {
   });
 
   it("keeps the step's own value of a name that 1Password also holds but the step did not ask for", () => {
-    const result = run(["ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN", "ci-maintenance:VERCEL_AUTOMATION_BYPASS_SECRET", "--", "env"], {
+    const result = run(["ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN", "ci-maintenance:MAINTENANCE_VALUE", "--", "env"], {
       PRODUCTION_DATABASE_URL_UNPOOLED: "",
       RELEASE_SLACK_TOKEN: "step-value",
     });
@@ -87,7 +87,7 @@ describe("with-secrets", () => {
   });
 
   it("takes each value only from its own Environment", () => {
-    const result = run(["ci-maintenance:VERCEL_PROMOTE_TOKEN", "ci-release:VERCEL_AUTOMATION_BYPASS_SECRET", "--", "env"]);
+    const result = run(["ci-maintenance:VERCEL_PROMOTE_TOKEN", "ci-release:MAINTENANCE_VALUE", "--", "env"]);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /is empty or absent in 1Password Environment/);
   });

@@ -1,4 +1,4 @@
-// Offline fixtures only: a fake Vercel API and a local HTTP server in place of the deployed host.
+// Offline fixtures only: a fake Vercel API, a fake GitHub OIDC endpoint and a local HTTP server in place of the deployed host.
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
@@ -6,21 +6,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 
-import { deployCheck, startProxy, verifyHost } from "./deploy-check.mjs";
+import { OIDC_HEADER, deployCheck, oidcTokens, startProxy, verifyDeployment } from "./deploy-check.mjs";
 
 const SHA = "a".repeat(40);
-const SECRET = "bypass-0123456789abcdef";
 const HOST = "full-abc123-digio.vercel.app";
-const CONFIG = { team: "team_shared", project: "prj_full" };
+const AUDIENCE = "vercel-trusted-sources-full";
+const CONFIG = { team: "team_shared", project: "prj_full", deploymentId: "dpl_abc", expected: SHA };
 const ENV = {
   PATH: process.env.PATH,
   VERCEL_ORG_ID: "team_shared",
   VERCEL_PROJECT_ID: "prj_full",
   EXPECTED_COMMIT: SHA,
   VERCEL_TOKEN: "vercel-token",
-  VERCEL_AUTOMATION_BYPASS_SECRET: SECRET,
   DEPLOYMENT_ID: "dpl_abc",
+  OIDC_AUDIENCE: AUDIENCE,
+  ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.example/request?api-version=2.0",
+  ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer",
 };
+const STAGED = { id: "dpl_abc", projectId: "prj_full", url: HOST, target: "production", gitSource: { sha: SHA }, meta: { githubCommitSha: SHA } };
+
+const jwt = (n, exp = Math.floor(Date.now() / 1000) + 300) =>
+  [{ alg: "none" }, { exp, n }, "sig"].map((part) => Buffer.from(typeof part === "string" ? part : JSON.stringify(part)).toString("base64url")).join(".");
 
 // The deployed host. Each request is recorded with its headers.
 const site = { requests: [], commit: SHA, echo: false };
@@ -30,12 +36,13 @@ before(async () => {
   server = createServer((req, res) => {
     site.requests.push({ path: req.url, method: req.method, headers: req.headers });
     const headers = { server: "Vercel", "x-vercel-id": "syd1::abc", "content-type": "application/json" };
+    const echo = site.echo ? String(req.headers[OIDC_HEADER]) : "";
     if (req.url === "/api/healthz") {
       res.writeHead(200, headers);
-      res.end(JSON.stringify({ ok: true, build: { commit: site.commit }, echo: site.echo ? req.headers["x-vercel-protection-bypass"] : undefined }));
+      res.end(JSON.stringify({ ok: true, build: { commit: site.commit }, echo }));
       return;
     }
-    res.writeHead(307, { ...headers, location: "https://digio.nz/login?returnTo=%2F", "x-echo": site.echo ? String(req.headers["x-vercel-protection-bypass"]) : "" });
+    res.writeHead(307, { ...headers, location: "https://digio.nz/login?returnTo=%2F", "x-echo": echo });
     res.end();
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -53,123 +60,208 @@ function fakeVercel(answers = {}) {
   const api = async (path, { accept = [] } = {}) => {
     calls.push(path);
     const host = path.match(/^\/v13\/deployments\/([^?]+)/)?.[1];
-    const answer = answers[host] ?? { status: 200, data: { id: "dpl_abc", projectId: "prj_full", url: HOST, target: "production" } };
+    const answer = answers[host] ?? { status: 200, data: STAGED };
     assert.ok(answer.status === 200 || accept.includes(answer.status));
     return answer;
   };
   return { api, calls };
 }
 
-const check = (env = {}, host = HOST, vercel = fakeVercel(), extra = {}) =>
-  deployCheck({ env: { ...ENV, ...env }, host, api: vercel.api, upstream, log: () => {}, wait: async () => {}, ...extra });
+function fakeOidc({ status = 200, values = [jwt(1)] } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), authorization: init.headers.Authorization });
+    const value = values[Math.min(calls.length, values.length) - 1];
+    return new Response(JSON.stringify({ value }), { status });
+  };
+  return { fetchImpl, calls, values };
+}
 
-describe("host check", () => {
-  it("accepts a host that the Vercel API names as a deployment of the project", async () => {
-    assert.deepEqual(await verifyHost(fakeVercel().api, CONFIG, HOST), { id: "dpl_abc", target: "production", readyState: undefined });
+const run = (env = {}, host = HOST, { vercel = fakeVercel(), oidc = fakeOidc(), ...extra } = {}) => {
+  const lines = [];
+  const masked = [];
+  const result = deployCheck({
+    env: { ...ENV, ...env },
+    host,
+    api: vercel.api,
+    oidcFetch: oidc.fetchImpl,
+    upstream,
+    log: (line) => lines.push(line),
+    mask: (value) => masked.push(value),
+    wait: async () => {},
+    ...extra,
   });
+  return { result, lines, masked, vercel, oidc };
+};
 
-  it("accepts a *.vercel.app alias of the deployment", async () => {
+describe("deployment check", () => {
+  it("accepts a host that the Vercel API names as the approved deployment", async () => {
+    assert.deepEqual(await verifyDeployment(fakeVercel().api, CONFIG, HOST), { id: "dpl_abc", target: "production" });
     const alias = "full-git-main-digio.vercel.app";
-    const vercel = fakeVercel({ [alias]: { status: 200, data: { id: "dpl_abc", projectId: "prj_full", url: HOST, alias: [alias] } } });
-    assert.equal((await verifyHost(vercel.api, CONFIG, alias)).id, "dpl_abc");
+    const vercel = fakeVercel({ [alias]: { status: 200, data: { ...STAGED, alias: [alias] } } });
+    assert.equal((await verifyDeployment(vercel.api, CONFIG, alias)).id, "dpl_abc");
   });
 
-  it("refuses a custom domain without asking the API", async () => {
+  for (const [what, data, named] of [
+    ["another project", { projectId: "prj_other" }, /project prj_other, not prj_full/],
+    ["another commit", { gitSource: { sha: "b".repeat(40) } }, new RegExp(`commit ${"b".repeat(40)}, ${SHA}, not ${SHA}`)],
+    ["a commit that the API does not report", { gitSource: undefined, meta: {} }, /commit <none>, not/],
+    ["a Preview target", { target: null }, /target preview, not production/],
+    ["another deployment", { id: "dpl_other" }, /deployment dpl_other, not dpl_abc/],
+    ["a deployment that does not carry the host", { url: "full-zzz-digio.vercel.app", alias: [] }, /does not carry the host/],
+  ])
+    it(`refuses ${what}, names it, and sends nothing`, async () => {
+      const vercel = fakeVercel({ [HOST]: { status: 200, data: { ...STAGED, ...data } } });
+      const { result, oidc } = run({}, HOST, { vercel });
+      await assert.rejects(result, (error) => error.exitCode === 1 && named.test(error.message) && /nothing was sent/.test(error.message));
+      assert.deepEqual(oidc.calls, []);
+      assert.deepEqual(site.requests, []);
+    });
+
+  it("refuses a host that the Vercel API does not know", async () => {
+    const vercel = fakeVercel({ [HOST]: { status: 404, data: null } });
+    const { result, oidc } = run({}, HOST, { vercel });
+    await assert.rejects(result, /names no deployment at .*HTTP 404/);
+    assert.deepEqual(oidc.calls, []);
+    assert.deepEqual(site.requests, []);
+  });
+
+  it("refuses a custom domain in the deployment verification without asking the API", async () => {
     const vercel = fakeVercel();
-    await assert.rejects(verifyHost(vercel.api, CONFIG, "full.example.nz"), /never sent to a custom domain/);
+    await assert.rejects(verifyDeployment(vercel.api, CONFIG, "full.example.nz"), /no token is sent to a custom domain/);
     assert.deepEqual(vercel.calls, []);
   });
 
-  it("refuses a host of another project, an unknown host and a host that the deployment does not carry", async () => {
-    const other = "other-abc-digio.vercel.app";
-    const vercel = fakeVercel({
-      [other]: { status: 200, data: { id: "dpl_x", projectId: "prj_other", url: other } },
-      "gone-digio.vercel.app": { status: 404, data: null },
-      "alias-digio.vercel.app": { status: 200, data: { id: "dpl_abc", projectId: "prj_full", url: HOST, alias: [] } },
-    });
-    await assert.rejects(verifyHost(vercel.api, CONFIG, other), /does not name other-abc-digio.vercel.app.*prj_other.*not sent/);
-    await assert.rejects(verifyHost(vercel.api, CONFIG, "gone-digio.vercel.app"), /HTTP 404/);
-    await assert.rejects(verifyHost(vercel.api, CONFIG, "alias-digio.vercel.app"), /does not name/);
-  });
-});
-
-describe("deployment check", () => {
-  it("checks a staged deployment through the proxy, which alone sends the bypass secret", async () => {
-    assert.deepEqual(await check(), { host: HOST, attempts: 1 });
+  it("sends the OIDC token, for the audience, on each request to the approved deployment, after the match", async () => {
+    const { result, lines, masked, vercel, oidc } = run();
+    assert.deepEqual(await result, { host: HOST, attempts: 1 });
+    assert.equal(vercel.calls.length, 1);
+    assert.equal(oidc.calls.length, 1);
+    assert.equal(new URL(oidc.calls[0].url).searchParams.get("audience"), AUDIENCE);
+    assert.equal(oidc.calls[0].authorization, "Bearer request-bearer");
+    assert.deepEqual(masked, oidc.values);
     assert.ok(site.requests.length >= 2);
     for (const request of site.requests) {
-      assert.equal(request.headers["x-vercel-protection-bypass"], SECRET);
+      assert.equal(request.headers[OIDC_HEADER], oidc.values[0]);
+      assert.equal(request.headers["x-vercel-protection-bypass"], undefined);
       assert.equal(request.headers.host, HOST);
+    }
+    assert.ok(!lines.join("\n").includes(oidc.values[0]));
+  });
+
+  it("never sends a bypass header, even when the step's environment or a caller holds one", async () => {
+    const { result } = run({ VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value" });
+    await result;
+    const proxy = await startProxy({ host: HOST, token: oidcTokens({ env: ENV, audience: AUDIENCE, fetchImpl: fakeOidc().fetchImpl, mask: () => {} }), upstream });
+    await fetch(`${proxy.origin}/x`, {
+      headers: { "x-vercel-protection-bypass": "from-caller", "x-vercel-set-bypass-cookie": "true", [OIDC_HEADER]: "from-caller" },
+      redirect: "manual",
+    });
+    await proxy.close();
+    assert.ok(site.requests.length >= 3);
+    for (const request of site.requests) {
+      assert.equal(request.headers["x-vercel-protection-bypass"], undefined);
+      assert.equal(request.headers["x-vercel-set-bypass-cookie"], undefined);
+      assert.notEqual(request.headers[OIDC_HEADER], "from-caller");
     }
   });
 
-  it("sends nothing to a host that the Vercel API does not name, and names the host", async () => {
-    const vercel = fakeVercel({ [HOST]: { status: 200, data: { id: "dpl_x", projectId: "prj_other", url: HOST } } });
-    await assert.rejects(check({}, HOST, vercel), new RegExp(`does not name ${HOST}`));
-    assert.deepEqual(site.requests, []);
-  });
-
-  it("refuses a host that is another deployment than the one the release promotes", async () => {
-    await assert.rejects(check({ DEPLOYMENT_ID: "dpl_other" }), /is deployment dpl_abc, not dpl_other/);
-    assert.deepEqual(site.requests, []);
-    assert.deepEqual(await check({ DEPLOYMENT_ID: "dpl_abc" }), { host: HOST, attempts: 1 });
-  });
-
-  it("refuses a bypass secret for a custom domain, and sends no request", async () => {
-    await assert.rejects(check({}, "full.example.nz"), (error) => error.exitCode === 2 && /custom domain/.test(error.message));
-    assert.deepEqual(site.requests, []);
-  });
-
-  it("checks a custom domain with no bypass header and no API call", async () => {
-    const vercel = fakeVercel();
-    await check({ VERCEL_AUTOMATION_BYPASS_SECRET: "", VERCEL_TOKEN: "" }, "full.example.nz", vercel);
+  it("checks a custom domain with no token, no OIDC request and no API call", async () => {
+    const { result, vercel, oidc } = run({ VERCEL_TOKEN: "" }, "full.example.nz");
+    await result;
     assert.deepEqual(vercel.calls, []);
+    assert.deepEqual(oidc.calls, []);
     assert.ok(site.requests.length >= 2);
-    for (const request of site.requests) assert.equal(request.headers["x-vercel-protection-bypass"], undefined);
+    for (const request of site.requests) {
+      assert.equal(request.headers[OIDC_HEADER], undefined);
+      assert.equal(request.headers["x-vercel-protection-bypass"], undefined);
+    }
   });
 
-  it("refuses a deployment host without a token or a secret", async () => {
-    await assert.rejects(check({ VERCEL_TOKEN: "" }), (error) => error.exitCode === 2);
-    await assert.rejects(check({ VERCEL_AUTOMATION_BYPASS_SECRET: "" }), (error) => error.exitCode === 2);
-    await assert.rejects(check({ DEPLOYMENT_ID: "" }), (error) => error.exitCode === 2 && /needs DEPLOYMENT_ID/.test(error.message));
+  it("refuses a deployment host without the Vercel token, the deployment, the audience or the id-token permission", async () => {
+    for (const [env, named] of [
+      [{ VERCEL_TOKEN: "" }, /needs VERCEL_TOKEN/],
+      [{ DEPLOYMENT_ID: "" }, /needs DEPLOYMENT_ID/],
+      [{ OIDC_AUDIENCE: "" }, /needs OIDC_AUDIENCE/],
+      [{ OIDC_AUDIENCE: "two words" }, /OIDC_AUDIENCE must be/],
+      [{ ACTIONS_ID_TOKEN_REQUEST_TOKEN: undefined }, /id-token: write/],
+      [{ ACTIONS_ID_TOKEN_REQUEST_URL: "http://token.actions.example/request" }, /must be an https URL/],
+    ]) {
+      const { result, vercel, oidc } = run(env);
+      await assert.rejects(result, (error) => error.exitCode === 2 && named.test(error.message));
+      assert.deepEqual(vercel.calls, []);
+      assert.deepEqual(oidc.calls, []);
+    }
     assert.deepEqual(site.requests, []);
+  });
+
+  it("stops before the first request when GitHub gives no token", async () => {
+    for (const oidc of [fakeOidc({ status: 500 }), fakeOidc({ values: ["not-a-jwt"] })]) {
+      const { result, masked } = run({}, HOST, { oidc });
+      await assert.rejects(result, (error) => error.exitCode === 3 && /OIDC token/.test(error.message));
+      assert.deepEqual(masked, []);
+    }
+    assert.deepEqual(site.requests, []);
+  });
+
+  it("mints a new token when the current one has less than a minute left", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const oidc = fakeOidc({ values: [jwt(1, now + 30), jwt(2, now + 300)] });
+    const tokens = oidcTokens({ env: ENV, audience: AUDIENCE, fetchImpl: oidc.fetchImpl, mask: () => {} });
+    assert.equal(await tokens.get(), oidc.values[0]);
+    assert.equal(await tokens.get(), oidc.values[1]);
+    assert.equal(await tokens.get(), oidc.values[1]);
+    assert.equal(oidc.calls.length, 2);
+    assert.deepEqual([...tokens.minted], oidc.values);
   });
 
   it("fails when the host serves another commit, after each attempt", async () => {
     site.commit = "b".repeat(40);
-    const lines = [];
-    await assert.rejects(check({ ATTEMPTS: "3" }, HOST, fakeVercel(), { log: (line) => lines.push(line) }), /after 3 attempts/);
-    assert.equal(lines.filter((line) => line.startsWith(`FAIL build commit`)).length, 3);
+    const { result, lines } = run({ ATTEMPTS: "3" });
+    await assert.rejects(result, /after 3 attempts/);
+    assert.equal(lines.filter((line) => line.startsWith("FAIL build commit")).length, 3);
   });
 
-  it("masks the secret when a response carries it", async () => {
+  it("names a refusal by Vercel Authentication", async () => {
+    const denying = createServer((req, res) => {
+      res.writeHead(401, { server: "Vercel", "x-vercel-id": "syd1::denied" });
+      res.end("Authentication Required");
+    });
+    await new Promise((done) => denying.listen(0, "127.0.0.1", done));
+    const { result, lines } = run({}, HOST, { upstream: { request: httpRequest, port: denying.address().port, address: "127.0.0.1" } });
+    await assert.rejects(result, /failed the deployment check/);
+    denying.close();
+    assert.ok(lines.some((line) => /^FAIL healthz: HTTP 401; Vercel Authentication refused .*Trusted Sources rule/.test(line)));
+  });
+
+  it("masks the token when a response carries it", async () => {
     site.echo = true;
-    const lines = [];
-    await check({}, HOST, fakeVercel(), { log: (line) => lines.push(line) });
-    const proxy = await startProxy({ host: HOST, secret: SECRET, upstream });
-    const response = await fetch(`${proxy.origin}/api/healthz`);
+    const oidc = fakeOidc();
+    const { result, lines } = run({}, HOST, { oidc });
+    await result;
+    const proxy = await startProxy({ host: HOST, token: oidcTokens({ env: ENV, audience: AUDIENCE, fetchImpl: oidc.fetchImpl, mask: () => {} }), upstream });
+    const health = await fetch(`${proxy.origin}/api/healthz`);
     const root = await fetch(`${proxy.origin}/`, { redirect: "manual" });
     await proxy.close();
-    assert.match(await response.text(), /<bypass secret>/);
-    assert.equal(root.headers.get("x-echo"), "<bypass secret>");
-    assert.ok(!lines.join("\n").includes(SECRET));
+    assert.match(await health.text(), /<OIDC token>/);
+    assert.equal(root.headers.get("x-echo"), "<OIDC token>");
+    assert.ok(!lines.join("\n").includes(oidc.values[0]));
   });
 
-  it("replaces a bypass header that a caller sends, and forwards only a path", async () => {
-    const proxy = await startProxy({ host: "full.example.nz", secret: "", upstream });
-    await fetch(`${proxy.origin}/x`, { headers: { "x-vercel-protection-bypass": "from-caller" }, redirect: "manual" });
-    const absolute = await new Promise((done) =>
+  it("forwards only a path", async () => {
+    const proxy = await startProxy({ host: "full.example.nz", upstream });
+    const status = await new Promise((done) =>
       httpRequest({ host: "127.0.0.1", port: new URL(proxy.origin).port, path: "http://elsewhere.example/", method: "GET" }, (res) => {
         res.resume();
         done(res.statusCode);
       }).end(),
     );
     await proxy.close();
-    assert.equal(absolute, 400);
-    assert.deepEqual(site.requests.map((r) => [r.path, r.headers["x-vercel-protection-bypass"]]), [["/x", undefined]]);
+    assert.equal(status, 400);
+    assert.deepEqual(site.requests, []);
   });
 
-  it("runs the product check against the proxy origin, without any secret in its environment", async () => {
+  it("runs the product check against the proxy origin, with no token and no way to mint one", async () => {
     const dir = mkdtempSync(join(tmpdir(), "deploy-check-"));
     const script = join(dir, "product-check.sh");
     writeFileSync(
@@ -181,13 +273,16 @@ curl -sS -o /dev/null -w '%{http_code}' -H 'Cookie: __session=junk' "$DEPLOY_ORI
 `,
     );
     chmodSync(script, 0o755);
-    await check({ PRODUCT_CHECK: script, OP_SERVICE_ACCOUNT_TOKEN: "op" });
+    const oidc = fakeOidc();
+    const { result } = run({ PRODUCT_CHECK: script, OP_SERVICE_ACCOUNT_TOKEN: "op" }, HOST, { oidc });
+    await result;
     const productEnv = readFileSync(join(dir, "env"), "utf8");
-    for (const name of ["VERCEL_TOKEN", "VERCEL_AUTOMATION_BYPASS_SECRET", "OP_SERVICE_ACCOUNT_TOKEN"]) assert.doesNotMatch(productEnv, new RegExp(`^${name}=`, "m"));
-    assert.ok(!productEnv.includes(SECRET));
+    for (const name of ["VERCEL_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"])
+      assert.doesNotMatch(productEnv, new RegExp(`^${name}=`, "m"));
+    assert.ok(!productEnv.includes(oidc.values[0]));
     const reached = site.requests.find((r) => r.path === "/api/auth/session");
     assert.equal(reached.headers.cookie, "__session=junk");
-    assert.equal(reached.headers["x-vercel-protection-bypass"], SECRET);
+    assert.equal(reached.headers[OIDC_HEADER], oidc.values[0]);
   });
 
   it("fails when the product check fails or cannot start", async () => {
@@ -195,9 +290,9 @@ curl -sS -o /dev/null -w '%{http_code}' -H 'Cookie: __session=junk' "$DEPLOY_ORI
     const script = join(dir, "fails.sh");
     writeFileSync(script, "#!/usr/bin/env bash\nexit 4\n");
     chmodSync(script, 0o755);
-    const lines = [];
-    await assert.rejects(check({ PRODUCT_CHECK: script }, HOST, fakeVercel(), { log: (l) => lines.push(l) }), /failed the deployment check/);
-    assert.ok(lines.some((l) => /^FAIL product check .*exited 4/.test(l)));
-    await assert.rejects(check({ PRODUCT_CHECK: join(dir, "absent.sh") }), /failed the deployment check/);
+    const failing = run({ PRODUCT_CHECK: script });
+    await assert.rejects(failing.result, /failed the deployment check/);
+    assert.ok(failing.lines.some((l) => /^FAIL product check .*exited 4/.test(l)));
+    await assert.rejects(run({ PRODUCT_CHECK: join(dir, "absent.sh") }).result, /failed the deployment check/);
   });
 });

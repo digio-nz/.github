@@ -1,0 +1,112 @@
+# Preview share link
+
+This action gives the test bench a short-lived share link for one Preview deployment of a Gated product, and takes it back after the run.
+A share link opens Vercel Authentication for that one deployment. It opens no other Preview and no Production deployment.
+The test bench reads the link from the product's link vault. The [bench README](../../../bench/README.md) says how.
+
+It has two modes:
+
+- `mint` makes a link with a `ttl` through [`PATCH /aliases/{id}/protection-bypass`](https://vercel.com/docs/rest-api/aliases/update-the-protection-bypass-for-a-url), and writes it to the link vault.
+- `revoke` reads the link from the vault, revokes it with `regenerate: false`, and deletes the item.
+
+## Inputs
+
+| Input | Required | What it is |
+| --- | --- | --- |
+| `mode` | yes | `mint` or `revoke`. |
+| `deployment-id` | yes | The Preview deployment, `dpl_...`. A deployment id never changes, so the link opens that build only. |
+| `expected-commit` | for `mint` | The commit that the Preview must report. |
+| `ttl` | for `mint` | How long the link works, in seconds, from 60 to 86400. |
+| `vercel-org-id` | yes | The Vercel team id, `team_...`. |
+| `vercel-project-id` | yes | The product's Vercel project id, `prj_...`. |
+| `link-vault` | yes | The product's 1Password vault of share links. |
+| `link-item` | yes | The item of the link in that vault. |
+| `environments-file` | no | The map of 1Password Environments, relative to the workspace. See [`release-lib`](../release-lib/README.md). |
+
+After `mint`, the outputs are `preview-host`, the Preview's own `<host>.vercel.app`, and `expires-at`. Neither holds the link.
+
+The step sets two values in its environment:
+
+- `OP_SERVICE_ACCOUNT_TOKEN`: the token that reads `<repo>-ci-preview`. The action reads `VERCEL_PREVIEW_TOKEN` from it, as `preview-provision` does.
+- `OP_LINK_WRITER_TOKEN`: the token of the service account that writes the link vault.
+
+## What it guarantees
+
+`mint` refuses, names each field that differs and makes no link, if one of these is not true:
+
+- The deployment is `deployment-id` and is of `vercel-project-id`.
+- Its target is Preview. A Production deployment is always refused.
+- Each commit that it reports is `expected-commit`, and it reports at least one.
+- It is `READY`, and its URL is a `*.vercel.app` host.
+- The vault holds no item named `link-item`. One link at a time exists.
+
+`mint` also refuses a missing `ttl` before any call, because without a `ttl` Vercel makes a link that never expires.
+
+The API page documents no body for the 200 response.
+The action reads the fields that Vercel's own [Terraform provider](https://github.com/vercel/terraform-provider-vercel) reads: `protectionBypass`, a map from each secret to its `scope` and `expires`.
+If the response holds no single `shareable-link` entry whose `expires` falls within the `ttl`, the action fails with the HTTP status and writes nothing.
+The link is `https://<deployment URL>/?_vercel_share=<secret>`, the form that the provider builds.
+If the vault write fails, the action revokes the new link.
+
+`revoke` refuses an item whose `deployment-id` field is another deployment.
+It deletes the item only after the response no longer lists the link. If the revoke is not proved, the item stays, so that a rerun can revoke the link.
+
+The action prints no link, secret or token. It masks the secret and the link in the job's log.
+No command argument holds the link: the action gives the item to `op` on stdin.
+`op` gets the writer token only. The Vercel token goes to the Vercel API only.
+
+## The item
+
+| Field | Holds |
+| --- | --- |
+| `credential` | The link, a concealed field. The bench reads `op://<link vault>/<link item>/credential`. |
+| `deployment-id` | The Preview deployment of the link. |
+| `expires-at` | The time that the link stops working, in ISO 8601. |
+
+## The caller's setup
+
+A product calls the action from a workflow on `main` that checks out no PR code. Give these in names only:
+
+- The job runs in the GitHub environment `preview-provision`, which allows `main` only.
+  Add the secret `OP_LINK_WRITER_SERVICE_ACCOUNT_TOKEN` beside `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`.
+- A 1Password vault for each product that holds only its expiring Preview links, for example `<repo>-preview-links`.
+- A writer service account that can read, write and delete items in that vault only. Its token is `OP_LINK_WRITER_SERVICE_ACCOUNT_TOKEN`.
+- A reader service account for the bench that can read that vault only.
+- `VERCEL_PREVIEW_TOKEN` in `<repo>-ci-preview`, which `preview-provision` already uses.
+
+```yaml
+- uses: digio-nz/.github/.github/actions/preview-share-link@<commit>
+  env:
+    OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
+    OP_LINK_WRITER_TOKEN: ${{ secrets.OP_LINK_WRITER_SERVICE_ACCOUNT_TOKEN }}
+  with:
+    mode: mint
+    deployment-id: dpl_...
+    expected-commit: ${{ inputs.sha }}
+    ttl: "14400"
+    vercel-org-id: ${{ env.VERCEL_ORG_ID }}
+    vercel-project-id: ${{ env.VERCEL_PROJECT_ID }}
+    link-vault: <repo>-preview-links
+    link-item: bench
+```
+
+Before the action, the job checks out `main` and installs Node 24 or later and the 1Password CLI, as `release-lib` says.
+Run `revoke` with the same `deployment-id`, `link-vault` and `link-item` after the bench run.
+
+## Proof
+
+`share-link.test.mjs` uses a fake Vercel API and a fake vault. It proves these:
+
+- The allowed path makes one link with the `ttl` and writes it on stdin.
+- A Production deployment, another project, another commit, a deployment that is not ready and a missing or wrong `ttl` each get no link.
+- A response with no link, two links or a link that outlives the `ttl` fails with the HTTP status.
+- A revoke that the response does not prove keeps the item.
+- No log line and no `op` argument holds the secret.
+
+It does not prove live Vercel behaviour, such as the 200 body or whether a deployment id works as the `{id}` of the API.
+
+```sh
+node --test '.github/actions/preview-share-link/*.test.mjs'
+```
+
+Exit codes: 0 success, 1 a finding, 2 invalid usage or configuration, 3 an external API failure.

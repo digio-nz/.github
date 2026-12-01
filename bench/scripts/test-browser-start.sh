@@ -8,7 +8,9 @@ view_port="${TEST_BROWSER_VIEW_PORT:-6080}"
 mcp_port="${TEST_BROWSER_MCP_PORT:-8931}"
 data="${TEST_BROWSER_DATA:-$HOME/data}"
 novnc="${TEST_BROWSER_NOVNC_DIR:-/usr/share/novnc}"
-bypass_page="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/test-browser-bypass.ts"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+bypass_page="$here/test-browser-bypass.ts"
+share_page="$here/test-browser-share.ts"
 
 fail() {
   echo "test-browser-start: $*" >&2
@@ -36,6 +38,13 @@ for rule in "${rule_list[@]}"; do
     || fail "TEST_BROWSER_BYPASS: '$host' is not a host name; a wildcard goes inside the first label only, after a name"
   [ -n "${rule#*=}" ] || fail "TEST_BROWSER_BYPASS: the rule of $host has no secret"
 done
+
+# The share link opens one Preview deployment. A message never prints the link, because it holds the secret.
+share_link="${TEST_BROWSER_SHARE_LINK:-}"
+share_form='^https://[a-z0-9-]+\.vercel\.app/\?_vercel_share=[A-Za-z0-9._~!*()%-]+$'
+if [ -n "$share_link" ] && ! [[ "$share_link" =~ $share_form ]]; then
+  fail "TEST_BROWSER_SHARE_LINK is not https://<deployment>.vercel.app/?_vercel_share=<secret>"
+fi
 
 mkdir -p "$data/profile" "$data/output"
 vnc_port=$((5900 + ${display#:}))
@@ -75,10 +84,13 @@ mcp_args=(
 [ -n "${TEST_BROWSER_SECRETS_FILE:-}" ] && mcp_args+=(--secrets "$TEST_BROWSER_SECRETS_FILE")
 [ "${TEST_BROWSER_NO_SANDBOX:-}" = 1 ] && mcp_args+=(--no-sandbox)
 
-if [ "$rule_count" -gt 0 ]; then
-  [ -f "$bypass_page" ] || fail "missing init page: $bypass_page"
-  mcp_args+=(--init-page "$bypass_page")
-fi
+init_pages=()
+[ "$rule_count" -gt 0 ] && init_pages+=("$bypass_page")
+[ -n "$share_link" ] && init_pages+=("$share_page")
+for page in "${init_pages[@]}"; do
+  [ -f "$page" ] || fail "missing init page: $page"
+done
+[ "${#init_pages[@]}" -eq 0 ] || mcp_args+=(--init-page "${init_pages[@]}")
 
 # With no roots, the working folder is the workspace root, so a file with a name goes to the output folder too.
 mkdir -p "$data/output"
