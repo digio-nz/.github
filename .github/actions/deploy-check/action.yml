@@ -1,0 +1,63 @@
+# The deployment check of a Gated release as a composite action. README.md owns the contract.
+# Inputs go in through env, never into the script text.
+# Only a *.vercel.app host gets the Vercel token and the bypass secret; a custom domain gets neither.
+name: Deploy Check
+description: Check that a Gated product's staged deployment or Production domain serves the commit, and run the product's own checks.
+inputs:
+  host:
+    description: The staged deployment's own *.vercel.app host, or the Production domain
+    required: true
+  deployment-id:
+    description: The deployment that a *.vercel.app host must be, dpl_..., from production-build. Required for a *.vercel.app host.
+    required: false
+    default: ""
+  expected-commit:
+    description: The commit that the host must serve, 40 hex characters
+    required: true
+  vercel-org-id:
+    description: The Vercel team id, team_...
+    required: true
+  vercel-project-id:
+    description: The Vercel project id, prj_...
+    required: true
+  product-check:
+    description: An executable in the working directory that runs the product's own checks against DEPLOY_ORIGIN
+    required: false
+    default: ""
+  attempts:
+    description: How many times to run the checks, 20 seconds apart, before the step fails
+    required: false
+    default: "1"
+  working-directory:
+    description: The directory that the product check runs in, relative to the workspace
+    required: false
+    default: "."
+  environments-file:
+    description: The product's map of 1Password Environment names to ids, relative to the workspace
+    required: false
+    default: scripts/secrets/environments.json
+runs:
+  using: composite
+  steps:
+    - name: deploy-check.mjs
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        DEPLOY_HOST: ${{ inputs.host }}
+        DEPLOYMENT_ID: ${{ inputs.deployment-id }}
+        EXPECTED_COMMIT: ${{ inputs.expected-commit }}
+        VERCEL_ORG_ID: ${{ inputs.vercel-org-id }}
+        VERCEL_PROJECT_ID: ${{ inputs.vercel-project-id }}
+        PRODUCT_CHECK: ${{ inputs.product-check }}
+        ATTEMPTS: ${{ inputs.attempts }}
+        ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
+      run: |
+        [ -z "$PRODUCT_CHECK" ] || PRODUCT_CHECK="$PWD/$PRODUCT_CHECK"
+        wrap=()
+        case "$DEPLOY_HOST" in
+          *.vercel.app)
+            wrap=(bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh"
+              ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN ci-maintenance:VERCEL_AUTOMATION_BYPASS_SECRET --) ;;
+          *) unset VERCEL_TOKEN VERCEL_AUTOMATION_BYPASS_SECRET OP_SERVICE_ACCOUNT_TOKEN ;;
+        esac
+        "${wrap[@]}" node "$GITHUB_ACTION_PATH/deploy-check.mjs" check "$DEPLOY_HOST"

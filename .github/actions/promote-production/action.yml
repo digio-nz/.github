@@ -1,0 +1,35 @@
+# The promotion of a Gated release as a composite action. README.md owns the contract.
+# Inputs go in through env, never into the script text.
+name: Promote Production
+description: Move a Gated product's Production domain to a READY staged Production deployment through the Vercel API.
+inputs:
+  deployment-id:
+    description: The staged Production deployment, dpl_...
+    required: true
+  vercel-org-id:
+    description: The Vercel team id, team_...
+    required: true
+  vercel-project-id:
+    description: The Vercel project id, prj_...
+    required: true
+  production-domain:
+    description: The Production domain, for example product.example.nz
+    required: true
+  environments-file:
+    description: The product's map of 1Password Environment names to ids, relative to the workspace
+    required: false
+    default: scripts/secrets/environments.json
+runs:
+  using: composite
+  steps:
+    - name: promote-production.mjs
+      shell: bash
+      env:
+        DEPLOYMENT_ID: ${{ inputs.deployment-id }}
+        VERCEL_ORG_ID: ${{ inputs.vercel-org-id }}
+        VERCEL_PROJECT_ID: ${{ inputs.vercel-project-id }}
+        PRODUCTION_DOMAIN: ${{ inputs.production-domain }}
+        ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN -- \
+          node "$GITHUB_ACTION_PATH/promote-production.mjs" "$DEPLOYMENT_ID"

@@ -1,0 +1,65 @@
+# The release proof of a Gated product as a composite action. README.md owns the contract.
+# Inputs go in through env, never into the script text.
+name: Release Proof
+description: Prove that a commit of main has green CI and a qualifying full-suite run, before a Gated release builds it.
+inputs:
+  sha:
+    description: The commit of main to prove, 40 hex characters. Empty selects the newest proven commit of main.
+    required: false
+    default: ""
+  vercel-org-id:
+    description: The Vercel team id, team_...
+    required: true
+  vercel-project-id:
+    description: The Vercel project id, prj_...
+    required: true
+  full-suite-workflow:
+    description: The file name of the full-suite workflow in .github/workflows
+    required: true
+  required-jobs:
+    description: The jobs that each qualifying full-suite run must pass, one name on each line
+    required: true
+  dispatch-jobs:
+    description: The other jobs that a manual full-suite run must pass, one name on each line
+    required: false
+    default: ""
+  ci-workflow:
+    description: The file name of the CI workflow in .github/workflows
+    required: false
+    default: ci.yml
+  environments-file:
+    description: The product's map of 1Password Environment names to ids, relative to the workspace
+    required: false
+    default: scripts/secrets/environments.json
+  github-token:
+    description: A token that reads the repository's Actions runs and commits. Empty uses github.token
+    required: false
+    default: ""
+outputs:
+  sha:
+    description: The proven commit
+    value: ${{ steps.proof.outputs.sha }}
+  run-id:
+    description: The full-suite run that proved it
+    value: ${{ steps.proof.outputs.run_id }}
+runs:
+  using: composite
+  steps:
+    - name: release-proof.mjs
+      id: proof
+      shell: bash
+      env:
+        INPUT_SHA: ${{ inputs.sha }}
+        VERCEL_ORG_ID: ${{ inputs.vercel-org-id }}
+        VERCEL_PROJECT_ID: ${{ inputs.vercel-project-id }}
+        FULL_SUITE_WORKFLOW: ${{ inputs.full-suite-workflow }}
+        REQUIRED_JOBS: ${{ inputs.required-jobs }}
+        DISPATCH_JOBS: ${{ inputs.dispatch-jobs }}
+        CI_WORKFLOW: ${{ inputs.ci-workflow }}
+        ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
+        GITHUB_TOKEN: ${{ inputs.github-token || github.token }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN -- \
+          node "$GITHUB_ACTION_PATH/release-proof.mjs" > "$RUNNER_TEMP/release-proof"
+        cat "$RUNNER_TEMP/release-proof"
+        cat "$RUNNER_TEMP/release-proof" >> "$GITHUB_OUTPUT"

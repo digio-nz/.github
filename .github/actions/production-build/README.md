@@ -6,9 +6,21 @@ A Gated product's `vercel.json` disables automatic Git deployments of `main`. Th
 
 ## What a product holds
 
-- In `.github/workflows/release-manual.yml`, a sparse `actions/checkout` of this repository at a pinned commit, without credentials.
-- A step that runs `production-build.mjs apply <sha>` under the product's secret wrapper, with `VERCEL_TOKEN` set from the product's project-scoped release token.
-- `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `GITHUB_REPOSITORY` and `PRODUCTION_DOMAIN` in the step's environment.
+A step in `.github/workflows/release-manual.yml` uses this folder as a composite action, pinned to a commit on `main` of this repository.
+[`release-lib`](../release-lib/README.md) says how the action gets `VERCEL_PROMOTE_TOKEN` from `<repo>-ci-release`.
+
+| Input | Required | What it is |
+| --- | --- | --- |
+| `sha` | yes | The proven commit. |
+| `vercel-org-id` | yes | The Vercel team id, `team_...`. |
+| `vercel-project-id` | yes | The Vercel project id, `prj_...`. |
+| `production-domain` | yes | The Production domain. |
+| `environments-file` | no | The map of 1Password Environments. See `release-lib`. |
+
+Outputs: `deployment-id`, `deployment-url` and `deployment-host`. Give `deployment-host` and `deployment-id` to `deploy-check`.
+
+A product can also run `production-build.mjs apply <sha>` from a sparse checkout of this repository, under its own secret wrapper.
+The script then reads `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `GITHUB_REPOSITORY` and `PRODUCTION_DOMAIN` from its environment.
 
 ## What `apply` does
 
