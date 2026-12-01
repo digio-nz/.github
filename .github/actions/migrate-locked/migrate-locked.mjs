@@ -139,29 +139,44 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
   let closing = false;
   let started = false;
   let ending;
-  const endClient = () => (ending ??= client.end().catch(() => {}));
+  // pg's end() can wait for a connection that never completes, so the wait has a limit.
+  const endClient = () =>
+    (ending ??= Promise.race([client.end().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]));
   const stop = new AbortController();
+  const notStarted = () =>
+    new ReleaseError(`${stopped}, so npm run ${config.script} did not start; the deployment is not promoted`);
+  // Each wait before the script settles when a stop comes, even a pg connect that never settles.
+  const halted = new Promise((_, reject) => stop.signal.addEventListener("abort", () => reject(notStarted()), { once: true }));
+  halted.catch(() => {});
   const onStop = (reason) => {
     if (closing) return;
     stopped ??= reason;
     stop.abort();
-    // Before the script starts, the end of the session stops a wait for the connection or the lock at once.
-    if (!started) endClient();
+    // Before the script starts, the session ends at once, so the server drops a waiting lock request.
+    if (!started) {
+      client.connection?.stream?.destroy?.();
+      endClient();
+    }
   };
-  const notStarted = () =>
-    new ReleaseError(`${stopped}, so npm run ${config.script} did not start; the deployment is not promoted`);
   client.on?.("error", () => onStop("the database session that held the lock was lost"));
   client.on?.("end", () => onStop("the database session that held the lock was lost"));
+  if (signal?.aborted) onStop("the run was stopped by a signal");
   signal?.addEventListener("abort", () => onStop("the run was stopped by a signal"), { once: true });
   try {
     let before;
     try {
-      await client.connect();
-      log(`database host: ${config.host}`);
-      log(`waiting for advisory lock ${config.lockKey}`);
-      await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
-      log(`lock held; running npm run ${config.script}`);
-      before = new Set(await appliedHashes(client));
+      if (stopped) throw notStarted();
+      await Promise.race([
+        (async () => {
+          await client.connect();
+          log(`database host: ${config.host}`);
+          log(`waiting for advisory lock ${config.lockKey}`);
+          await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
+          log(`lock held; running npm run ${config.script}`);
+          before = new Set(await appliedHashes(client));
+        })(),
+        halted,
+      ]);
     } catch (error) {
       if (stopped) throw notStarted();
       throw error;

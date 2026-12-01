@@ -49,7 +49,6 @@ function fakeDatabase(applied = []) {
   return db;
 }
 
-
 // A checkout whose migration script starts a grandchild, writes its pid, and waits. `trap` makes the grandchild ignore SIGTERM.
 function hangingCheckout({ trap = false } = {}) {
   const dir = checkout();
@@ -57,7 +56,7 @@ function hangingCheckout({ trap = false } = {}) {
   writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node grandchild.mjs" } }));
   writeFileSync(
     join(dir, "grandchild.mjs"),
-    `import { execFileSync, spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+    `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
 const code = ${JSON.stringify(trap ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);" : "setInterval(() => {}, 1000);")};
 const grandchild = spawn(process.execPath, ["-e", code], { stdio: "ignore" });
 setTimeout(() => writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid)), 200);
@@ -66,23 +65,37 @@ setInterval(() => {}, 1000);`,
   return { dir, pidFile };
 }
 
-async function pidFrom(pidFile) {
-  while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 50));
-  return Number(readFileSync(pidFile, "utf8"));
+// Waits for a file that a fixture writes, and fails after 10 s, so a regression cannot keep the test process alive.
+async function waitFor(file) {
+  const deadline = Date.now() + 10000;
+  while (!existsSync(file)) {
+    if (Date.now() > deadline) throw new Error(`${file} did not appear within 10 s`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 
+async function pidFrom(pidFile) {
+  await waitFor(pidFile);
+  return Number(readFileSync(pidFile, "utf8"));
+}
 
 const actionEnv = () => ({ PATH: process.env.PATH, HOME: process.env.HOME, PRODUCTION_DATABASE_URL_UNPOOLED: URL, LOCK_KEY: "4242000000000000042" });
 
 // A pg module for a real process of the action. With lockWaits, the lock query waits until the session ends.
-function fakePg(dir, { lockWaits = false } = {}) {
+// With connectHangs, connect never settles and holds no handle, as pg does after end() during a handshake.
+function fakePg(dir, { lockWaits = false, connectHangs = false } = {}) {
   mkdirSync(join(dir, "node_modules", "pg"), { recursive: true });
   writeFileSync(
     join(dir, "node_modules", "pg", "index.js"),
     `const { writeFileSync } = require("node:fs");
 exports.Client = class {
   on() {}
-  async connect() {}
+  connect() {
+    if (!${connectHangs}) return Promise.resolve();
+    writeFileSync(${JSON.stringify(join(dir, "connecting"))}, "");
+    this.timer = setInterval(() => {}, 1000);
+    return new Promise(() => {});
+  }
   async end() { clearInterval(this.timer); this.reject?.(new Error("Connection terminated")); }
   query(sql) {
     if (${lockWaits} && sql.includes("pg_advisory_lock")) {
@@ -229,20 +242,40 @@ describe("migrate locked", () => {
     const { dir, pidFile } = hangingCheckout();
     fakePg(dir, { lockWaits: true });
     const action = startAction(dir);
-    while (!existsSync(join(dir, "waiting"))) await new Promise((r) => setTimeout(r, 50));
+    await waitFor(join(dir, "waiting"));
     action.process.kill("SIGTERM");
     assert.equal(await action.exit, 1, action.stderr());
     assert.match(action.stderr(), /stopped by a signal, so npm run db:migrate did not start/);
     assert.equal(existsSync(pidFile), false);
   });
 
-  it("fails when the script exits but leaves a process running, and stops that process", async () => {
+  it("stops a connect that never settles on SIGTERM, and fails", { timeout: 20000 }, async () => {
+    const { dir, pidFile } = hangingCheckout();
+    fakePg(dir, { connectHangs: true });
+    const action = startAction(dir);
+    await waitFor(join(dir, "connecting"));
+    action.process.kill("SIGTERM");
+    assert.equal(await action.exit, 1, action.stderr());
+    assert.match(action.stderr(), /stopped by a signal, so npm run db:migrate did not start/);
+    assert.equal(existsSync(pidFile), false);
+  });
+
+  it("fails loudly when the process would end before the action finished", { timeout: 20000 }, async () => {
+    const { dir } = hangingCheckout();
+    fakePg(dir);
+    writeFileSync(join(dir, "node_modules", "pg", "index.js"), "exports.Client = class { on() {} connect() { return new Promise(() => {}); } async end() {} };");
+    const action = startAction(dir);
+    assert.equal(await action.exit, 1, action.stderr());
+    assert.match(action.stderr(), /REFUSED the process ended before migrate-locked finished/);
+  });
+
+  it("fails when the script exits but leaves a process running, and stops that process", { timeout: 20000 }, async () => {
     const dir = checkout();
     const pidFile = join(dir, "leftover.pid");
     writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node leave.mjs" } }));
     writeFileSync(
       join(dir, "leave.mjs"),
-      `import { execFileSync, spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+      `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
 const left = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
 left.unref();
 writeFileSync(${JSON.stringify(pidFile)}, String(left.pid));`,

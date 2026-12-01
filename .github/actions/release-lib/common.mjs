@@ -81,10 +81,23 @@ export function githubApi(token, fetchImpl) {
 }
 
 // Runs main when the file is the entry point. A refusal is one line on stderr.
+// A process that would exit before main settles fails, so a wait that never settles cannot look like success.
 export function runMain(importMetaUrl, name, main) {
   if (!process.argv[1] || importMetaUrl !== pathToFileURL(realpathSync(process.argv[1])).href) return;
-  main(process.argv.slice(2)).catch((error) => {
-    console.error(`[${name}] REFUSED ${error instanceof Error ? error.message : `${name} failed`}`);
-    process.exitCode = error instanceof ReleaseError ? error.exitCode : 1;
+  let settled = false;
+  process.on("exit", () => {
+    if (settled) return;
+    console.error(`[${name}] REFUSED the process ended before ${name} finished`);
+    process.exitCode = 1;
   });
+  main(process.argv.slice(2)).then(
+    () => {
+      settled = true;
+    },
+    (error) => {
+      settled = true;
+      console.error(`[${name}] REFUSED ${error instanceof Error ? error.message : `${name} failed`}`);
+      process.exitCode = error instanceof ReleaseError ? error.exitCode : 1;
+    },
+  );
 }

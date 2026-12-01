@@ -35,6 +35,9 @@ If the session that holds the lock fails or closes, the lock is gone. A SIGINT o
 The action then sends SIGTERM to the group, and SIGKILL after 5 seconds. It waits until each process has exited, and fails the release.
 If a process outlives SIGKILL, the step fails and names the group.
 
+If the stop comes while the action waits for the connection or the lock, the session ends at once and the script does not start.
+If the script exits but leaves a process running, the action stops that process and the step fails.
+
 A failed script stops the release before the promotion.
 The product owns its migration files, its journal checks and the connection settings of its migration script.
 
