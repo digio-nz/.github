@@ -258,7 +258,7 @@ describe("revoke", () => {
 describe("1Password CLI", () => {
   it("gives op the writer token and no other credential, and the template on stdin", () => {
     const dir = mkdtempSync(join(tmpdir(), "share-link-"));
-    writeFileSync(join(dir, "op"), '#!/bin/sh\nenv | sort\necho "args=$*"\necho "stdin=$(cat)"\n');
+    writeFileSync(join(dir, "op"), '#!/bin/sh\nenv | sort\necho "args=$*"\n[ -p /dev/stdin ] && echo "stdin-kind=fifo"\necho "stdin=$(cat)"\n');
     chmodSync(join(dir, "op"), 0o755);
     const op = opCli("writer-token", { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, VERCEL_TOKEN: "vercel-token", OP_SERVICE_ACCOUNT_TOKEN: "preview-reader" });
     const { status, stdout } = op(["item", "create", "-"], "template");
@@ -266,7 +266,24 @@ describe("1Password CLI", () => {
     assert.match(stdout, /^OP_SERVICE_ACCOUNT_TOKEN=writer-token$/m);
     assert.match(stdout, /^args=item create -$/m);
     assert.match(stdout, /^stdin=template$/m);
+    assert.match(stdout, /^stdin-kind=fifo$/m);
     assert.doesNotMatch(stdout, /vercel-token|preview-reader/);
+  });
+
+  it("round-trips a template through a pipe, keeps op's exit code, and calls op directly with no input", () => {
+    const dir = mkdtempSync(join(tmpdir(), "share-link-"));
+    writeFileSync(join(dir, "op"), '#!/bin/sh\n[ -p /dev/stdin ] && kind=fifo || kind=other\nbody="$(cat)"\necho "kind=$kind body=$body args=$*"\nexit ${OP_EXIT:-0}\n');
+    chmodSync(join(dir, "op"), 0o755);
+    const env = { PATH: `${dir}:/usr/bin:/bin`, HOME: dir };
+    const template = JSON.stringify({ title: "bench", category: "API_CREDENTIAL", fields: [{ id: "credential", type: "CONCEALED", value: "dummy" }] });
+    const piped = opCli("writer-token", env)(["item", "create", "-"], template);
+    assert.equal(piped.status, 0);
+    assert.equal(piped.stdout.trim(), `kind=fifo body=${template} args=item create -`);
+    assert.doesNotMatch(piped.stdout.split("args=")[1], /dummy/);
+    writeFileSync(join(dir, "op"), '#!/bin/sh\nexit 7\n');
+    assert.equal(opCli("writer-token", env)(["item", "create", "-"], template).status, 7);
+    writeFileSync(join(dir, "op"), '#!/bin/sh\n[ -p /dev/stdin ] && echo piped || echo direct\n');
+    assert.equal(opCli("writer-token", env)(["item", "list"]).stdout.trim(), "direct");
   });
 });
 
