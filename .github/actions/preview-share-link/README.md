@@ -62,6 +62,7 @@ If the Vercel API names no such deployment, `revoke` fails and the item stays. C
 `revoke` deletes the item only after the response no longer lists the link. If the revoke is not proved, the item stays, so that a rerun can revoke the link.
 
 The action prints no link, secret or token. In both modes, it masks the secret and the link in the job's log.
+When `op` fails, the error names its exit code and the first line of its error output. The action replaces the link, the secret and any `_vercel_share` value in that line before it prints it.
 No command argument holds the link: the action gives the item to `op` on stdin.
 `op` gets the writer token only. The Vercel token goes to the Vercel API only.
 
@@ -113,6 +114,7 @@ Give the workflow a `concurrency` group for each `link-item`, so that one mint a
 - A response with no link, two links or a link that outlives the `ttl` fails with the HTTP status.
 - A revoke that the response does not prove keeps the item.
 - No log line and no `op` argument holds the secret.
+- A failed vault write names the first line of `op`'s error, with the link and the secret withheld.
 
 It does not prove live behaviour. The live steps of phase 4 of #86 prove these:
 

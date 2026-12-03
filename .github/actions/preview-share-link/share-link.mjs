@@ -79,9 +79,17 @@ export function opCli(token, env = process.env) {
   };
 }
 
+/** The exit code and the first line of op's error output, with each given value and any share secret withheld. */
+export function opFailure(result, hidden = []) {
+  let line = `${result.stderr ?? ""}`.split("\n").map((l) => l.trim()).find(Boolean) ?? "no message";
+  for (const value of hidden) if (value) line = line.split(value).join("<withheld>");
+  line = line.replace(/_vercel_share=[^\s&"']*/g, "_vercel_share=<withheld>");
+  return `op exit ${result.status}: ${line.slice(0, 200)}`;
+}
+
 function opJson(op, args, what) {
   const result = op([...args, "--format", "json"]);
-  requireThat(result.status === 0, `1Password could not ${what} (op exit ${result.status}); output withheld`, 3);
+  requireThat(result.status === 0, `1Password could not ${what} (${opFailure(result)})`, 3);
   try {
     return JSON.parse(result.stdout);
   } catch {
@@ -197,15 +205,16 @@ export async function mint({ env, api, op, mask = githubMask(env), now = () => M
       { id: "expires-at", type: "STRING", label: "expires-at", value: expiresAt },
     ],
   };
-  let created;
+  let failure;
   try {
-    created = op(["item", "create", "--vault", config.vault, "--format", "json", "-"], JSON.stringify(item)).status;
+    const result = op(["item", "create", "--vault", config.vault, "--format", "json", "-"], JSON.stringify(item));
+    if (result.status !== 0) failure = opFailure(result, [link, secret]);
   } catch (error) {
-    created = error.message;
+    failure = error.message;
   }
-  if (created !== 0)
+  if (failure !== undefined)
     throw new ReleaseError(
-      `1Password could not write ${config.item} to ${config.vault} (${typeof created === "number" ? `op exit ${created}` : created}); ${await revokeOrSay(api, config, secret, "the link")}`,
+      `1Password could not write ${config.item} to ${config.vault} (${failure}); ${await revokeOrSay(api, config, secret, "the link")}`,
       3,
     );
   log(`ok   share link of ${config.deploymentId} (${deployment.url}) is in ${config.vault}/${config.item} until ${expiresAt}`);
@@ -230,7 +239,7 @@ export async function revoke({ env, api, op, mask = githubMask(env), now = () =>
   const expired = Date.parse(field("expires-at") ?? "") / 1000 + CLOCK_SLACK_S < now();
   if (!expired) await revokeAtVercel(api, config, secret);
   const deleted = op(["item", "delete", items[0].id, "--vault", config.vault]);
-  requireThat(deleted.status === 0, `${expired ? "the link has expired" : "the link is revoked"}, but 1Password could not delete ${config.vault}/${config.item} (op exit ${deleted.status})`, 3);
+  requireThat(deleted.status === 0, `${expired ? "the link has expired" : "the link is revoked"}, but 1Password could not delete ${config.vault}/${config.item} (${opFailure(deleted, [secret])})`, 3);
   log(`ok   share link of ${config.deploymentId} is ${expired ? "expired, so no Vercel call was made," : "revoked"} and ${config.vault}/${config.item} is deleted`);
 }
 

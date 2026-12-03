@@ -167,6 +167,21 @@ describe("mint", () => {
     await assert.rejects(refused.run, (error) => /HTTP 403/.test(error.message) && !/may have made a link/.test(error.message));
   });
 
+  it("names op's reason for a failed write, with the link and the secret withheld", async () => {
+    const vault = fakeVault();
+    const op = (args, input) => {
+      if (args[1] !== "create") return vault.op(args, input);
+      return { status: 1, stdout: "", stderr: `[ERROR] 2026/12/03 validation failed for ${LINK} (${SECRET})\nsecond line` };
+    };
+    const { run } = await runMint({}, { vault: { op, calls: vault.calls } });
+    await assert.rejects(run, (error) => {
+      assert.match(error.message, /could not write bench to full-preview-links \(op exit 1: \[ERROR\] 2026\/12\/03 validation failed for <withheld> \(<withheld>\)\)/);
+      assert.ok(!error.message.includes(SECRET));
+      assert.ok(!error.message.includes("second line"));
+      return true;
+    });
+  });
+
   it("revokes the new link when the vault write fails or op cannot start", async () => {
     const broken = fakeVault();
     const op = (args, input) => {
