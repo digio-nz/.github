@@ -66,10 +66,14 @@ async function readDeployment(api, config, outcome) {
   return data;
 }
 
-/** A runner of the 1Password CLI as the link vault's writer. It gives `op` no other credential. */
+/**
+ * A runner of the 1Password CLI as the link vault's writer. It gives `op` no other credential.
+ * `op` reads a template on stdin only from a pipe, and Node gives a child a socket, so input goes through `cat`.
+ */
 export function opCli(token, env = process.env) {
   return (args, input) => {
-    const result = spawnSync("op", args, {
+    const [command, argv] = input === undefined ? ["op", args] : ["bash", ["-o", "pipefail", "-c", 'cat | "$@"', "op-pipe", "op", ...args]];
+    const result = spawnSync(command, argv, {
       input,
       encoding: "utf8",
       env: { PATH: env.PATH, HOME: env.HOME, OP_SERVICE_ACCOUNT_TOKEN: token },

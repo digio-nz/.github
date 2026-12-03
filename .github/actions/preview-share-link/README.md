@@ -63,7 +63,8 @@ If the Vercel API names no such deployment, `revoke` fails and the item stays. C
 
 The action prints no link, secret or token. In both modes, it masks the secret and the link in the job's log.
 When `op` fails, the error names its exit code and the first line of its error output. The action replaces the link, the secret and any `_vercel_share` value in that line before it prints it.
-No command argument holds the link: the action gives the item to `op` on stdin.
+No command argument holds the link: the action gives the item to `op` on stdin, through a pipe.
+`op` reads a template on stdin only from a pipe. Node gives a child a socket, so the action passes the item through `cat`, and the self-test checks that `op` gets a pipe.
 `op` gets the writer token only. The Vercel token goes to the Vercel API only.
 
 ## The item
