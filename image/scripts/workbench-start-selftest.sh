@@ -27,6 +27,8 @@ printf '#!/usr/bin/env bash\necho "humanlayer-daemon.sh $*" >> "$CALLS"\n' \
   > "$TEST_DIR/devcontainer/humanlayer-daemon.sh"
 printf '#!/usr/bin/env bash\necho "codex-plugins.sh" >> "$CALLS"\n[ -z "${FAIL_codex_plugins:-}" ] || { echo "FAIL: codex-plugins: fixture" >&2; exit 1; }\n' \
   > "$TEST_DIR/devcontainer/codex-plugins.sh"
+printf '#!/usr/bin/env bash\necho "agy-plugins.sh" >> "$CALLS"\n[ -z "${FAIL_agy_plugins:-}" ] || { echo "FAIL: agy-plugins: fixture" >&2; exit 1; }\n' \
+  > "$TEST_DIR/devcontainer/agy-plugins.sh"
 
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/skills-template/skills/fixture-skill/scripts" \
   "$TEST_DIR/skills-template/skills/session-close/scripts" "$TEST_DIR/skills-template/scripts"
@@ -447,6 +449,11 @@ if HOME="$home" FAIL_codex_plugins=1 bash "$TEST_DIR/devcontainer/post-start.sh"
   fail "post-start exited 0 when Codex did not get the plugins"
 fi
 grep -Fxq 'FAIL: codex-plugins: fixture' "$TEST_DIR/out" || fail "post-start did not print the fault of codex-plugins.sh: $(cat "$TEST_DIR/out")"
+grep -Fxq agy-plugins.sh "$CALLS" || fail "post-start did not run agy-plugins.sh"
+if HOME="$home" FAIL_agy_plugins=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
+  fail "post-start exited 0 when Antigravity did not get the plugins"
+fi
+grep -Fxq 'FAIL: agy-plugins: fixture' "$TEST_DIR/out" || fail "post-start did not print the fault of agy-plugins.sh: $(cat "$TEST_DIR/out")"
 
 : > "$CALLS"
 start_with_workspaces() { # <home> <workspaces>

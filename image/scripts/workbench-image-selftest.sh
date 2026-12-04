@@ -539,6 +539,38 @@ out="$(BAD_SUM=1 t3_apply "$tmp/t3-bad")"; code=$?
 [ "$code" = 1 ] && grep -q "t3: $t3_asset does not match the release's SHA256SUMS" <<<"$out" && [ ! -e "$tmp/t3-bad/bin/t3" ] \
   && pass "install_t3 refuses an archive that SHA256SUMS does not list, and installs nothing" || fail "t3 bad checksum: exit $code $out"
 
+# install_agy checks the archive against the digest that the GitHub API gives for the asset.
+case "$(uname -s)" in Darwin) agy_os=mac ;; *) agy_os=linux ;; esac
+case "$(uname -m)" in x86_64 | amd64) agy_arch=x64 ;; *) agy_arch=arm64 ;; esac
+agy_asset="agy_cli_${agy_os}_${agy_arch}.tar.gz"
+mkdir -p "$tmp/agy-bin" "$tmp/agy-dl"
+printf '#!/bin/sh\necho 1.3.0\n' > "$tmp/agy-dl/antigravity"
+chmod +x "$tmp/agy-dl/antigravity"
+tar -czf "$tmp/agy-dl/$agy_asset" -C "$tmp/agy-dl" antigravity
+agy_sum="$({ sha256sum "$tmp/agy-dl/$agy_asset" 2>/dev/null || shasum -a 256 "$tmp/agy-dl/$agy_asset"; } | cut -d' ' -f1)"
+cat > "$tmp/agy-bin/curl" <<SH
+#!/bin/bash
+out=""; effective=""; while [ \$# -gt 1 ]; do [ "\$1" = -o ] && out="\$2"; [ "\$1" = -w ] && effective=1; shift; done
+case "\$1" in
+  https://github.com/google-antigravity/antigravity-cli/releases/latest) [ -n "\$effective" ] && printf 'https://github.com/google-antigravity/antigravity-cli/releases/tag/1.3.0' ;;
+  https://github.com/google-antigravity/antigravity-cli/releases/download/1.3.0/$agy_asset) cp "$tmp/agy-dl/$agy_asset" "\$out" ;;
+  https://api.github.com/repos/google-antigravity/antigravity-cli/releases/tags/1.3.0)
+    printf '{"assets":[{"name":"$agy_asset","digest":"sha256:%s"}]}' "\${BAD_SUM:+0000}\${BAD_SUM:-$agy_sum}" > "\$out" ;;
+  *) exit 22 ;;
+esac
+SH
+chmod +x "$tmp/agy-bin/curl"
+printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\tscope\nagy\tagy\tgh-release\tgoogle-antigravity/antigravity-cli\tlatest\t--version\tall\n' > "$tmp/fx/agy.tsv"
+agy_apply() { PATH="$tmp/agy-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/agy.tsv" apply --prefix "$1" --sources gh-release 2>&1; }
+out="$(agy_apply "$tmp/agy-prefix")"; code=$?
+[ "$code" = 0 ] && grep -qx 'installed agy 1.3.0' <<<"$out" && [ "$("$tmp/agy-prefix/bin/agy" --version)" = 1.3.0 ] \
+  && pass "install_agy installs the release binary as agy" || fail "agy install: exit $code $out"
+out="$(agy_apply "$tmp/agy-prefix")"; code=$?
+[ "$code" = 0 ] && grep -qx 'agy current 1.3.0' <<<"$out" && pass "install_agy keeps a current binary" || fail "agy current: exit $code $out"
+out="$(BAD_SUM=1 agy_apply "$tmp/agy-bad")"; code=$?
+[ "$code" = 1 ] && grep -q "agy: $agy_asset does not match the digest that GitHub gives for it" <<<"$out" && [ ! -e "$tmp/agy-bad/bin/agy" ] \
+  && pass "install_agy refuses an archive that does not match its digest, and installs nothing" || fail "agy bad digest: exit $code $out"
+
 # version-lt and latest-release: the version helpers, as verbs.
 bash "$TOOLS" version-lt 1.9.2 1.10.0 && ! bash "$TOOLS" version-lt 1.10.0 1.9.2 && ! bash "$TOOLS" version-lt 1.2.3 1.2.3 \
   && bash "$TOOLS" version-lt 1.2.3-rc1 1.2.4 && pass "version-lt compares each dotted number" || fail "version-lt"
@@ -818,7 +850,7 @@ bash "$CLI" layers >/dev/null 2>&1; [ $? = 2 ] && pass "layers without --tag exi
 
 # --- the start scripts ---------------------------------------------------------------------------------------------------
 
-for t in nix-setup-selftest.sh machine-id-selftest.sh codex-plugins-selftest.sh tailnet-start-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
+for t in nix-setup-selftest.sh machine-id-selftest.sh codex-plugins-selftest.sh agy-plugins-selftest.sh tailnet-start-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
   out="$(bash "$DIR/$t" 2>&1)" && pass "$t" || fail "$t: $out"
 done
 

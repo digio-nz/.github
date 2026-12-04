@@ -672,6 +672,35 @@ install_uv() {
   fi
 }
 
+# The Antigravity release has no checksum file, so the check is the digest that GitHub records for the asset.
+# Its tags have no v.
+install_agy() {
+  local version="$1" repo="$2" tag have os arch asset tmp want got
+  have="$("$PREFIX/bin/agy" --version 2>/dev/null | version_in)"
+  if ! tag="$(want_tag agy "$version" "$repo")"; then [ -n "$have" ] && { echo "agy kept $have"; return 0; }; return 3; fi
+  tag="${tag#v}"
+  if [ -n "$have" ] && ! ver_lt "$have" "$tag"; then echo "agy current $have"; return 0; fi
+  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=mac ;; *) echo "agy: no release for $(uname -s)" >&2; return 1 ;; esac
+  case "$(uname -m)" in x86_64 | amd64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "agy: no release for $(uname -m)" >&2; return 1 ;; esac
+  asset="agy_cli_${os}_${arch}.tar.gz"
+  tmp="$(mktemp -d)"
+  if ! curl -fsSL -o "$tmp/$asset" "https://github.com/$repo/releases/download/$tag/$asset" \
+    || ! curl -fsSL -o "$tmp/release.json" "https://api.github.com/repos/$repo/releases/tags/$tag"; then
+    rm -rf "$tmp"; echo "agy: cannot download $tag" >&2; [ -n "$have" ] && return 1; return 3
+  fi
+  want="$(jq -r --arg a "$asset" '.assets[] | select(.name == $a) | .digest // empty' "$tmp/release.json" 2>/dev/null)"
+  got="sha256:$(sha256_of "$tmp/$asset")"
+  if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    rm -rf "$tmp"; echo "agy: $asset does not match the digest that GitHub gives for it" >&2; return 1
+  fi
+  mkdir -p "$PREFIX/bin"
+  if tar -xzf "$tmp/$asset" -C "$tmp" antigravity && cp "$tmp/antigravity" "$PREFIX/bin/agy" && chmod 0755 "$PREFIX/bin/agy"; then
+    rm -rf "$tmp"; echo "installed agy $tag${have:+ (was $have)}"
+  else
+    rm -rf "$tmp"; echo "install failed: agy" >&2; return 1
+  fi
+}
+
 install_grok() {
   local version="$1" base="$2" have want os arch tmp got
   have="$("$PREFIX/bin/grok" --version </dev/null 2>/dev/null | version_in)"

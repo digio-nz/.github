@@ -202,5 +202,6 @@ if [ "$briefs_ready" -eq 1 ]; then
 fi
 
 bash "$SCRIPT_DIR/codex-plugins.sh" || failed=1
+bash "$SCRIPT_DIR/agy-plugins.sh" || failed=1
 
 exit "$failed"

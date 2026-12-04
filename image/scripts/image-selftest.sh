@@ -128,6 +128,7 @@ done
 
 # The plugin step that post-start.sh runs, with the Codex and the pins of the image, in a home with no plugin.
 bash "$DIR/codex-plugins.sh" || fail "Codex in the image does not get the plugins that Claude Code has"
+bash "$DIR/agy-plugins.sh" || fail "Antigravity in the image does not get the plugins that Claude Code has"
 
 bash "$DIR/session-export-sweep-selftest.sh"
 bash "$DIR/humanlayer-daemon-selftest.sh"
