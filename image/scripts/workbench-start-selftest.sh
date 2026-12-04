@@ -32,7 +32,7 @@ printf '#!/usr/bin/env bash\necho "agy-plugins.sh" >> "$CALLS"\n[ -z "${FAIL_agy
 
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/skills-template/skills/fixture-skill/scripts" \
   "$TEST_DIR/skills-template/skills/session-close/scripts" "$TEST_DIR/skills-template/scripts"
-for tool in node pnpm gh npm; do
+for tool in node pnpm gh npm agy; do
   printf '#!/usr/bin/env bash\n[ "${1:-}" = auth ] && exit 1\necho stub-%s\n' "$tool" > "$TEST_DIR/bin/$tool"
   chmod +x "$TEST_DIR/bin/$tool"
 done
@@ -450,6 +450,12 @@ if HOME="$home" FAIL_codex_plugins=1 bash "$TEST_DIR/devcontainer/post-start.sh"
 fi
 grep -Fxq 'FAIL: codex-plugins: fixture' "$TEST_DIR/out" || fail "post-start did not print the fault of codex-plugins.sh: $(cat "$TEST_DIR/out")"
 grep -Fxq agy-plugins.sh "$CALLS" || fail "post-start did not run agy-plugins.sh"
+mv "$TEST_DIR/bin/agy" "$TEST_DIR/agy.off"
+: > "$CALLS"
+HOME="$home" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || true
+! grep -Fxq agy-plugins.sh "$CALLS" || fail "post-start ran agy-plugins.sh in an image with no agy"
+grep -Fxq 'agy: this image has no agy, so Antigravity gets no plugin' "$TEST_DIR/out" || fail "post-start did not say that the image has no agy: $(cat "$TEST_DIR/out")"
+mv "$TEST_DIR/agy.off" "$TEST_DIR/bin/agy"
 if HOME="$home" FAIL_agy_plugins=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
   fail "post-start exited 0 when Antigravity did not get the plugins"
 fi

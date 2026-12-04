@@ -18,11 +18,13 @@ for plugin in $plugins; do
   { repo="$(source_of repo)" && ref="$(source_of ref)"; } || fail "$settings names no repo and no commit for the plugin $plugin"
   [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || fail "$settings pins the plugin $plugin at '$ref', which is not a full commit"
 
+  # A clone appears at its pin only when it is complete, so a run that stops halfway leaves no clone to trust.
   clone="$cache/$marketplace/$ref"
-  if [ ! -d "$clone/.git" ]; then
-    rm -rf "$clone"
-    out="$(git init -q "$clone" 2>&1 && git -C "$clone" fetch -q --depth 1 "https://github.com/$repo.git" "$ref" 2>&1 \
-      && git -C "$clone" checkout -q FETCH_HEAD 2>&1)" || { rm -rf "$clone"; fail "cannot clone $repo at $ref: $(last "$out")"; }
+  if [ ! -d "$clone" ]; then
+    mkdir -p "$cache/$marketplace" && tmp="$(mktemp -d "$cache/$marketplace/.clone.XXXXXX")" || fail "cannot write $cache"
+    out="$(git init -q "$tmp" 2>&1 && git -C "$tmp" fetch -q --depth 1 "https://github.com/$repo.git" "$ref" 2>&1 \
+      && git -C "$tmp" checkout -q FETCH_HEAD 2>&1)" || { rm -rf "$tmp"; fail "cannot clone $repo at $ref: $(last "$out")"; }
+    mv "$tmp" "$clone" || fail "cannot move the clone of $repo into $clone"
   fi
   find "$cache/$marketplace" -mindepth 1 -maxdepth 1 ! -name "$ref" -exec rm -rf {} +
   path="$(jq -er --arg n "$name" '.plugins[] | select(.name == $n) | .source | strings' "$clone/.claude-plugin/marketplace.json" 2>/dev/null)" \

@@ -64,10 +64,15 @@ out="$(run)" || fail "a home at another pin: $out"
 
 out="$(OFFLINE=1 run)" || fail "a home at the pin, with no network: $out"
 
+# A run that stopped halfway leaves a temporary clone, never a clone at the pin.
+mkdir -p "$clones/.clone.left/.git"
+out="$(run)" || fail "a home with a clone that a run left halfway: $out"
+[ "$(ls -A "$clones")" = "$pin" ] || fail "the clone that a run left halfway stayed: $(ls -A "$clones")"
+
 rm -rf "$clones"
 if out="$(OFFLINE=1 run)"; then fail "a home with no clone and no network passed: $out"; fi
 case "$out" in "FAIL: agy-plugins: cannot clone example/kits at $pin: "*) ;; *) fail "no network: the script said: $out" ;; esac
-[ ! -e "$clones/$pin" ] || fail "a failed clone left a folder"
+[ -z "$(ls -A "$clones")" ] || fail "a failed clone left a folder: $(ls -A "$clones")"
 
 if out="$(SKILLS='[]' run)"; then fail "a plugin that agy lists with no skill passed: $out"; fi
 [ "$out" = "FAIL: agy-plugins: the plugin kit is installed at $pin, and agy lists it with no skill or turned off" ] \

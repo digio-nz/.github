@@ -684,9 +684,12 @@ install_agy() {
   case "$(uname -m)" in x86_64 | amd64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "agy: no release for $(uname -m)" >&2; return 1 ;; esac
   asset="agy_cli_${os}_${arch}.tar.gz"
   tmp="$(mktemp -d)"
-  if ! curl -fsSL -o "$tmp/$asset" "https://github.com/$repo/releases/download/$tag/$asset" \
-    || ! curl -fsSL -o "$tmp/release.json" "https://api.github.com/repos/$repo/releases/tags/$tag"; then
+  if ! curl -fsSL -o "$tmp/$asset" "https://github.com/$repo/releases/download/$tag/$asset"; then
     rm -rf "$tmp"; echo "agy: cannot download $tag" >&2; [ -n "$have" ] && return 1; return 3
+  fi
+  if ! curl -fsSL -o "$tmp/release.json" "https://api.github.com/repos/$repo/releases/tags/$tag"; then
+    rm -rf "$tmp"; echo "agy: cannot read the digest of $tag from the GitHub API, which allows 60 calls an hour with no token" >&2
+    [ -n "$have" ] && return 1; return 3
   fi
   want="$(jq -r --arg a "$asset" '.assets[] | select(.name == $a) | .digest // empty' "$tmp/release.json" 2>/dev/null)"
   got="sha256:$(sha256_of "$tmp/$asset")"

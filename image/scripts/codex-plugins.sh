@@ -18,7 +18,9 @@ for plugin in $plugins; do
 
   add() { codex plugin marketplace add "$repo" --ref "$ref" 2>&1; }
   # Codex refuses a new commit for a marketplace that it has, so a home with another pin loses the marketplace first.
+  # Any other fault keeps the marketplace that the home has.
   if ! out="$(add)"; then
+    grep -Fq 'already added from a different source' <<<"$out" || fail "cannot add the marketplace $repo at $ref: $out"
     codex plugin marketplace remove "$marketplace" >/dev/null 2>&1
     out="$(add)" || fail "cannot add the marketplace $repo at $ref: $out"
   fi
