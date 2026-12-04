@@ -38,8 +38,11 @@ nix-setup.sh || fail "nix-setup.sh did not set up /nix for $(id -un)"
 
 [ -r /etc/claude-code/managed-settings.json ] \
   || fail "$(id -un) cannot read /etc/claude-code/managed-settings.json, so Claude Code gets no managed settings"
-jq -e '.enabledPlugins["egm@egm"] == true and (.extraKnownMarketplaces.egm.source.ref | length == 40)' /etc/claude-code/managed-settings.json >/dev/null \
-  || fail "the managed settings of Claude Code do not turn on the egm plugin at a pinned commit"
+for plugin in egm@egm pstack@cursor-plugins; do
+  jq -e --arg p "$plugin" '.enabledPlugins[$p] == true and (.extraKnownMarketplaces[$p | sub(".*@"; "")].source.ref | length == 40)' \
+    /etc/claude-code/managed-settings.json >/dev/null \
+    || fail "the managed settings of Claude Code do not turn on the plugin $plugin at a pinned commit"
+done
 
 hook="$(jq -r '.hooks.PostToolUse[0].hooks[0].command' /etc/claude-code/managed-settings.json)"
 [ -x "$hook" ] || fail "the managed settings of Claude Code name the lint hook $hook, and it is not a program in the image"
@@ -123,8 +126,8 @@ for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
   done
 done
 
-# The plugin step that post-start.sh runs, with the Codex and the pin of the image, in a home with no plugin.
-bash "$DIR/codex-egm.sh" || fail "Codex in the image does not get the egm plugin that Claude Code has"
+# The plugin step that post-start.sh runs, with the Codex and the pins of the image, in a home with no plugin.
+bash "$DIR/codex-plugins.sh" || fail "Codex in the image does not get the plugins that Claude Code has"
 
 bash "$DIR/session-export-sweep-selftest.sh"
 bash "$DIR/humanlayer-daemon-selftest.sh"

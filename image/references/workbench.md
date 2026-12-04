@@ -132,12 +132,16 @@ It writes its log to `${XDG_STATE_HOME:-$HOME/.local/state}/digio-workbench/sess
 `DIGIO_SKILLS_ROOT` selects an installed clone other than `~/.digio/skills`.
 
 Claude Code reads its managed settings from `/etc/claude-code/managed-settings.json` in the image.
-The file turns on the Elephant Goldfish Model plugin at a pinned commit, and a person cannot turn it off in a session.
-`assets/image/claude-managed-settings.json` is its source, with the same pin as each machine has from digio-nz/digio-machines.
+The file turns on two plugins, each at a pinned commit, and a person cannot turn one off in a session:
+
+- The [Elephant Goldfish Model](https://github.com/google/elephant-goldfish-model), the design method of the factory.
+- [pstack](https://github.com/cursor/plugins/tree/main/pstack), the engineering workflow and principle skills of Lauren Tan.
+
+`assets/image/claude-managed-settings.json` is its source, with the same pins as each machine has from digio-nz/digio-machines.
 
 Codex has no setting that installs a plugin.
-At each start, `post-start.sh` runs `scripts/codex-egm.sh`, which installs the same plugin for Codex in the home, at the pin of that file.
-The script then reads what a new Codex session gives the model, and the start fails when the skill `egm:egm-review` is not in it.
+At each start, `post-start.sh` runs `scripts/codex-plugins.sh`, which installs each plugin of that file for Codex in the home, at its pin.
+The script then reads what a new Codex session gives the model, and the start fails when a plugin has no skill in it.
 
 The same file gives Claude Code one hook, `scripts/lint-hook.sh`.
 Codex gets the same hook from `/etc/codex/requirements.toml`, as a managed hook that needs no trust from a person.
