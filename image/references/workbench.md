@@ -143,6 +143,10 @@ Codex has no setting that installs a plugin.
 At each start, `post-start.sh` runs `scripts/codex-plugins.sh`, which installs each plugin of that file for Codex in the home, at its pin.
 The script then reads what a new Codex session gives the model, and the start fails when a plugin has no skill in it.
 
+Antigravity (`agy`) also has no setting that installs a plugin, and it installs one only from a folder or an unpinned URL.
+At each start, `scripts/agy-plugins.sh` keeps a clone of each marketplace of that file at its pin, in `~/.cache/digio/agent-plugins`, and installs the folder that the marketplace names for each plugin.
+The start fails when `agy plugin list` does not show a plugin as on, with skills.
+
 The same file gives Claude Code one hook, `scripts/lint-hook.sh`.
 Codex gets the same hook from `/etc/codex/requirements.toml`, as a managed hook that needs no trust from a person.
 After an agent edits a file, the hook checks it against the project's rules.

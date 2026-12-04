@@ -56,6 +56,12 @@ out="$(run)" || fail "a home at another pin: $out"
 [ "$(cat "$HOMES/egm")" = "$pin" ] || fail "a home at another pin kept its commit"
 grep -Fxq 'codex plugin marketplace remove egm' "$CALLS" || fail "a home at another pin kept its marketplace: $(cat "$CALLS")"
 
+echo "$other" > "$HOMES/egm"
+if out="$(OFFLINE=1 run)"; then fail "a move to another pin with no network passed: $out"; fi
+[ "$(cat "$HOMES/egm")" = "$other" ] || fail "a fault other than a source conflict removed the marketplace that the home had"
+! grep -Fq 'marketplace remove' "$CALLS" || fail "a fault other than a source conflict ran a remove: $(cat "$CALLS")"
+echo "$pin" > "$HOMES/egm"
+
 rm "$HOMES/kits"
 if out="$(OFFLINE=1 run)"; then fail "a home with no kit marketplace and no network passed: $out"; fi
 case "$out" in "FAIL: codex-plugins: cannot add the marketplace example/kits at $other: "*) ;; *) fail "no network: the script said: $out" ;; esac

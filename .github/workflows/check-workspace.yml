@@ -94,3 +94,6 @@ jobs:
       - name: Check the Codex Plugin Install
         shell: bash
         run: bash image/scripts/codex-plugins-selftest.sh
+      - name: Check the Antigravity Plugin Install
+        shell: bash
+        run: bash image/scripts/agy-plugins-selftest.sh

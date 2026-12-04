@@ -202,5 +202,10 @@ if [ "$briefs_ready" -eq 1 ]; then
 fi
 
 bash "$SCRIPT_DIR/codex-plugins.sh" || failed=1
+if command -v agy >/dev/null; then
+  bash "$SCRIPT_DIR/agy-plugins.sh" || failed=1
+else
+  echo "agy: this image has no agy, so Antigravity gets no plugin"
+fi
 
 exit "$failed"

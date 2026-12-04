@@ -34,6 +34,7 @@ no-mistakes	no-mistakes	installer	https://raw.githubusercontent.com/kunchenguid/
 actionlint	actionlint	gh-release	rhysd/actionlint	latest	--version	all
 uv	uv	gh-release	astral-sh/uv	latest	--version	image
 t3	t3	gh-release	pingdotgg/t3code	latest	--version	image
+agy	agy	gh-release	google-antigravity/antigravity-cli	latest	--version	all
 gh	gh	feature	ghcr.io/devcontainers/features/github-cli:1	latest	--version	image
 sshd	sshd	feature	ghcr.io/devcontainers/features/sshd:1	latest	-V	image
 docker	docker	feature	ghcr.io/devcontainers/features/docker-outside-of-docker:1	latest	--version	image
