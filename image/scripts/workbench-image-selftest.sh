@@ -237,37 +237,28 @@ out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" check 2>&1
 out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" check --scope all 2>&1)"
 ! grep -q '^quiet' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = 'tools: 2 present, 1 missing, 0 failed' ] && pass "check --scope all checks the all rows only" || fail "check scope: $out"
 grep -v ghost "$tmp/fx/check.tsv" > "$tmp/fx/present.tsv"
-# Stub lookups for apply and check: each command prints TOOL_VERSION and rejects a probe other than the one in its row;
-# dpkg-query and apt-cache give an installed package and a candidate that differ only in the Debian revision.
+# Stub lookups for apply: each command prints TOOL_VERSION and rejects a probe other than the one in its row; dpkg-query
+# and apt-cache give an installed package and a candidate that differ only in the Debian revision. Upstream Moby and
+# Tailscale releases are newer than the feature channels, so a lookup of the wrong channel fails a test.
 mkdir -p "$tmp/latest-bin"
-mkdir -p "$tmp/apt-lists"
-printf 'fixture\n' > "$tmp/apt-lists/Packages"
 cat > "$tmp/latest-bin/tool-version" <<'SH'
 #!/bin/sh
 name="$(basename "$0")"
 case "$name:$1" in
-  ffmpeg:-version | tmux:-V | unzip:-v | sshd:-V | *:--version) ;;
+  sshd:-V | *:--version) ;;
   *) exit 9 ;;
 esac
-[ "${PROBE_FAIL:-}" != "$name" ] || exit 9
 echo "$name ${TOOL_VERSION:-1.2.3}"
 SH
-for c in apt-tool ffmpeg tmux unzip node-tool npm-tool op psql grok actionlint gh sshd docker tailscale; do
+for c in apt-tool gh sshd docker tailscale; do
   ln -s tool-version "$tmp/latest-bin/$c"
 done
-cat > "$tmp/latest-bin/npm" <<'SH'
-#!/bin/sh
-[ "$1" = view ] || exit 9
-[ "${FAIL_LOOKUP:-}" != npm ] || exit 1
-echo 1.3.0
-SH
 cat > "$tmp/latest-bin/apt-cache" <<'SH'
 #!/bin/sh
 [ "$1" = policy ] || exit 9
 package="$2"
 case "${FAIL_LOOKUP:-}:$package" in
-  apt:apt-pkg | op:1password-cli | postgresql:postgresql-18 | feature-sshd:openssh-server | feature-docker:moby-cli) candidate='(none)' ;;
-  nodesource:nodejs) candidate='(none)' ;;
+  apt:apt-pkg | feature-sshd:openssh-server | feature-docker:moby-cli) candidate='(none)' ;;
   *:docker-ce-cli) candidate="${DOCKER_CE_CANDIDATE:-(none)}" ;;
   *) candidate="${CANDIDATE_DEB_VERSION:-1:1.2.3-2}" ;;
 esac
@@ -287,13 +278,6 @@ cat > "$tmp/latest-bin/curl" <<'SH'
 #!/bin/bash
 url="${*: -1}"
 case "$url" in
-  https://nodejs.org/dist/index.json)
-    [ "${FAIL_LOOKUP:-}" != nodesource ] || exit 22
-    echo '[{"version":"v1.3.0"}]'; exit 0 ;;
-  https://grok.example/cli/stable)
-    [ "${FAIL_LOOKUP:-}" != grok ] || exit 22
-    echo 1.3.0; exit 0 ;;
-  *rhysd/actionlint/releases/latest) key=gh-release; repo=rhysd/actionlint; tag=v1.3.0 ;;
   *cli/cli/releases/latest) key=feature-gh; repo=cli/cli; tag=v1.3.0 ;;
   'https://pkgs.tailscale.com/stable/?mode=json')
     [ "${FAIL_LOOKUP:-}" != feature-tailscale ] || exit 22
@@ -307,18 +291,12 @@ printf 'https://github.com/%s/releases/tag/%s' "$repo" "$tag"
 SH
 chmod +x "$tmp/latest-bin/"*
 ln -s "$(command -v dpkg)" "$tmp/latest-bin/dpkg"
-cat > "$tmp/fx/all-latest.tsv" <<EOF
+cat > "$tmp/fx/apt-only.tsv" <<EOF
 # tool${T}command${T}source${T}package${T}version${T}probe${T}scope
 apt-tool${T}apt-tool${T}apt${T}apt-pkg${T}latest${T}--version${T}all
-ffmpeg${T}ffmpeg${T}apt${T}ffmpeg-pkg${T}latest${T}-version${T}all
-tmux${T}tmux${T}apt${T}tmux-pkg${T}latest${T}-V${T}all
-unzip${T}unzip${T}apt${T}unzip-pkg${T}latest${T}-v${T}all
-node-tool${T}node-tool${T}nodesource${T}nodejs${T}latest${T}--version${T}all
-npm-tool${T}npm-tool${T}npm${T}npm-tool-pkg${T}latest${T}--version${T}all
-op${T}op${T}installer${T}1password-cli${T}latest${T}--version${T}all
-postgresql${T}psql${T}installer${T}postgresql-18${T}latest${T}--version${T}all
-grok${T}grok${T}installer${T}https://grok.example/cli${T}latest${T}--version${T}all
-actionlint${T}actionlint${T}gh-release${T}rhysd/actionlint${T}latest${T}--version${T}all
+EOF
+cat > "$tmp/fx/features.tsv" <<EOF
+# tool${T}command${T}source${T}package${T}version${T}probe${T}scope
 gh${T}gh${T}feature${T}ghcr.io/devcontainers/features/github-cli:latest${T}latest${T}--version${T}all
 sshd${T}sshd${T}feature${T}ghcr.io/devcontainers/features/sshd:latest${T}latest${T}-V${T}all
 docker${T}docker${T}feature${T}ghcr.io/devcontainers/features/docker-outside-of-docker:latest${T}latest${T}--version${T}all
@@ -560,9 +538,6 @@ out="$(PATH="$tmp/latest-bin:$PATH" bash "$TOOLS" latest-release moby/moby)"; co
 out="$(PATH="$tmp/latest-bin:$PATH" bash "$TOOLS" latest-release nobody/nothing)"; code=$?
 [ "$code" = 3 ] && [ -z "$out" ] && pass "latest-release exits 3 and prints nothing when the release cannot be read" || fail "latest-release unavailable: exit $code '$out'"
 
-head -n 1 "$tmp/fx/all-latest.tsv" > "$tmp/fx/apt-only.tsv"
-sed -n '2p' "$tmp/fx/all-latest.tsv" >> "$tmp/fx/apt-only.tsv"
-
 # apply --sources apt as root, with stub apt-get and id: it refreshes the indexes, then installs each missing row and
 # upgrades each present row whose candidate is newer.
 mkdir -p "$tmp/apt-root-bin"
@@ -579,8 +554,7 @@ case "$*" in
 esac
 SH
 chmod +x "$tmp/apt-root-bin/"*
-head -n 1 "$tmp/fx/all-latest.tsv" > "$tmp/fx/apt-apply.tsv"
-sed -n '2p' "$tmp/fx/all-latest.tsv" >> "$tmp/fx/apt-apply.tsv"
+cp "$tmp/fx/apt-only.tsv" "$tmp/fx/apt-apply.tsv"
 printf 'ghost%sghost-command-not-here%sapt%sghost-pkg%slatest%s--version%sall\n' "$T" "$T" "$T" "$T" "$T" "$T" >> "$tmp/fx/apt-apply.tsv"
 apt_apply() {
   rm -f "$tmp/apt-get.log"; mkdir -p "$tmp/apply-lists"; printf 'fixture\n' > "$tmp/apply-lists/Packages"
@@ -632,8 +606,6 @@ out="$(apt_record INSTALLED_DEB_VERSION=1:1.2.3-10 CANDIDATE_DEB_VERSION=1:1.2.3
 
 # apply --sources feature, as root: the devcontainer CLI installed each feature, and apply compares it with the newest
 # release of its channel before it records it.
-head -n 1 "$tmp/fx/all-latest.tsv" > "$tmp/fx/features.tsv"
-awk -F'\t' '$3 == "feature"' "$tmp/fx/all-latest.tsv" >> "$tmp/fx/features.tsv"
 feature_apply() { # <list> [VAR=value...]
   local list="$1"; shift
   rm -f "$tmp/apt-get.log" "$tmp/features.rec"; mkdir -p "$tmp/apply-lists"; printf 'fixture\n' > "$tmp/apply-lists/Packages"

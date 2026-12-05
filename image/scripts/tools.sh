@@ -106,14 +106,10 @@ npm_command_version() {
     process.stdout.write(pkg.version);
   ' "$(command -v "$1")" "$2" 2>/dev/null
 }
-apt_lists_present() {
-  local lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}"
-  [ -d "$lists" ] && find "$lists" -maxdepth 1 -type f -name '*Packages*' -print -quit 2>/dev/null | grep -q .
-}
 # The candidate version in the configured APT repository.
 apt_latest() {
-  local candidate
-  apt_lists_present || return 3
+  local candidate lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}"
+  { [ -d "$lists" ] && find "$lists" -maxdepth 1 -type f -name '*Packages*' -print -quit 2>/dev/null | grep -q .; } || return 3
   candidate="$(apt-cache policy "$1" 2>/dev/null | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | sed -n '1p')"
   [ -n "$candidate" ] && [ "$candidate" != "(none)" ] || return 3
   printf '%s' "$candidate"
