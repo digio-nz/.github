@@ -1,4 +1,4 @@
-# The tailcat release of the image and of each machine: digio-nz/digio-machines base/pkgs/tailcat.nix reads this file.
+# The tailcat release of the image. digio-nz/digio-machines base/pkgs/tailcat.nix gives each machine the same release.
 # A row is a key and a value, split by a tab: the version, then the sha256 of the release archive for each Linux architecture.
 version	0.8.0
 amd64	46a243659c28249f42702ecad4af136a388d5c8f7a77a7eaaa77f98495d5ba61
