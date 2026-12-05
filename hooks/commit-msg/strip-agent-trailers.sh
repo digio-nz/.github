@@ -5,9 +5,10 @@
 # house process (briefs/AGENTS.md: never add your agent name as co-author), and
 # a brief cannot beat a harness commit template, so the fix sits where the
 # commit is minted. hooks/run.sh runs it for the commit-msg trigger (through
-# hooks/shims/commit-msg) in every clone that uses Michelin's hooks, then chains
-# to the repo's own .git/hooks and .githooks hook. Michelin owns it; dotfiles
-# installs this runner rather than keeping a copy.
+# hooks/shims/commit-msg) in every clone that uses these hooks, then chains
+# to the repo's own .git/hooks and .githooks hook. digio-nz/.github owns it.
+# The workbench image bakes it, and digio-machines installs it from a pinned
+# commit of digio-nz/.github.
 # strip-agent-trailers-selftest.sh beside it covers it.
 #
 # Strips, any case:

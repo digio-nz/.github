@@ -90,10 +90,10 @@ git config --global worktree.useRelativePaths true || { echo "FAIL: git: cannot 
 
 bash "$SCRIPT_DIR/git-hooks.sh" || failed=1
 
-SKILLS_DIR="$HOME/.digio/michelin"
+MICHELIN_DIR="$HOME/.digio/michelin"
 # The installed skills: setup owns this clone. ~/devs/digio-skills is a working clone, and a branch there must change no agent.
 SKILL_REPO="${DIGIO_SKILLS_ROOT:-$HOME/.digio/skills}"
-export DIGIO_MICHELIN_ROOT="$SKILLS_DIR" DIGIO_SKILLS_ROOT="$SKILL_REPO"
+export DIGIO_SKILLS_ROOT="$SKILL_REPO"
 content_checkout_ready() {
   local name="$1" checkout="$2" branch status reason
   if ! branch="$(git -C "$checkout" branch --show-current)"; then
@@ -115,11 +115,11 @@ content_checkout_ready() {
 
 brief_drift() {
   local behind
-  behind="$(git -C "$SKILLS_DIR" rev-list --count HEAD..origin/main 2>/dev/null)"
+  behind="$(git -C "$MICHELIN_DIR" rev-list --count HEAD..origin/main 2>/dev/null)"
   case "$behind" in
     0) ;;
-    '') echo "WARN: briefs: cannot compare $SKILLS_DIR with origin/main" >&2 ;;
-    *) echo "WARN: briefs: $SKILLS_DIR is $behind commits behind origin/main" >&2 ;;
+    '') echo "WARN: briefs: cannot compare $MICHELIN_DIR with origin/main" >&2 ;;
+    *) echo "WARN: briefs: $MICHELIN_DIR is $behind commits behind origin/main" >&2 ;;
   esac
 }
 # workbench-start.sh gives this script each credential in its environment. It leaves a line here when 1Password did not answer.
@@ -140,16 +140,16 @@ if [ -d "$HOME/.digio" ]; then
 fi
 
 briefs_ready=0
-if [ -e "$SKILLS_DIR/.git" ]; then
-  if content_checkout_ready digio-michelin "$SKILLS_DIR"; then
+if [ -e "$MICHELIN_DIR/.git" ]; then
+  if content_checkout_ready digio-michelin "$MICHELIN_DIR"; then
     briefs_ready=1
-    git -C "$SKILLS_DIR" pull -q --ff-only origin main || { echo "FAIL: digio-michelin refresh failed; the start uses the existing checkout" >&2; failed=1; }
+    git -C "$MICHELIN_DIR" pull -q --ff-only origin main || { echo "FAIL: digio-michelin refresh failed; the start uses the existing checkout" >&2; failed=1; }
     brief_drift
   else
     failed=1
   fi
 else
-  echo "FAIL: install-briefs: $SKILLS_DIR is missing; rerun post-create.sh" >&2
+  echo "FAIL: install-briefs: $MICHELIN_DIR is missing; rerun post-create.sh" >&2
   failed=1
 fi
 
@@ -198,7 +198,7 @@ if [ "$skills_ready" -eq 1 ]; then
 fi
 
 if [ "$briefs_ready" -eq 1 ]; then
-  bash "$SKILLS_DIR/scripts/install-briefs.sh" apply --quiet || failed=1
+  bash "$MICHELIN_DIR/scripts/install-briefs.sh" apply --quiet || failed=1
 fi
 
 bash "$SCRIPT_DIR/codex-plugins.sh" || failed=1

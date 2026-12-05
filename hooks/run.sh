@@ -21,9 +21,9 @@ if [ "$trigger" = pre-push ]; then
   guard="$dir/pre-push/secret-guard.sh"
   if [ ! -r "$guard" ]; then
     echo "BLOCKED: $guard not found or unreadable; credential-shaped additions cannot be checked" >&2
-    michelin="$(dirname "$dir")"
-    quoted="$(printf '%s' "$michelin" | sed "s/'/'\\\\''/g")"
-    if [ -e "$michelin/.git" ]; then
+    root="$(dirname "$dir")"
+    quoted="$(printf '%s' "$root" | sed "s/'/'\\\\''/g")"
+    if [ -e "$root/.git" ]; then
       printf "fix: git -C '%s' pull --ff-only && git -C '%s' restore --source=HEAD -- hooks/pre-push/secret-guard.sh\n" \
         "$quoted" "$quoted" >&2
     else

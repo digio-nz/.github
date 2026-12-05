@@ -317,17 +317,6 @@ commit_head "move loose SQL into drizzle/"
 run 1 "migrations: a file moved into drizzle/ is new and needs a timestamp" -- migrations "$loose_base" "$head"
 reset_to_base
 
-reset_to_base
-mkdir -p sample/assets/fixture/drizzle
-printf 'CREATE TABLE sample (id int);\n' > sample/assets/fixture/drizzle/0001_init.sql
-commit_head "SQL fixture"
-fixture_base="$head"
-git rm -q sample/assets/fixture/drizzle/0001_init.sql
-commit_head "move the SQL fixture"
-GITHUB_REPOSITORY=digio-nz/digio-michelin run 0 "migrations: factory SQL fixtures are not applied records" -- migrations "$fixture_base" "$head"
-GITHUB_REPOSITORY=example/product run 1 "migrations: a product cannot claim the factory fixture exception" -- migrations "$fixture_base" "$head"
-reset_to_base
-
 # ── no-secret ────────────────────────────────────────────────────────
 # Assemble the URI at runtime so this file does not hold a credential-shaped string.
 pw='abcdefghij'
@@ -713,9 +702,9 @@ fi
 actions=()
 while IFS= read -r -d '' file; do actions+=("$file"); done < <(find "$here/.." -name action.yml -print0)
 if out="$(python3 -I "$here/action-defaults.py" "${actions[@]}" 2>&1)"; then
-  echo "ok   action-defaults: no michelin action input reads vars or secrets"; pass=$((pass + 1))
+  echo "ok   action-defaults: no action input reads vars or secrets"; pass=$((pass + 1))
 else
-  echo "FAIL action-defaults: no michelin action input reads vars or secrets"; fail=$((fail + 1))
+  echo "FAIL action-defaults: no action input reads vars or secrets"; fail=$((fail + 1))
   printf '%s\n' "$out" | awk '{ print "       " $0 }'
 fi
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # host.sh: the commands that differ between macOS (BSD userland) and Linux (GNU coreutils), in one place.
-# Source it from a script: . "<michelin root>/lib/host.sh". Each function knows the host and runs the right form.
+# Source it from a script: . "<repo root>/lib/host.sh". Each function knows the host and runs the right form.
 #
 #   host_os                               darwin or linux
 #   host_mtime <file>                     the file's modification time, in epoch seconds

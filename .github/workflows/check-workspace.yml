@@ -64,8 +64,6 @@ jobs:
           node-version: "*"
       - name: Check Image Scripts
         shell: bash
-        env:
-          DIGIO_MICHELIN_ROOT: ${{ github.workspace }}
         run: bash image/scripts/workbench-image.sh test
       - name: Check the Git Hooks
         shell: bash

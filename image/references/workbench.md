@@ -4,7 +4,8 @@ From the workbench image code: where the workbench runs, where a repo goes, and 
 
 The workbench is the dev container that runs the workbench image, and it is the same machine wherever it runs.
 The image is `ghcr.io/digio-nz/workbench`, published for amd64 and arm64.
-GitHub Codespaces, VS Code, Cursor, T3 Code and the devcontainer CLI all read the same `.devcontainer/devcontainer.json` at the digio-michelin root.
+GitHub Codespaces, VS Code, Cursor, T3 Code and the devcontainer CLI all read the same `.devcontainer/devcontainer.json` at the root of digio-nz/.github.
+The image build reads `image/assets/image/devcontainer.json`.
 
 ## Where it runs
 
@@ -62,11 +63,11 @@ That runtime setting is not an npm version pin.
 
 The dev container standard runs two scripts, in its `postCreateCommand` and `postStartCommand` slots.
 A Codespace on digio-nz/.github runs them from its own checkout.
-digio-michelin's devcontainer config and the image's `CMD` run them from a digio-nz/.github checkout at `~/.digio/github`, which each start pulls.
+The image's `CMD` runs them from a digio-nz/.github checkout at `~/.digio/github`, which each start pulls.
 
 - The dev container runs `scripts/post-create.sh` once after it creates the container.
   It clones digio-michelin to `~/.digio/michelin` if missing and runs `git-hooks.sh`.
-  It sets up npm auth with `npm-auth.sh` and `node-auth-token.sh`, the same scripts a physical machine runs.
+  It sets up npm auth with `npm-auth.sh` and `node-auth-token.sh`.
   Where `DIGIO_HISTORY_DATABASE_URL` is unset, it writes `DATABASE_URL` to `~/devs/digio-history/.env.local` from `op://workbench/DIGIO_HISTORY_DATABASE_URL/credential`, once, if that file is missing. It prints a `WARN:` line when `op` cannot read the value.
 - A workbench with the file `~/.config/digio/op-workbench` has a 1Password service account. `workbench-start.sh` runs itself once more inside `op run` with `/opt/digio/workbench-op.env`, a file of names and references. The start scripts, T3 and each agent then have each value in their environment, and no value is in a file. `op run` hides a value that a process prints whole. When 3 tries of 45 seconds each fail, T3 starts with no values, and `post-start.sh` ends with a `FAIL: workbench:` line. A shell that T3 did not start reads `GH_TOKEN` and the packages token from the vault through `node-auth-token.sh`. A Codespace has no such file and keeps its own sign-in.
 - `scripts/post-start.sh` runs next, and at each start after that.
@@ -109,9 +110,7 @@ A recreate keeps the repos, the logins, `~/.digio/github` and `~/.digio/michelin
 So a change to the start-up scripts, to the briefs in digio-michelin or to digio-skills reaches a workbench at its next start, with no rebuild.
 
 The image holds this repository's `hooks/` at `/opt/digio/michelin-hooks`, and its system gitconfig sets `core.hooksPath` to their shims, so each `git push` runs secret-guard.
-The digio-michelin clone supplies the briefs, not the hooks.
-`git-hooks.sh` removes a global `core.hooksPath` in `~/.digio/michelin`, which a home from an older image holds and which overrides the image's.
-It fails the create or the start when no pre-push hook is in effect, and its message names the path.
+`git-hooks.sh` fails the create or the start when no pre-push hook is in effect, and its message names the path.
 
 At each start, `post-start.sh` calls `lib/skill-links.sh` of digio-skills for Claude Code and for Codex, with the preset `factory`.
 The script links the skills of the preset into `~/.claude/skills` and `~/.codex/skills` with `skills-manager-cli`.
@@ -166,19 +165,15 @@ ESLint holds the standard rules of the language and the framework.
 | Kind | Path | Why |
 | --- | --- | --- |
 | A repo you edit | `~/devs/<repo>`, which is `/workspaces/devs/<repo>` | A rebuild keeps it, and the path matches the machines. |
-| The Codespace's own repo, digio-michelin | `/workspaces/digio-michelin`, linked as `~/devs/digio-michelin` | Codespaces clones it there, and VS Code opens it. |
+| The Codespace's own repo, digio-nz/.github | `/workspaces/.github`, linked as `~/devs/.github` | Codespaces clones it there, and VS Code opens it. |
 | The factory's runtime copy of digio-michelin | `~/.digio/michelin` | Create clones it if missing. Start checks the branch and working tree before pulling. |
 | The installed skills | `~/.digio/skills`, in the home | Start clones or pulls it, then links the skills of the `factory` preset from it. Do not edit it. |
 | The working clone of digio-skills | `~/devs/digio-skills` | A repo you edit. No start-up script reads it. |
 
 Do not edit the runtime copy.
-To change digio-michelin, work in `/workspaces/digio-michelin` on a branch, and open a PR.
+To change digio-michelin, clone it to `~/devs/digio-michelin`, work on a branch, and open a PR.
 A worker sandbox has no `/workspaces`, so it uses the same `$HOME/.digio/michelin`.
-`DIGIO_MICHELIN_ROOT` names the runtime copy for every script.
-
-The image's set-up scripts and the sandbox bootstrap set it to `~/.digio/michelin`.
-Nothing sets it on a fleet machine, so each script uses its own default.
-There, digio-nz/digio-machines keeps the clone at `~/.digio/michelin`.
+The sandbox scripts of digio-skills read the path of the runtime copy from `DIGIO_MICHELIN_ROOT`.
 
 ## Codespaces facts
 
@@ -212,5 +207,5 @@ CPU-heavy work runs inside the container at near native speed.
 
 ## Product repos
 
-No product repo gets a `.devcontainer/`. A person works on a product repo in a Codespace from digio-michelin.
+No product repo gets a `.devcontainer/`. A person works on a product repo in a Codespace from digio-nz/.github.
 An app that deploys as a container keeps its own runtime Dockerfile, which describes the deployable rather than the environment.

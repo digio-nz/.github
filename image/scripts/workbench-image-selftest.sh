@@ -5,8 +5,8 @@ set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
 CLI="$DIR/workbench-image.sh"
 TOOLS="$DIR/tools.sh"
-MICHELIN="$(cd "$DIR/../.." && pwd -P)"
-export DIGIO_MICHELIN_ROOT="$MICHELIN" DIGIO_SKILLS_ROOT="${DIGIO_SKILLS_ROOT:-$HOME/.digio/skills}"
+ROOT="$(cd "$DIR/../.." && pwd -P)"
+export DIGIO_SKILLS_ROOT="${DIGIO_SKILLS_ROOT:-$HOME/.digio/skills}"
 # The physical path: on macOS mktemp gives /var/..., a link to /private/var/..., and the tools resolve links.
 tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
 export DIGIO_SANDBOX_TEAM=team-x DIGIO_SANDBOX_PROJECT=proj-y
@@ -21,24 +21,24 @@ bash "$CLI" >/dev/null 2>&1; [ $? = 2 ] && pass "no verb exits 2" || fail "no ve
 bash "$CLI" nope >/dev/null 2>&1; [ $? = 2 ] && pass "unknown verb exits 2" || fail "unknown verb"
 bash "$CLI" vcr-push --tag x --dry-run >/dev/null 2>&1; [ $? = 2 ] && pass "vcr-push is gone: the workflow pushes to VCR" || fail "vcr-push still a verb"
 out="$(bash "$CLI" build --dry-run)"
-grep -q "would run: npx --yes @devcontainers/cli build --workspace-folder $MICHELIN --config $MICHELIN/image/assets/image/devcontainer.json --image-name ghcr.io/digio-nz/workbench:latest --platform linux/amd64$" <<<"$out" \
+grep -q "would run: npx --yes @devcontainers/cli build --workspace-folder $ROOT --config $ROOT/image/assets/image/devcontainer.json --image-name ghcr.io/digio-nz/workbench:latest --platform linux/amd64$" <<<"$out" \
   && pass "build --dry-run builds image/assets/image/devcontainer.json in this repo" || fail "build dry-run: $out"
 out="$(bash "$CLI" build --tag 20261009 --platform linux/arm64 --push --dry-run)"; grep -q 'workbench:20261009 --platform linux/arm64 --push$' <<<"$out" && pass "build honours tag, platform and push" || fail "build flags: $out"
 bash "$CLI" build --bogus >/dev/null 2>&1; [ $? = 2 ] && pass "an unknown flag exits 2" || fail "unknown flag"
-out="$(bash "$CLI" publish --platform linux/amd64 --type trial --dry-run)"; grep -q -- 'gh workflow run build-image.yml --repo digio-nz/.github --ref main -f platforms=linux/amd64 -f type=trial$' <<<"$out" && pass "publish runs michelin's workflow with the platform and type" || fail "publish inputs: $out"
+out="$(bash "$CLI" publish --platform linux/amd64 --type trial --dry-run)"; grep -q -- 'gh workflow run build-image.yml --repo digio-nz/.github --ref main -f platforms=linux/amd64 -f type=trial$' <<<"$out" && pass "publish runs the Build image workflow with the platform and type" || fail "publish inputs: $out"
 [ "$(bash "$CLI" publish --type weekly --dry-run >/dev/null 2>&1; echo $?)" = 2 ] && pass "publish refuses a type other than release or trial" || fail "publish bad type"
 [ "$(bash "$CLI" publish --platform linux/arm64 --dry-run >/dev/null 2>&1; echo $?)" = 2 ] && pass "publish refuses a run with no linux/amd64 build: the publish job copies that build to VCR" || fail "publish arm64 only"
 out="$(bash "$CLI" publish --ref fm/x --dry-run 2>&1)"; grep -q 'is a trial; only main moves latest' <<<"$out" && pass "publish says a release from a branch other than main is a trial" || fail "publish branch: $out"
 # Each step that touches latest, the move and the wait, runs only for a non-trial build of main.
-latest_steps="$(awk '/- name: .*latest/ { name = $0; getline; print name " :: " $0 }' "$MICHELIN/.github/workflows/build-image.yml")"
+latest_steps="$(awk '/- name: .*latest/ { name = $0; getline; print name " :: " $0 }' "$ROOT/.github/workflows/build-image.yml")"
 if [ "$(grep -c . <<<"$latest_steps")" = 2 ] && ! grep -v "if: env.TYPE != 'trial' && github.ref == 'refs/heads/main'" <<<"$latest_steps" | grep -q . \
-  && grep -q 'TYPE=trial' "$MICHELIN/.github/workflows/build-image.yml"; then pass "the workflow moves latest only from main"; else fail "latest from a branch: $latest_steps"; fi
+  && grep -q 'TYPE=trial' "$ROOT/.github/workflows/build-image.yml"; then pass "the workflow moves latest only from main"; else fail "latest from a branch: $latest_steps"; fi
 # The Vercel OIDC policy trusts main only, with a custom audience: each vcr-action step names it, and only main publishes.
-wf="$MICHELIN/.github/workflows/build-image.yml"
+wf="$ROOT/.github/workflows/build-image.yml"
 uses="$(grep -c 'uses: vercel/vcr-action/' "$wf")"; aud="$(grep -c 'audience: https://github.com/digio-nz$' "$wf")"
 if [ "$uses" -ge 3 ] && [ "$uses" = "$aud" ] && awk '/^  publish:/ { p = 1 } p && /^    if: github.ref == .refs\/heads\/main.$/ { f = 1 } END { exit !f }' "$wf"; then
   pass "each vcr-action step names the OIDC audience, and only a run of main publishes"; else fail "OIDC policy: $uses vcr-action steps, $aud audiences, or a publish job not limited to main"; fi
-grep -q 'cancel-in-progress: false' "$MICHELIN/.github/workflows/build-image.yml" && pass "a run never cancels another between the two latest moves" || fail "cancel-in-progress"
+grep -q 'cancel-in-progress: false' "$ROOT/.github/workflows/build-image.yml" && pass "a run never cancels another between the two latest moves" || fail "cancel-in-progress"
 out="$(bash "$CLI" publish --dry-run)"; grep -q -- '-f platforms=linux/amd64,linux/arm64 -f type=release$' <<<"$out" && pass "publish defaults to both architectures and a release" || fail "publish defaults: $out"
 
 # --- tools.sh lint ---------------------------------------------------------------------------------------------------
@@ -46,26 +46,26 @@ out="$(bash "$CLI" publish --dry-run)"; grep -q -- '-f platforms=linux/amd64,lin
 rows="$(awk 'NF && $1 !~ /^#/ {n++} END {print n+0}' "$DIR/../references/tools.tsv")"
 out="$(bash "$TOOLS" lint 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -q "^lint: ok, $rows rows$" <<<"$out" && pass "tools.sh lint passes the real list, Dockerfile and devcontainer.json" || fail "real lint: exit $code $out"
-dockerfile="$MICHELIN/image/assets/image/Dockerfile"
+dockerfile="$ROOT/image/assets/image/Dockerfile"
 ! grep -qE 'npm install -g|corepack|curl[^|]*install' "$dockerfile" && pass "the Dockerfile has no npm install -g, no corepack and no installer curl" || fail "the Dockerfile installs a tool itself"
-grep -q '"TOOLS_REFRESH": "${localEnv:TOOLS_REFRESH}"' "$MICHELIN/image/assets/image/devcontainer.json" \
-  && grep -q 'TOOLS_REFRESH: \${{ steps.tag.outputs.version }}' "$MICHELIN/.github/workflows/build-image.yml" \
+grep -q '"TOOLS_REFRESH": "${localEnv:TOOLS_REFRESH}"' "$ROOT/image/assets/image/devcontainer.json" \
+  && grep -q 'TOOLS_REFRESH: \${{ steps.tag.outputs.version }}' "$ROOT/.github/workflows/build-image.yml" \
   && grep -q '^ARG TOOLS_REFRESH$' "$dockerfile" \
   && pass "each workflow image build invalidates the cached tool layers with its version" || fail "the tool-layer cache key is absent"
 # Each tool layer and the tools-record feature write the record with the build's id, and the build checks it.
 applies="$(grep -c 'tools\.sh apply' "$dockerfile")"
 record_args='--record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"'
-feature_dir="$MICHELIN/image/assets/image/tools-record"
+feature_dir="$ROOT/image/assets/image/tools-record"
 [ "$applies" -gt 0 ] && [ "$(grep -cF -- "$record_args" "$dockerfile")" = "$applies" ] \
-  && grep -qF '"./tools-record": { "build": "${localEnv:TOOLS_REFRESH}" }' "$MICHELIN/image/assets/image/devcontainer.json" \
+  && grep -qF '"./tools-record": { "build": "${localEnv:TOOLS_REFRESH}" }' "$ROOT/image/assets/image/devcontainer.json" \
   && grep -qF -- 'apply --prefix /usr/local --sources feature --record /opt/digio/tools/installed.tsv --build "$BUILD"' "$feature_dir/install.sh" \
-  && grep -qF 'runCmd: TOOLS_REFRESH="${{ steps.tag.outputs.version }}"' "$MICHELIN/.github/workflows/build-image.yml" \
+  && grep -qF 'runCmd: TOOLS_REFRESH="${{ steps.tag.outputs.version }}"' "$ROOT/.github/workflows/build-image.yml" \
   && grep -qF -- '--record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"' "$DIR/image-selftest.sh" \
   && pass "each tool layer and the tools-record feature record the build, and the build checks the image against it" \
   || fail "a tool layer, the tools-record feature or the build check does not use the record of the build"
 # A feature that installs after tools-record has no row in the record, so tools-record installs after each feature.
 after="$(jq -r '.installsAfter[]' "$feature_dir/devcontainer-feature.json" | sort)"
-features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$MICHELIN/image/assets/image/devcontainer.json" | sed 's/^"//; s/"[[:space:]]*:$//; s/:[^:/]*$//' | sort)"
+features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$ROOT/image/assets/image/devcontainer.json" | sed 's/^"//; s/"[[:space:]]*:$//; s/:[^:/]*$//' | sort)"
 [ -n "$features" ] && [ "$after" = "$features" ] \
   && pass "the tools-record feature installs after each feature of devcontainer.json" || fail "installsAfter: '$after', features: '$features'"
 [ "$(grep -cE '^ +(amd64|arm64)\) asset=skills-manager-cli-Linux-(x64|arm64) sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
@@ -82,11 +82,11 @@ features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$MICHELIN/image
   && [ "$(grep -A1 -x 'USER ${USERNAME}' "$dockerfile" | tail -n 1)" = 'RUN nix-setup.sh' ] \
   && pass "the image installs nix as its user from a release with a pinned checksum for each architecture" \
   || fail "the nix install has no pinned checksum for each architecture, or the user does not install it"
-grep -q 'cp -a hooks image/.build/michelin-hooks' "$MICHELIN/.github/workflows/build-image.yml" \
-  && grep -q '^COPY .build/michelin-hooks/ /opt/digio/michelin-hooks/$' "$dockerfile" \
+grep -q 'cp -a hooks image/.build/hooks' "$ROOT/.github/workflows/build-image.yml" \
+  && grep -q '^COPY .build/hooks/ /opt/digio/michelin-hooks/$' "$dockerfile" \
   && grep -q 'git config --system core.hooksPath /opt/digio/michelin-hooks/shims' "$dockerfile" \
-  && grep -q 'cp -a "$MICHELIN/hooks" "$hooks_dir"' "$CLI" \
-  && pass "the image bakes michelin's hooks and points the system hooksPath at their shims" \
+  && grep -q 'cp -a "$ROOT/hooks" "$hooks_dir"' "$CLI" \
+  && pass "the image bakes the hooks of this repo and points the system hooksPath at their shims" \
   || fail "the image does not bake the secret-guard hooks"
 
 # A fixture set that lint passes: one row for each source, a Dockerfile and a devcontainer.json.
@@ -816,10 +816,10 @@ fi
 image_prefix="$(sed -n 's|.*tools\.sh apply --prefix \([^ ]*\) --sources npm.*|\1|p' "$dockerfile")"
 npm_prefix="$tmp/image$image_prefix"
 npm_list="$tmp/fx/npm-axi.tsv"
-head -n 1 "$MICHELIN/image/references/tools.tsv" > "$npm_list"
-npm_axi="$(awk -F'\t' '$2 ~ /-axi$/ && $3 == "npm" { print $2 }' "$MICHELIN/image/references/tools.tsv")"
+head -n 1 "$ROOT/image/references/tools.tsv" > "$npm_list"
+npm_axi="$(awk -F'\t' '$2 ~ /-axi$/ && $3 == "npm" { print $2 }' "$ROOT/image/references/tools.tsv")"
 for t in $npm_axi; do
-  awk -F'\t' -v t="$t" '$2 == t && $3 == "npm"' "$MICHELIN/image/references/tools.tsv" | grep . >> "$npm_list" \
+  awk -F'\t' -v t="$t" '$2 == t && $3 == "npm"' "$ROOT/image/references/tools.tsv" | grep . >> "$npm_list" \
     || fail "npm axi tool $t has no npm row in tools.tsv"
 done
 PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$npm_list" apply --prefix "$npm_prefix" --sources npm >/dev/null 2>&1
