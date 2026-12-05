@@ -18,7 +18,7 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
-MICHELIN="$(cd "$DIR/../.." && pwd -P)"
+ROOT="$(cd "$DIR/../.." && pwd -P)"
 CONFIG="image/assets/image/devcontainer.json"
 TEAM="${DIGIO_SANDBOX_TEAM:-digbycampbells-projects}"
 PROJECT="${DIGIO_SANDBOX_PROJECT:-digio-sandbox}"
@@ -99,17 +99,17 @@ case "$cmd" in
   test) exec bash "$DIR/workbench-image-selftest.sh" ;;
   build)
     parse "$@"
-    [ -f "$MICHELIN/$CONFIG" ] || die "no $CONFIG under $MICHELIN"
+    [ -f "$ROOT/$CONFIG" ] || die "no $CONFIG under $ROOT"
     TOOLS_REFRESH="${TOOLS_REFRESH:-$(date -u +%s)}"; export TOOLS_REFRESH
-    args=(npx --yes @devcontainers/cli build --workspace-folder "$MICHELIN" --config "$MICHELIN/$CONFIG" --image-name "$GHCR:$tag" --platform "$platform")
+    args=(npx --yes @devcontainers/cli build --workspace-folder "$ROOT" --config "$ROOT/$CONFIG" --image-name "$GHCR:$tag" --platform "$platform")
     [ "$push" = 1 ] && args+=(--push)
     if [ "$dry" = 0 ]; then
-      hooks_dir="$MICHELIN/image/.build/michelin-hooks"
+      hooks_dir="$ROOT/image/.build/hooks"
       [ ! -e "$hooks_dir" ] || die "$hooks_dir already exists"
       mkdir -p "${hooks_dir%/*}"
       trap 'rm -rf "$hooks_dir"; rmdir "${hooks_dir%/*}" 2>/dev/null || true' EXIT
       # Bake the live hooks tree into the image (secret-guard + committed shims). Fail closed if the guard is missing.
-      cp -a "$MICHELIN/hooks" "$hooks_dir" || die "cannot stage hooks into $hooks_dir"
+      cp -a "$ROOT/hooks" "$hooks_dir" || die "cannot stage hooks into $hooks_dir"
       { [ -r "$hooks_dir/pre-push/secret-guard.sh" ] && [ -x "$hooks_dir/shims/pre-push" ]; } \
         || die "staged hooks lack secret-guard or pre-push shim"
     fi

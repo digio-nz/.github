@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the npmrc line and the fixtures hold ${NODE_AUTH_TOKEN} as text
 # post-create.sh writes the @digio-nz scope line and the variable name, not a token value, to ~/.npmrc (npm-auth.sh), and the shell profile
-# sets NODE_AUTH_TOKEN (node-auth-token.sh) from GITHUB_TOKEN in a Codespace, else GH_TOKEN, else gh auth token. The machines run the same two
-# scripts from their Michelin clone, so npm-auth.sh remove and the GH_TOKEN case are proved here too.
+# sets NODE_AUTH_TOKEN (node-auth-token.sh) from GITHUB_TOKEN in a Codespace, else GH_TOKEN, else gh auth token.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# The Codespace and desk container definition, at the michelin root.
+# The Codespace container definition, at the root of this repo.
 DEVCONTAINER="$DIR/../../.devcontainer/devcontainer.json"
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEST_DIR"' EXIT
@@ -28,7 +27,7 @@ check_home() {
   ! grep -rqF "$SENTINEL" "$home" || fail "a token value was written under $home"
 }
 
-# A Michelin clone with no scripts, so post-create.sh runs only its own steps; stub tools stand in for node, pnpm and gh.
+# Stub tools stand in for node, pnpm and gh.
 mkdir -p "$TEST_DIR/bin"
 for tool in node pnpm npm; do
   printf '#!/usr/bin/env bash\necho stub-%s\n' "$tool" > "$TEST_DIR/bin/$tool"
@@ -46,11 +45,10 @@ git config --file "$GIT_CONFIG_SYSTEM" core.hooksPath "$(cd "$DIR/../../hooks/sh
 
 run_post_create() {
   local home="$1"
+  # A briefs clone already in the home, so post-create.sh does not clone digio-michelin from GitHub.
   mkdir -p "$home/.digio/michelin"
   git -C "$home/.digio/michelin" init -q
-  mkdir -p "$home/.digio/skills"
-  git -C "$home/.digio/skills" init -q
-  HOME="$home" GIT_CONFIG_GLOBAL="$home/.gitconfig" DIGIO_SKILLS_ROOT="$home/.digio/skills" bash "$DIR/post-create.sh" > "$TEST_DIR/out" 2>&1 \
+  HOME="$home" GIT_CONFIG_GLOBAL="$home/.gitconfig" bash "$DIR/post-create.sh" > "$TEST_DIR/out" 2>&1 \
     || fail "post-create.sh failed: $(cat "$TEST_DIR/out")"
   # A global hooksPath overrides the image's baked hooks, so post-create.sh must leave none.
   [ -z "$(HOME="$home" GIT_CONFIG_GLOBAL="$home/.gitconfig" git config --global --get core.hooksPath || true)" ] \
@@ -135,15 +133,13 @@ ln -sf "$(command -v env)" "$TEST_DIR/nogh/env"
 got="$(env -i HOME="$TEST_DIR" PATH="$TEST_DIR/nogh" /bin/sh -c ". '$DIR/node-auth-token.sh'; [ -z \"\${NODE_AUTH_TOKEN+set}\" ] && echo unset")"
 [ "$got" = unset ] || fail "node-auth-token.sh left NODE_AUTH_TOKEN set with no token"
 
-# npm-auth.sh: apply adds a line to a file with no final newline without gluing; remove takes out only its two lines.
-rc="$TEST_DIR/machine-npmrc"
+# npm-auth.sh: apply adds a line to a file with no final newline without gluing.
+rc="$TEST_DIR/npmrc"
 printf 'save-exact=true' > "$rc"
 bash "$DIR/npm-auth.sh" apply --npmrc "$rc" > /dev/null || fail "npm-auth.sh apply failed"
 bash "$DIR/npm-auth.sh" apply --npmrc "$rc" > "$TEST_DIR/again" || fail "a second npm-auth.sh apply failed"
 grep -q '^appended' "$TEST_DIR/again" && fail "a second npm-auth.sh apply changed the file"
 [ "$(head -1 "$rc")" = save-exact=true ] && [ "$(( $(wc -l < "$rc") ))" -eq 3 ] || fail "npm-auth.sh apply glued or repeated a line: $(cat "$rc")"
-bash "$DIR/npm-auth.sh" remove --npmrc "$rc" > /dev/null || fail "npm-auth.sh remove failed"
-[ "$(cat "$rc")" = save-exact=true ] || fail "npm-auth.sh remove did not leave only the other lines: $(cat "$rc")"
 if bash "$DIR/npm-auth.sh" bogus 2>/dev/null; then fail "npm-auth.sh accepted a bad mode"; fi
 
 # A profile that is a symlink (a dotfiles checkout) is left alone.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# git-hooks.sh passes only when a pre-push hook is in effect, and removes a global core.hooksPath left in the
-# digio-michelin clone. Each case runs real git against a system and a global gitconfig in a temp folder.
+# git-hooks.sh passes only when a pre-push hook is in effect.
+# Each case runs real git against a system and a global gitconfig in a temp folder.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -51,20 +51,6 @@ check || fail "the baked system hooksPath did not pass: $(cat "$TEST_DIR/out")"
 [ -z "$(global)" ] || fail "git-hooks.sh wrote a global core.hooksPath: $(global)"
 guards_push baked || fail "a push with only the system hooksPath did not run secret-guard"
 
-# A home from an older image: the global path is in the Michelin clone, whose hooks are gone.
-new_home stale "$BAKED" "$TEST_DIR/home-stale/.digio/michelin/hooks/shims"
-check || fail "a stale global hooksPath failed the check; it must be removed: $(cat "$TEST_DIR/out")"
-[ -z "$(global)" ] || fail "the stale global core.hooksPath was kept: $(global)"
-grep -Fq "removed the global core.hooksPath '$TEST_DIR/home-stale/.digio/michelin/hooks/shims'" "$TEST_DIR/out" \
-  || fail "git-hooks.sh did not name the path it removed: $(cat "$TEST_DIR/out")"
-guards_push stale || fail "a push after the stale global hooksPath was removed did not run secret-guard"
-
-# The same home on an image with no baked hooks: the clone's hooks stay in effect, and the check fails.
-new_home stale-no-system "" "$TEST_DIR/home-stale-no-system/.digio/michelin/hooks/shims"
-if check; then fail "a global hooksPath in the Michelin clone passed with no system hooksPath"; fi
-grep -Fq "recreate the container from a current workbench image" "$TEST_DIR/out" || fail "the failure did not name the fix: $(cat "$TEST_DIR/out")"
-[ "$(global)" = "$HOME/.digio/michelin/hooks/shims" ] || fail "git-hooks.sh removed the only hooksPath: '$(global)'"
-
 new_home none
 if check; then fail "no core.hooksPath passed"; fi
 grep -Fq "core.hooksPath is 'unset' and has no pre-push hook; git push is not guarded" "$TEST_DIR/out" \
@@ -75,13 +61,15 @@ if check; then fail "a system hooksPath with no folder passed"; fi
 grep -Fq "core.hooksPath is '$TEST_DIR/gone/shims' and has no pre-push hook" "$TEST_DIR/out" \
   || fail "the failure did not name the missing folder: $(cat "$TEST_DIR/out")"
 
-# A global path outside the Michelin clone overrides the system one, so it is the one checked.
+# A global path overrides the system one, so it is the one checked.
 new_home other-global "$BAKED" "$TEST_DIR/gone/shims"
 if check; then fail "a global hooksPath with no pre-push hook passed because the system one has it"; fi
-[ "$(global)" = "$TEST_DIR/gone/shims" ] || fail "git-hooks.sh changed a global hooksPath outside the Michelin clone"
+grep -Fq "core.hooksPath is '$TEST_DIR/gone/shims' and has no pre-push hook" "$TEST_DIR/out" \
+  || fail "the failure did not name the global path: $(cat "$TEST_DIR/out")"
+[ "$(global)" = "$TEST_DIR/gone/shims" ] || fail "git-hooks.sh changed a global hooksPath with no pre-push hook"
 cp -a "$DIR/../../hooks" "$TEST_DIR/own"
 new_home own-global "$BAKED" "$TEST_DIR/own/shims"
-check || fail "a working global hooksPath outside the Michelin clone failed: $(cat "$TEST_DIR/out")"
+check || fail "a working global hooksPath failed: $(cat "$TEST_DIR/out")"
 [ "$(global)" = "$TEST_DIR/own/shims" ] || fail "git-hooks.sh changed a working global hooksPath"
 
-echo "git hooks self-test passed: the baked hooksPath guards a push, a stale global path in the Michelin clone is removed, and no pre-push hook fails loudly"
+echo "git hooks self-test passed: the baked hooksPath guards a push, and a hooksPath with no pre-push hook fails loudly"

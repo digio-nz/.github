@@ -33,12 +33,12 @@ push clean
 [ "$rc" = 0 ] && pass "a clean push through the clone's hooksPath finishes" || fail "clean push through install.sh: rc=$rc err=[$err]"
 printf '#!/bin/sh\necho own >> "%s/own.log"\n' "$tmp" > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
 push chained
-[ "$rc" = 0 ] && [ "$(cat "$tmp/own.log" 2>/dev/null)" = own ] && pass "the clone's own .git/hooks pre-push runs once after the michelin scripts" || fail "own hook: rc=$rc log=[$(cat "$tmp/own.log" 2>/dev/null)] err=[$err]"
+[ "$rc" = 0 ] && [ "$(cat "$tmp/own.log" 2>/dev/null)" = own ] && pass "the clone's own .git/hooks pre-push runs once after the hook scripts" || fail "own hook: rc=$rc log=[$(cat "$tmp/own.log" 2>/dev/null)] err=[$err]"
 rm -f .git/hooks/pre-push
 mkdir -p .githooks
 printf '#!/bin/sh\necho committed >> "%s/committed.log"\n' "$tmp" > .githooks/pre-push; chmod +x .githooks/pre-push
 push committed-hook
-[ "$rc" = 0 ] && [ "$(cat "$tmp/committed.log" 2>/dev/null)" = committed ] && pass "a committed .githooks/pre-push runs once after the michelin scripts" || fail "committed hook: rc=$rc log=[$(cat "$tmp/committed.log" 2>/dev/null)] err=[$err]"
+[ "$rc" = 0 ] && [ "$(cat "$tmp/committed.log" 2>/dev/null)" = committed ] && pass "a committed .githooks/pre-push runs once after the hook scripts" || fail "committed hook: rc=$rc log=[$(cat "$tmp/committed.log" 2>/dev/null)] err=[$err]"
 rm -rf .githooks
 push leaked "DATABASE_URL=postgres://app:${pw}@db/app"
 [ "$rc" = 1 ] && grep -q 'BLOCKED' <<<"$err" && pass "a credential is refused through the shim" || fail "credential: rc=$rc err=[$err]"
@@ -102,7 +102,7 @@ code=$?
 [ "$code" = 0 ] && pass "a system hooksPath (the workbench image) guards a push and install.sh --system --check sees it" || fail "system hooksPath: code $code"
 
 # Worker sandboxes pin core.hooksPath through GIT_CONFIG_* (digio-skills dispatch). That wins over the system and
-# global path, so the michelin shim does not also run: the worker's own hook calls the guard once.
+# global path, so the shim of this repo does not also run: the worker's own hook calls the guard once.
 mkdir -p "$tmp/worker-hooks"
 printf '#!/bin/sh\necho worker >> "%s/worker.log"\ncat >/dev/null\n' "$tmp" > "$tmp/worker-hooks/pre-push"; chmod +x "$tmp/worker-hooks/pre-push"
 git config --global core.hooksPath "$ROOT/hooks/shims"
@@ -110,7 +110,7 @@ git config --global core.hooksPath "$ROOT/hooks/shims"
   push worker-pin "DATABASE_URL=postgres://app:${pw}@db/app"; [ "$rc" = 0 ] || exit 21 )
 code=$?
 [ "$code" = 0 ] && [ "$(cat "$tmp/worker.log" 2>/dev/null)" = worker ] \
-  && pass "a GIT_CONFIG_* worker hooksPath replaces the michelin shim (no double run; the worker hook owns the guard)" \
+  && pass "a GIT_CONFIG_* worker hooksPath replaces the shim of this repo (no double run; the worker hook owns the guard)" \
   || fail "worker pin: code $code log=[$(cat "$tmp/worker.log" 2>/dev/null)]"
 git config --unset --global core.hooksPath
 

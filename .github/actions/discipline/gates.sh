@@ -231,10 +231,6 @@ PY
     note() { violations="$violations
   - $1"; }
     is_migration() {
-      # Michelin's SQL samples are test inputs, not applied database records.
-      case "${GITHUB_REPOSITORY:-}:$1" in
-        digio-nz/digio-michelin:*/assets/fixture/drizzle/*.sql) return 1 ;;
-      esac
       case "$1" in
         drizzle/*.sql|*/drizzle/*.sql) return 0 ;;
       esac

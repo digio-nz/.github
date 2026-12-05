@@ -6,14 +6,13 @@
 set -euo pipefail
 failed=0
 
-SKILLS_DIR="$HOME/.digio/michelin"
+MICHELIN_DIR="$HOME/.digio/michelin"
 # post-start.sh checks an existing checkout before pulling it.
-if [ ! -e "$SKILLS_DIR/.git" ]; then
+if [ ! -e "$MICHELIN_DIR/.git" ]; then
   # A failed clone fails this script, so the next start runs it again.
-  git clone -q https://github.com/digio-nz/digio-michelin.git "$SKILLS_DIR" \
+  git clone -q https://github.com/digio-nz/digio-michelin.git "$MICHELIN_DIR" \
     || { echo "FAIL: digio-michelin clone refused: grant the repository when the Codespace asks, or run gh auth refresh -s repo" >&2; failed=1; }
 fi
-export DIGIO_MICHELIN_ROOT="$SKILLS_DIR"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 bash "$SCRIPT_DIR/git-hooks.sh" || failed=1

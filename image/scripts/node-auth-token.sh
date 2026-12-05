@@ -8,8 +8,6 @@
 #   else a GH_TOKEN already in the environment (a Hermes job on a machine);
 #   else the gh login: gh auth token. gh runs without BASH_ENV, or a gh that is a bash script would source this file again.
 # The workbench copies this file to ~/.digio/node-auth-token.sh, which BASH_ENV and the shell profiles source (post-create.sh).
-# A machine sources it from its Michelin clone through dotfiles' shell/agent-env.sh, which skips it on a machine that builds
-# no Digio apps.
 if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
   if [ -n "${CODESPACES:-}" ]; then
     [ -z "${GITHUB_TOKEN:-}" ] || NODE_AUTH_TOKEN="$GITHUB_TOKEN"

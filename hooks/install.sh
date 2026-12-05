@@ -58,7 +58,7 @@ case "$scope" in
       exit 1
     fi
     # A repo pointing at its own committed .githooks is safe to take over: run.sh chains to
-    # .githooks/<trigger> after the michelin scripts, so the repo's hooks keep running.
+    # .githooks/<trigger> after the scripts of this folder, so the repo's hooks keep running.
     case "$current" in
       .githooks | .githooks/ | "$repo/.githooks" | "$(cd "$repo" && pwd -P)/.githooks")
         git -C "$repo" config --local core.hooksPath "$DIR/shims"
@@ -68,7 +68,7 @@ case "$scope" in
     esac
     # A repo that already opted into husky/lefthook (or another hooksPath) keeps it; print how to join.
     if [ -n "$current" ] && [ "$current" != "$DIR/shims" ]; then
-      echo "found:   $repo has core.hooksPath set to '$current' (not this michelin checkout)" >&2
+      echo "found:   $repo has core.hooksPath set to '$current' (not $DIR/shims)" >&2
       echo "         leave it, or clear it and re-run: git -C '$repo' config --unset core.hooksPath" >&2
       echo "         then: bash '$DIR/install.sh' '$repo'" >&2
       exit 1

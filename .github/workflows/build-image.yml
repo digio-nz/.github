@@ -114,10 +114,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p image/.build
-          rm -rf image/.build/michelin-hooks
-          cp -a hooks image/.build/michelin-hooks
-          test -r image/.build/michelin-hooks/pre-push/secret-guard.sh
-          test -x image/.build/michelin-hooks/shims/pre-push
+          rm -rf image/.build/hooks
+          cp -a hooks image/.build/hooks
+          test -r image/.build/hooks/pre-push/secret-guard.sh
+          test -x image/.build/hooks/shims/pre-push
       # A bad list fails before a build.
       - name: Lint the Tool List
         shell: bash
@@ -162,7 +162,7 @@ jobs:
           platform: ${{ inputs.platforms || 'linux/amd64,linux/arm64' }}
           push: always
           cacheFrom: ghcr.io/digio-nz/workbench:latest
-          runCmd: TOOLS_REFRESH="${{ steps.tag.outputs.version }}" DIGIO_SKILLS_ROOT="$PWD/.digio-skills" DIGIO_MICHELIN_ROOT="$PWD" bash image/scripts/image-selftest.sh
+          runCmd: TOOLS_REFRESH="${{ steps.tag.outputs.version }}" DIGIO_SKILLS_ROOT="$PWD/.digio-skills" bash image/scripts/image-selftest.sh
 
   publish:
     name: Publish

@@ -35,7 +35,7 @@ Each product uses the Playwright version that `versions.tsv` gives, so the image
 
 The devcontainer commands run `image/scripts/post-create.sh` and `image/scripts/post-start.sh`.
 Outside a Codespace on this repository, they run from a checkout of it at `~/.digio/github`, which each start pulls.
-They use Michelin at `~/.digio/michelin` (`DIGIO_MICHELIN_ROOT`) and the installed digio-skills clone at `~/.digio/skills`.
+They use Michelin at `~/.digio/michelin` and the installed digio-skills clone at `~/.digio/skills`.
 When a content checkout has local changes or is off `main`, `post-start.sh` logs its path and the reason.
 The script skips that checkout's pull and installers, continues the other start steps, and exits 1.
 The git hooks are the image's own copy of `hooks/`; `image/scripts/git-hooks.sh` fails a start when no pre-push hook is in effect.

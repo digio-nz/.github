@@ -87,11 +87,12 @@ RUN chmod 0755 /usr/local/bin/humanlayer-daemon.sh
 COPY assets/image/systemctl /usr/local/bin/systemctl
 RUN chmod 0755 /usr/local/bin/systemctl
 
-# Michelin git hooks: every push in the image runs secret-guard, then the repo's own hook.
-# Staged by workbench-image.sh / the Build image workflow into image/.build/michelin-hooks.
+# The git hooks of digio-nz/.github: every push in the image runs secret-guard, then the repo's own hook.
+# workbench-image.sh and the Build image workflow copy hooks/ into image/.build/hooks.
+# digio-skills worker-pipeline.ts names /opt/digio/michelin-hooks.
 # Worker sandboxes override core.hooksPath via GIT_CONFIG_* to digio-skills worker-hooks, which
 # call secret-guard themselves, so the two paths never both run on one push.
-COPY .build/michelin-hooks/ /opt/digio/michelin-hooks/
+COPY .build/hooks/ /opt/digio/michelin-hooks/
 RUN test -r /opt/digio/michelin-hooks/pre-push/secret-guard.sh \
  && chmod -R a+rX /opt/digio/michelin-hooks \
  && find /opt/digio/michelin-hooks -type f \( -name '*.sh' -o -path '*/shims/*' \) -exec chmod a+x {} + \

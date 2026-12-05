@@ -58,7 +58,6 @@ case "$*" in
   *" branch --show-current") echo main ;;
   *" rev-list --count HEAD..origin/main") echo "${GIT_BEHIND:-0}" ;;
   "config --system --type=path --get core.hooksPath") [ -n "$GIT_SYSTEM_HOOKS" ] || exit 1; echo "$GIT_SYSTEM_HOOKS" ;;
-  "config --global --type=path --get core.hooksPath") [ -n "${GIT_GLOBAL_HOOKS:-}" ] || exit 1; echo "$GIT_GLOBAL_HOOKS" ;;
 esac
 if [ "${1:-}" = clone ]; then
   target="${*: -1}"
@@ -122,7 +121,7 @@ chmod +x "$TEST_DIR/bin/nix-setup.sh"
 export PATH="$TEST_DIR/bin:$PATH" CALLS="$TEST_DIR/calls" CLONE_SOURCE="$TEST_DIR/skills-template"
 # A workbench shell inherits these from its own start.
 unset OP_SERVICE_ACCOUNT_TOKEN WORKBENCH_OP_ENV_LOADED
-unset DIGIO_SKILLS_ROOT CLAUDE_CONFIG_DIR CODESPACES CODESPACE_VSCODE_FOLDER DIGIO_HISTORY_DATABASE_URL DIGIO_HISTORY_ENV GIT_IDENTITY GIT_BEHIND GIT_GLOBAL_HOOKS
+unset DIGIO_SKILLS_ROOT CLAUDE_CONFIG_DIR CODESPACES CODESPACE_VSCODE_FOLDER DIGIO_HISTORY_DATABASE_URL DIGIO_HISTORY_ENV GIT_IDENTITY GIT_BEHIND
 # The image names its baked hooks in the system gitconfig; a case that wants none passes an empty value.
 export GIT_SYSTEM_HOOKS="$HOOKS/shims"
 # A Codespace or workbench running this test has a real /workspaces; a case that wants one passes its own.
@@ -146,7 +145,6 @@ HOME="$home" bash "$TEST_DIR/devcontainer/post-create.sh" > "$TEST_DIR/out" 2>&1
   || fail "post-create failed: $(cat "$TEST_DIR/out")"
 ! grep -Eq 'install-skills|install-briefs' "$CALLS" \
   || fail "post-create configured skills: $(cat "$CALLS")"
-# The Michelin clone in the fixture has no hooks folder: the image's system hooksPath is the one in effect.
 grep -Fxq "git config --system --type=path --get core.hooksPath" "$CALLS" \
   || fail "post-create did not check the system hooksPath: $(cat "$CALLS")"
 ! grep -Eq '^git config --global (--add |--replace-all )?core\.hooksPath ' "$CALLS" \
@@ -369,13 +367,6 @@ for clone in michelin skills; do
   done
 done
 
-# A home from an older image: each start removes the global hooksPath in the Michelin clone, and fails with no hook in effect.
-: > "$CALLS"
-home="$(fixture_home hooks-stale)"
-HOME="$home" GIT_GLOBAL_HOOKS="$home/.digio/michelin/hooks/shims" \
-  bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || fail "post-start failed on a stale global hooksPath: $(cat "$TEST_DIR/out")"
-grep -Fxq "git config --global --unset-all core.hooksPath" "$CALLS" \
-  || fail "post-start kept a global hooksPath in the Michelin clone: $(cat "$CALLS")"
 : > "$CALLS"
 home="$(fixture_home hooks-none)"
 if HOME="$home" GIT_SYSTEM_HOOKS='' \
@@ -492,10 +483,10 @@ start_with_workspaces "$home" "$ws" || fail "post-start failed to re-point an ol
 [ "$(readlink "$home/devs")" = "$ws/devs" ] || fail "post-start did not re-point ~/devs from the workspace root to its devs folder"
 
 : > "$CALLS"
-home="$(fixture_home devs-own)"; ws="$TEST_DIR/ws-own"; mkdir -p "$ws/digio-michelin"
-CODESPACES=true CODESPACE_VSCODE_FOLDER="$ws/digio-michelin" start_with_workspaces "$home" "$ws" \
+home="$(fixture_home devs-own)"; ws="$TEST_DIR/ws-own"; mkdir -p "$ws/example-repo"
+CODESPACES=true CODESPACE_VSCODE_FOLDER="$ws/example-repo" start_with_workspaces "$home" "$ws" \
   || fail "post-start failed in a Codespace: $(cat "$TEST_DIR/out")"
-[ "$(readlink "$ws/devs/digio-michelin")" = "$ws/digio-michelin" ] || fail "post-start did not link the codespace's own repo into devs"
+[ "$(readlink "$ws/devs/example-repo")" = "$ws/example-repo" ] || fail "post-start did not link the codespace's own repo into devs"
 grep -Fq 'git config --global url.https://github.com/.insteadOf git@github.com:' "$CALLS" \
   || fail "post-start did not route git@github.com: over HTTPS in a Codespace: $(cat "$CALLS")"
 
@@ -526,16 +517,16 @@ grep -Fq "links to $TEST_DIR/codex-other, not $ws/.home/codex" "$TEST_DIR/out" |
 
 # A rebuild keeps only the workspace disk: the second start, in an empty home, finds the repos and logins there.
 : > "$CALLS"
-home="$(fixture_home rebuild)"; ws="$TEST_DIR/ws-rebuild"; mkdir -p "$ws/digio-michelin" "$home/.codex"; echo login > "$home/.codex/auth.json"
-CODESPACES=true CODESPACE_VSCODE_FOLDER="$ws/digio-michelin" start_with_workspaces "$home" "$ws" \
+home="$(fixture_home rebuild)"; ws="$TEST_DIR/ws-rebuild"; mkdir -p "$ws/example-repo" "$home/.codex"; echo login > "$home/.codex/auth.json"
+CODESPACES=true CODESPACE_VSCODE_FOLDER="$ws/example-repo" start_with_workspaces "$home" "$ws" \
   || fail "post-start failed before the rebuild: $(cat "$TEST_DIR/out")"
 mkdir "$ws/devs/digio-notes"; echo work > "$ws/devs/digio-notes/uncommitted.txt"
 rm -rf "$home"; home="$(fixture_home rebuild)"
 : > "$CALLS"
-CODESPACES=true CODESPACE_VSCODE_FOLDER="$ws/digio-michelin" start_with_workspaces "$home" "$ws" \
+CODESPACES=true CODESPACE_VSCODE_FOLDER="$ws/example-repo" start_with_workspaces "$home" "$ws" \
   || fail "post-start failed after the rebuild: $(cat "$TEST_DIR/out")"
 [ "$(cat "$home/devs/digio-notes/uncommitted.txt" 2>/dev/null)" = work ] || fail "the rebuild lost work in ~/devs"
-[ "$(readlink "$ws/devs/digio-michelin")" = "$ws/digio-michelin" ] || fail "the rebuild lost the link to the codespace's own repo"
+[ "$(readlink "$ws/devs/example-repo")" = "$ws/example-repo" ] || fail "the rebuild lost the link to the codespace's own repo"
 [ "$(cat "$home/.codex/auth.json" 2>/dev/null)" = login ] || fail "the rebuild lost the Codex login"
 grep -Fq "git clone -q --branch main https://github.com/digio-nz/digio-skills.git $home/.digio/skills" "$CALLS" \
   || fail "after the rebuild post-start did not clone digio-skills into the new home: $(cat "$CALLS")"
