@@ -4,11 +4,19 @@ Run `bash image/scripts/workbench-image.sh build` to build the image.
 Run `bash image/scripts/workbench-image.sh test` to test the image scripts.
 
 `image/references/tools.tsv` lists the tools of the image, and `image/scripts/tools.sh` reads it.
-The build's sandbox check runs `tools.sh check --latest`.
-It compares each tool with the newest version of the channel that installs it.
+A build installs the newest version of each tool from the channel that installs it.
 That channel is the APT candidate of a Debian package, the npm registry, or the release that an installer or a feature reads.
-A tool that is older than its channel fails the check, because a new build fixes it.
-An upstream release that the channel does not have yet does not fail the check.
+An upstream release that the channel does not have yet is not the newest version.
+
+The build writes `/opt/digio/tools/installed.tsv` into the image: the version of each tool, and the build's version tag.
+`tools.sh apply` writes the line of each tool that it installs.
+It fails a tool that is older than the version that it resolved from the channel.
+The devcontainer CLI installs the features after the Dockerfile, and the image's last feature, `tools-record`, writes their lines.
+A feature keeps no note of the version that it resolved, so `tools-record` compares each with its channel at that time.
+
+The image self-test and the sandbox check of the Build image workflow run `tools.sh check --record`.
+The check fails a tool that is missing, that another build recorded, or whose version is not the recorded one.
+A release after the build does not fail the check, because an image is a snapshot. digio-machines pins the image tag.
 
 PyYAML (`python3-yaml`) is a base package of the Dockerfile, not a row, because it is a library with no command to probe.
 libEGL (`libegl1`) is a base package for the same reason. The NVIDIA Vulkan driver loads it, and a Linux host can pass that driver into the container.

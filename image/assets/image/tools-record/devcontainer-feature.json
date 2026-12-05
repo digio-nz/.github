@@ -1,0 +1,19 @@
+{
+  "id": "tools-record",
+  "version": "1.0.0",
+  "name": "Tool record",
+  "description": "Compares each feature row of tools.tsv with its newest release and records its version, after the other features.",
+  "options": {
+    "build": {
+      "type": "string",
+      "default": "",
+      "description": "The id of the image build, which the record gives each row."
+    }
+  },
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/github-cli",
+    "ghcr.io/devcontainers/features/sshd",
+    "ghcr.io/devcontainers/features/docker-outside-of-docker",
+    "ghcr.io/tailscale/codespace/tailscale"
+  ]
+}

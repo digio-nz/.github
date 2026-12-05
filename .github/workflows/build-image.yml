@@ -150,10 +150,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # The devcontainer CLI bakes the features from devcontainer.json into the image; a plain docker build would not.
-      # Only the version tag is pushed here; the publish job moves latest after the sandbox check.
+      # Only the version tag is pushed here; the publish job moves latest after the sandbox check. The version is the
+      # build id that the image records with each tool, and the self-test and the sandbox check compare with it.
       - uses: devcontainers/ci@v0.3
         env:
-          TOOLS_REFRESH: ${{ github.run_id }}
+          TOOLS_REFRESH: ${{ steps.tag.outputs.version }}
         with:
           configFile: image/assets/image/devcontainer.json
           imageName: ghcr.io/digio-nz/workbench
@@ -161,7 +162,7 @@ jobs:
           platform: ${{ inputs.platforms || 'linux/amd64,linux/arm64' }}
           push: always
           cacheFrom: ghcr.io/digio-nz/workbench:latest
-          runCmd: DIGIO_SKILLS_ROOT="$PWD/.digio-skills" DIGIO_MICHELIN_ROOT="$PWD" bash image/scripts/image-selftest.sh
+          runCmd: TOOLS_REFRESH="${{ steps.tag.outputs.version }}" DIGIO_SKILLS_ROOT="$PWD/.digio-skills" DIGIO_MICHELIN_ROOT="$PWD" bash image/scripts/image-selftest.sh
 
   publish:
     name: Publish
@@ -237,7 +238,8 @@ jobs:
         run: npm install -g --no-audit --no-fund vercel@latest
       - name: Install the 1Password CLI
         uses: 1password/install-cli-action@f800e0b6b8e9a137ed2c585f54cd68182ca83e7b # v4.1.0
-      # The sandbox check: the user, the home, and tools.sh check --scope image --latest. A missing or stale tool fails.
+      # The sandbox check: the user, the home, and tools.sh check against the record that this build wrote into the image.
+      # A missing tool, or one that this build did not record at that version, fails; a release since the build does not.
       - name: Boot a Sandbox and Check the Tools
         shell: bash
         env:
