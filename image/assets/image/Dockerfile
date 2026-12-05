@@ -99,9 +99,9 @@ RUN test -r /opt/digio/michelin-hooks/pre-push/secret-guard.sh \
  && git config --system core.hooksPath /opt/digio/michelin-hooks/shims
 
 # The settings that the image owns for each harness. A person cannot turn them off.
-# Claude Code reads /etc/claude-code/managed-settings.json before a person's own settings: the Elephant Goldfish Model
-# plugin at a pinned commit, the same pin as on each machine (digio-nz/digio-machines features/claude-code.nix), and the
-# lint hook. Codex reads /etc/codex/requirements.toml: the same lint hook, as a managed hook.
+# Claude Code reads /etc/claude-code/managed-settings.json before a person's own settings: the plugins at pinned commits,
+# which digio-machines also reads for each machine, and the lint hook.
+# Codex reads /etc/codex/requirements.toml: the same lint hook, as a managed hook.
 # COPY --chmod also sets the mode of a folder that it makes, and a folder with mode 0444 cannot be entered.
 COPY scripts/lint-hook.sh /opt/digio/hooks/lint-hook.sh
 COPY assets/image/claude-managed-settings.json /etc/claude-code/managed-settings.json
