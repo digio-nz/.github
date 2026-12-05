@@ -72,11 +72,18 @@ features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$ROOT/image/ass
   && grep -q '^ && echo "$sum  /usr/local/bin/skills-manager-cli" | sha256sum -c - \\$' "$dockerfile" \
   && pass "the image installs skills-manager-cli with a pinned checksum for each architecture" \
   || fail "the skills-manager-cli install has no pinned checksum for each architecture"
-[ "$(grep -cE '^ +(amd64|arm64)\) asset=linux_(amd64|arm64) sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
+# The digio-machines flake reads the same rows with lib.splitString, so the form is exact.
+tailcat_rows="$(grep -v '^#' "$ROOT/image/references/tailcat.tsv")"
+[ "$(cut -f1 <<<"$tailcat_rows" | sort | paste -sd ' ' -)" = "amd64 arm64 version" ] \
+  && [ "$(grep -cE "^version${T}[0-9]+\.[0-9]+\.[0-9]+$" <<<"$tailcat_rows")" = 1 ] \
+  && [ "$(grep -cE "^(amd64|arm64)${T}[0-9a-f]{64}$" <<<"$tailcat_rows")" = 2 ] \
+  && pass "tailcat.tsv pins one version and a checksum for each architecture" \
+  || fail "tailcat.tsv must hold the rows version, amd64 and arm64, each with a tab and a version or a sha256: $tailcat_rows"
+grep -qx 'COPY references/tailcat.tsv /opt/digio/tools/tailcat.tsv' "$dockerfile" \
   && grep -q '^ && echo "$sum  /tmp/tailcat.tar.gz" | sha256sum -c - \\$' "$dockerfile" \
-  && grep -q '^ && test "$(tailcat version)" = "v$TAILCAT_VERSION"$' "$dockerfile" \
-  && pass "the image installs tailcat with a pinned checksum for each architecture, and the build checks its version" \
-  || fail "the tailcat install has no pinned checksum for each architecture, or the build does not check its version"
+  && grep -q '^ && test "$(tailcat version)" = "v$version"$' "$dockerfile" \
+  && pass "the image installs tailcat from tailcat.tsv with its checksum, and the build checks its version" \
+  || fail "the Dockerfile does not install tailcat from tailcat.tsv with its checksum, or does not check its version"
 [ "$(grep -cE '^ +(amd64|arm64)\) system=(x86_64|aarch64)-linux sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
   && grep -q '^ && echo "$sum  /opt/digio/nix/nix.tar.xz" | sha256sum -c - \\$' "$dockerfile" \
   && [ "$(grep -A1 -x 'USER ${USERNAME}' "$dockerfile" | tail -n 1)" = 'RUN nix-setup.sh' ] \
@@ -159,7 +166,7 @@ out="$(lint "$tmp/fx/good.tsv")"; code=$?
 [ "$code" = 1 ] && grep -q "Dockerfile:7: installs a tool outside tools.sh: curl -fsSL -o /usr/local/bin/skills-manager-cli .* with no sha256sum -c$" <<<"$out" \
   && pass "a skills-manager-cli download with no checksum is red" || fail "skills-manager-cli with no checksum: exit $code $out"
 cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
-tailcat_download='curl -fsSL -o /tmp/tailcat.tar.gz "https://github.com/tailscale/tailcat/releases/download/v$TAILCAT_VERSION/tailcat_${TAILCAT_VERSION}_$asset.tar.gz"'
+tailcat_download='curl -fsSL -o /tmp/tailcat.tar.gz "https://github.com/tailscale/tailcat/releases/download/v$version/tailcat_${version}_linux_$arch.tar.gz"'
 printf 'RUN %s && echo "$sum  /tmp/tailcat.tar.gz" | sha256sum -c -\n' "$tailcat_download" >> "$tmp/fx/Dockerfile"
 out="$(lint "$tmp/fx/good.tsv")"; code=$?
 [ "$code" = 0 ] && pass "the tailcat download with a checksum is allowed" || fail "tailcat download: exit $code $out"
