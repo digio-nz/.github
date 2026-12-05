@@ -52,7 +52,7 @@ The Dockerfile pins its version and the checksum of the release asset for each a
 
 The image holds [tailcat](https://github.com/tailscale/tailcat) in `/usr/local/bin`, which links two machines that share no tailnet.
 The two ends of a link need the same version, so `image/references/tailcat.tsv` pins the version and the checksum of the release archive for each Linux architecture.
-The Dockerfile installs from that file, and `base/pkgs/tailcat.nix` of digio-nz/digio-machines reads it at the image tag of each machine.
+The Dockerfile installs from that file. `base/pkgs/tailcat.nix` of digio-nz/digio-machines gives each machine the same release, so change the two pins together.
 
 The image holds a single-user [nix](https://nix.dev/manual/nix/latest/), so an agent can check a flake before a commit.
 The Dockerfile pins its release and the checksum of the tarball for each architecture, and the tarball stays in the image.
