@@ -5,7 +5,7 @@
 #   a NODE_AUTH_TOKEN already set wins;
 #   in a Codespace (CODESPACES), the Codespace's GITHUB_TOKEN;
 #   in a workbench with a 1Password service account, op://workbench/DIGIO_PACKAGES_TOKEN. A fine-grained GH_TOKEN cannot read packages;
-#   else a GH_TOKEN already in the environment (a Hermes job on a machine);
+#   else a GH_TOKEN already in the environment;
 #   else the gh login: gh auth token. gh runs without BASH_ENV, or a gh that is a bash script would source this file again.
 # The workbench copies this file to ~/.digio/node-auth-token.sh, which BASH_ENV and the shell profiles source (post-create.sh).
 if [ -z "${NODE_AUTH_TOKEN:-}" ]; then

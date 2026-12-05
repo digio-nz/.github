@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# session-export-sweep: the one entrypoint of digio-skills' session-export sweep, for the workbench and the machines.
+# session-export-sweep: the workbench's entrypoint of digio-skills' session-export sweep.
 #
 #   session-export-sweep.sh once [<claude config dir>]   run one sweep and append it to the log; exit with the sweep's code
 #   session-export-sweep.sh start <skills-dir>           start the workbench's 15-minute loop for this user, once
@@ -11,11 +11,10 @@
 #   2026-10-12T05:30:00Z sweep: start /home/digby/.claude
 #   2026-10-12T05:30:04Z sweep: exit 0
 # and keeps the log to its last 2000 lines. A reader takes the result from the last exit line.
-# The schedulers are thin wrappers around once: post-start.sh runs start in the workbench, a nohup loop with a pid file
-# and its log in ${XDG_STATE_HOME:-~/.local/state}/digio-workbench/; dotfiles' jobs/session-sweep.sh runs once from a
-# systemd user timer or a LaunchAgent. The store URL is DIGIO_HISTORY_DATABASE_URL, else the file DIGIO_HISTORY_ENV
-# names (session-export reads them); nothing here reads or prints it. SESSION_SWEEP_CMD replaces node and the sweep, for
-# tests.
+# post-start.sh runs start, a nohup loop that runs once, with a pid file and its log in
+# ${XDG_STATE_HOME:-~/.local/state}/digio-workbench/. The store URL is DIGIO_HISTORY_DATABASE_URL, else the file
+# DIGIO_HISTORY_ENV names (session-export reads them); nothing here reads or prints it. SESSION_SWEEP_CMD replaces node
+# and the sweep, for tests.
 set -uo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"

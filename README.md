@@ -17,7 +17,7 @@ The `org-versions` job of [digio-maintenance](https://github.com/digio-nz/digio-
 
 `image/` holds the workbench image: every dev container and worker sandbox runs it, and `build-image.yml` builds it.
 Its tools are in `image/references/tools.tsv`, and `image/skills.ref` pins the skills it checks against.
-`hooks/` and `lib/` are what the image bakes in or sources. `check-workspace.yml` tests all three.
+The image bakes in `hooks/`, the git hooks. `check-workspace.yml` tests `image/` and `hooks/`.
 
 `bench/` holds the test bench: the container `test-browser`, with one browser that a person watches, and the container `test-agent`, which drives that browser. Its [README](bench/README.md) states its parts and limits, and `check-bench.yml` builds and tests it.
 

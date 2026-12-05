@@ -92,14 +92,14 @@ grep -q 'cp -a hooks image/.build/hooks' "$ROOT/.github/workflows/build-image.ym
 # A fixture set that lint passes: one row for each source, a Dockerfile and a devcontainer.json.
 mkdir -p "$tmp/fx"
 cat > "$tmp/fx/good.tsv" <<EOF
-# tool${T}command${T}source${T}package${T}version${T}probe${T}scope
-jq${T}jq${T}apt${T}jq${T}latest${T}--version${T}all
-nodejs${T}node${T}nodesource${T}nodejs${T}latest${T}--version${T}all
-gh-axi${T}gh-axi${T}npm${T}gh-axi${T}latest${T}--version${T}all
-pnpm${T}pnpm${T}npm${T}pnpm${T}latest${T}--version${T}all
-op${T}op${T}installer${T}1password-cli${T}latest${T}--version${T}all
-actionlint${T}actionlint${T}gh-release${T}rhysd/actionlint${T}latest${T}--version${T}all
-gh${T}gh${T}feature${T}ghcr.io/devcontainers/features/github-cli:latest${T}latest${T}--version${T}image
+# tool${T}command${T}source${T}package${T}version${T}probe
+jq${T}jq${T}apt${T}jq${T}latest${T}--version
+nodejs${T}node${T}nodesource${T}nodejs${T}latest${T}--version
+gh-axi${T}gh-axi${T}npm${T}gh-axi${T}latest${T}--version
+pnpm${T}pnpm${T}npm${T}pnpm${T}latest${T}--version
+op${T}op${T}installer${T}1password-cli${T}latest${T}--version
+actionlint${T}actionlint${T}gh-release${T}rhysd/actionlint${T}latest${T}--version
+gh${T}gh${T}feature${T}ghcr.io/devcontainers/features/github-cli:latest${T}latest${T}--version
 EOF
 cat > "$tmp/fx/Dockerfile" <<'EOF'
 FROM base
@@ -117,27 +117,25 @@ out="$(lint "$tmp/fx/good.tsv")"; code=$?
 
 # with_row <name> <row>: the good list plus one row, as $tmp/fx/<name>.tsv.
 with_row() { { cat "$tmp/fx/good.tsv"; printf '%s\n' "$2"; } > "$tmp/fx/$1.tsv"; echo "$tmp/fx/$1.tsv"; }
-out="$(lint "$(with_row brew "fd${T}fd${T}brew${T}fd${T}latest${T}--version${T}all")")"; code=$?
+out="$(lint "$(with_row brew "fd${T}fd${T}brew${T}fd${T}latest${T}--version")")"; code=$?
 [ "$code" = 1 ] && grep -q "brew.tsv:9: fd: unknown source \"brew\": fd${T}fd${T}brew" <<<"$out" && pass "a row with the source brew: lint exits 1 and names the row" || fail "brew: exit $code $out"
 out="$(lint "$(with_row caret "# a reason${T}
-fd${T}fd${T}apt${T}fd-find${T}^1.2${T}--version${T}all")")"; code=$?
+fd${T}fd${T}apt${T}fd-find${T}^1.2${T}--version")")"; code=$?
 [ "$code" = 1 ] && grep -q 'caret.tsv:10: fd: version "^1.2" is pinned; use latest' <<<"$out" && pass "a row with the version ^1.2: lint exits 1 and names the row" || fail "caret: exit $code $out"
-out="$(lint "$(with_row twice "jq${T}jq${T}apt${T}jq${T}latest${T}--version${T}image")")"; code=$?
+out="$(lint "$(with_row twice "jq${T}jq${T}apt${T}jq${T}latest${T}--version")")"; code=$?
 [ "$code" = 1 ] && grep -q 'twice.tsv:9: tool jq is listed twice (first at line 2)' <<<"$out" && pass "a tool twice: lint exits 1 and names the tool" || fail "twice: exit $code $out"
-out="$(lint "$(with_row pin "fd${T}fd${T}apt${T}fd-find${T}9.0.0${T}--version${T}all")")"; code=$?
+out="$(lint "$(with_row pin "fd${T}fd${T}apt${T}fd-find${T}9.0.0${T}--version")")"; code=$?
 [ "$code" = 1 ] && grep -q 'pin.tsv:9: fd: version "9.0.0" is pinned; use latest' <<<"$out" && pass "a pin: lint exits 1 and names the row" || fail "pin: exit $code $out"
-out="$(lint "$(with_row probe "fd${T}fd${T}apt${T}fd-find${T}latest${T}version${T}all")")"; code=$?
+out="$(lint "$(with_row probe "fd${T}fd${T}apt${T}fd-find${T}latest${T}version")")"; code=$?
 [ "$code" = 1 ] && grep -q 'probe.tsv:9: fd: invalid version probe "version"' <<<"$out" && pass "an invalid version probe: lint exits 1 and names the row" || fail "probe: exit $code $out"
-out="$(lint "$(with_row nofn "mystery${T}mystery${T}installer${T}https://example.com/install.sh${T}latest${T}--version${T}all")")"; code=$?
+out="$(lint "$(with_row nofn "mystery${T}mystery${T}installer${T}https://example.com/install.sh${T}latest${T}--version")")"; code=$?
 [ "$code" = 1 ] && grep -q 'nofn.tsv:9: mystery: the installer row has no install_mystery function in tools.sh' <<<"$out" \
   && pass "an installer row with no install function: lint exits 1 and names it" || fail "no function: exit $code $out"
-out="$(lint "$(with_row nolookup "vim${T}vim${T}feature${T}ghcr.io/example/vim:1${T}latest${T}--version${T}image")")"; code=$?
+out="$(lint "$(with_row nolookup "vim${T}vim${T}feature${T}ghcr.io/example/vim:1${T}latest${T}--version")")"; code=$?
 [ "$code" = 1 ] && grep -q 'nolookup.tsv:9: vim: the feature row has no newest-release lookup in tools.sh' <<<"$out" \
   && pass "a feature row with no newest-release lookup: lint exits 1 and names it" || fail "no feature lookup: exit $code $out"
-out="$(lint "$(with_row cols "fd${T}fd${T}apt${T}fd-find${T}latest${T}--version")")"; code=$?
-[ "$code" = 1 ] && grep -q 'cols.tsv:9: the row has 6 columns, not 7' <<<"$out" && pass "a row of six columns: lint exits 1 and names it" || fail "columns: exit $code $out"
-out="$(lint "$(with_row scope "fd${T}fd${T}apt${T}fd-find${T}latest${T}--version${T}desk")")"; code=$?
-[ "$code" = 1 ] && grep -q 'scope.tsv:9: fd: unknown scope "desk"' <<<"$out" && pass "a row with an unknown scope: lint exits 1 and names it" || fail "scope: exit $code $out"
+out="$(lint "$(with_row cols "fd${T}fd${T}apt${T}fd-find${T}latest${T}--version${T}all")")"; code=$?
+[ "$code" = 1 ] && grep -q 'cols.tsv:9: the row has 7 columns, not 6' <<<"$out" && pass "a row of seven columns: lint exits 1 and names it" || fail "columns: exit $code $out"
 cp "$tmp/fx/Dockerfile" "$tmp/fx/Dockerfile.good"
 printf 'RUN npm install -g foo\n' >> "$tmp/fx/Dockerfile"
 out="$(lint "$tmp/fx/good.tsv")"; code=$?
@@ -193,13 +191,11 @@ out="$(lint "$tmp/fx/good.tsv")"; code=$?
   && grep -q "devcontainer.json: the feature ghcr.io/devcontainers/features/sshd:latest has no row in" <<<"$out" \
   && pass "a feature row that devcontainer.json does not name, and the reverse: lint exits 1 and names each" || fail "features: exit $code $out"
 cp "$tmp/fx/devcontainer.good" "$tmp/fx/devcontainer.json"
-out="$(bash "$TOOLS" --list "$(with_row brew2 "fd${T}fd${T}brew${T}fd${T}latest${T}--version${T}all")" list 2>&1)"; code=$?
+out="$(bash "$TOOLS" --list "$(with_row brew2 "fd${T}fd${T}brew${T}fd${T}latest${T}--version")" list 2>&1)"; code=$?
 [ "$code" = 2 ] && grep -q 'bad list: .*unknown source "brew"' <<<"$out" && pass "list exits 2 on a bad list and names the fault" || fail "list bad: exit $code $out"
 
 # --- tools.sh list and check -------------------------------------------------------------------------------------------
 
-out="$(bash "$TOOLS" --list "$tmp/fx/good.tsv" list --scope all)"
-[ "$(grep -c . <<<"$out")" = 6 ] && ! grep -q '^gh	' <<<"$out" && pass "list --scope all prints the all rows only" || fail "list scope: $out"
 out="$(bash "$TOOLS" --list "$tmp/fx/good.tsv" list --source npm | cut -f1 | paste -sd' ' -)"
 [ "$out" = "gh-axi pnpm" ] && pass "list --source npm prints the npm rows" || fail "list source: $out"
 
@@ -225,17 +221,15 @@ SH
 chmod +x "$tmp/bin/"*
 export TEST_DIR="$tmp"
 cat > "$tmp/fx/check.tsv" <<EOF
-# tool${T}command${T}source${T}package${T}version${T}probe${T}scope
-alpha${T}alpha${T}npm${T}alpha-pkg${T}latest${T}--version${T}all
-beta${T}beta${T}npm${T}beta-pkg${T}latest${T}--version${T}all
-quiet${T}noversion${T}apt${T}quiet${T}latest${T}--version${T}image
-ghost${T}ghost-command-not-here${T}apt${T}ghost${T}latest${T}--version${T}all
+# tool${T}command${T}source${T}package${T}version${T}probe
+alpha${T}alpha${T}npm${T}alpha-pkg${T}latest${T}--version
+beta${T}beta${T}npm${T}beta-pkg${T}latest${T}--version
+quiet${T}noversion${T}apt${T}quiet${T}latest${T}--version
+ghost${T}ghost-command-not-here${T}apt${T}ghost${T}latest${T}--version
 EOF
 out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" check 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -qx 'ghost missing' <<<"$out" && grep -qx 'alpha present 1.2.3' <<<"$out" && grep -qx 'quiet present (no version)' <<<"$out" \
   && [ "$(tail -n 1 <<<"$out")" = 'tools: 3 present, 1 missing, 0 failed' ] && pass "check with a missing command: exit 1 and names the missing tool" || fail "check missing: exit $code $out"
-out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" check --scope all 2>&1)"
-! grep -q '^quiet' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = 'tools: 2 present, 1 missing, 0 failed' ] && pass "check --scope all checks the all rows only" || fail "check scope: $out"
 grep -v ghost "$tmp/fx/check.tsv" > "$tmp/fx/present.tsv"
 # Stub lookups for apply: each command prints TOOL_VERSION and rejects a probe other than the one in its row; dpkg-query
 # and apt-cache give an installed package and a candidate that differ only in the Debian revision. Upstream Moby and
@@ -292,15 +286,15 @@ SH
 chmod +x "$tmp/latest-bin/"*
 ln -s "$(command -v dpkg)" "$tmp/latest-bin/dpkg"
 cat > "$tmp/fx/apt-only.tsv" <<EOF
-# tool${T}command${T}source${T}package${T}version${T}probe${T}scope
-apt-tool${T}apt-tool${T}apt${T}apt-pkg${T}latest${T}--version${T}all
+# tool${T}command${T}source${T}package${T}version${T}probe
+apt-tool${T}apt-tool${T}apt${T}apt-pkg${T}latest${T}--version
 EOF
 cat > "$tmp/fx/features.tsv" <<EOF
-# tool${T}command${T}source${T}package${T}version${T}probe${T}scope
-gh${T}gh${T}feature${T}ghcr.io/devcontainers/features/github-cli:latest${T}latest${T}--version${T}all
-sshd${T}sshd${T}feature${T}ghcr.io/devcontainers/features/sshd:latest${T}latest${T}-V${T}all
-docker${T}docker${T}feature${T}ghcr.io/devcontainers/features/docker-outside-of-docker:latest${T}latest${T}--version${T}all
-tailscale${T}tailscale${T}feature${T}ghcr.io/tailscale/codespace/tailscale:latest${T}latest${T}--version${T}all
+# tool${T}command${T}source${T}package${T}version${T}probe
+gh${T}gh${T}feature${T}ghcr.io/devcontainers/features/github-cli:latest${T}latest${T}--version
+sshd${T}sshd${T}feature${T}ghcr.io/devcontainers/features/sshd:latest${T}latest${T}-V
+docker${T}docker${T}feature${T}ghcr.io/devcontainers/features/docker-outside-of-docker:latest${T}latest${T}--version
+tailscale${T}tailscale${T}feature${T}ghcr.io/tailscale/codespace/tailscale:latest${T}latest${T}--version
 EOF
 # apply --sources nodesource installs the newest release of the pinned major, never a newer major.
 pin="$(awk -F'\t' '$1 == "node" { print $2 }' "$DIR/../references/versions.tsv")"
@@ -334,7 +328,7 @@ case "\$1" in
 esac
 SH
 chmod +x "$tmp/grok-bin/curl"
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\tscope\ngrok\tgrok\tinstaller\thttps://grok.example/cli\tlatest\t--version\timage\n' > "$tmp/fx/grok.tsv"
+printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\ngrok\tgrok\tinstaller\thttps://grok.example/cli\tlatest\t--version\n' > "$tmp/fx/grok.tsv"
 grok_apply() { PATH="$tmp/grok-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/grok.tsv" apply --prefix "$1" --sources installer 2>&1; }
 out="$(grok_apply "$tmp/grok-prefix")"; code=$?
 [ "$code" = 0 ] && grep -qx 'installed grok 1.3.0' <<<"$out" && [ "$("$tmp/grok-prefix/bin/grok" --version)" = "grok 1.3.0" ] \
@@ -378,7 +372,7 @@ case "$*" in
 esac
 SH
 chmod +x "$tmp/pg-bin/"*
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\tscope\npostgresql\tpsql\tinstaller\tpostgresql-18\tlatest\t--version\timage\n' > "$tmp/fx/postgresql.tsv"
+printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\npostgresql\tpsql\tinstaller\tpostgresql-18\tlatest\t--version\n' > "$tmp/fx/postgresql.tsv"
 pg_apply() { : > "$tmp/pg-calls"; PATH="$tmp/pg-bin:$PATH" PG_CALLS="$tmp/pg-calls" bash "$TOOLS" --list "$tmp/fx/postgresql.tsv" apply --prefix "$tmp/pg-prefix" --sources installer 2>&1; }
 pgdg=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
 out="$(PG_INSTALLED=1 pg_apply)"; code=$?
@@ -431,7 +425,7 @@ case "$*" in
 esac
 SH
 chmod +x "$tmp/no-mistakes-bin/curl"
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\tscope\nno-mistakes\tno-mistakes\tinstaller\thttps://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh\tlatest\t--version\timage\n' > "$tmp/fx/no-mistakes.tsv"
+printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\nno-mistakes\tno-mistakes\tinstaller\thttps://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh\tlatest\t--version\n' > "$tmp/fx/no-mistakes.tsv"
 out="$(PATH="$tmp/no-mistakes-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/no-mistakes.tsv" apply --prefix "$tmp/no-mistakes-prefix" --sources installer 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -Fxq 'no-mistakes: the installer daemon restart changed; refusing to run it during an image build' <<<"$out" \
   && pass "install_no_mistakes fails when its daemon restart guard no longer matches" || fail "no-mistakes daemon guard: exit $code $out"
@@ -455,7 +449,7 @@ case "\$1" in
 esac
 SH
 chmod +x "$tmp/uv-bin/curl"
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\tscope\nuv\tuv\tgh-release\tastral-sh/uv\tlatest\t--version\timage\n' > "$tmp/fx/uv.tsv"
+printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\nuv\tuv\tgh-release\tastral-sh/uv\tlatest\t--version\n' > "$tmp/fx/uv.tsv"
 uv_apply() { PATH="$tmp/uv-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/uv.tsv" apply --prefix "$1" --sources gh-release 2>&1; }
 out="$(uv_apply "$tmp/uv-prefix")"; code=$?
 [ "$code" = 0 ] && grep -qx 'installed uv 1.3.0' <<<"$out" && [ "$("$tmp/uv-prefix/bin/uvx" --version)" = "uvx 1.3.0" ] \
@@ -487,7 +481,7 @@ case "\$1" in
 esac
 SH
 chmod +x "$tmp/t3-bin/curl"
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\tscope\nt3\tt3\tgh-release\tpingdotgg/t3code\tlatest\t--version\timage\n' > "$tmp/fx/t3.tsv"
+printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\nt3\tt3\tgh-release\tpingdotgg/t3code\tlatest\t--version\n' > "$tmp/fx/t3.tsv"
 t3_apply() { PATH="$tmp/t3-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/t3.tsv" apply --prefix "$1" --sources gh-release 2>&1; }
 out="$(t3_apply "$tmp/t3-prefix")"; code=$?
 [ "$code" = 0 ] && grep -qx 'installed t3 1.3.0' <<<"$out" && [ -L "$tmp/t3-prefix/bin/t3" ] && "$tmp/t3-prefix/bin/t3" --version >/dev/null \
@@ -519,7 +513,7 @@ case "\$1" in
 esac
 SH
 chmod +x "$tmp/agy-bin/curl"
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\tscope\nagy\tagy\tgh-release\tgoogle-antigravity/antigravity-cli\tlatest\t--version\tall\n' > "$tmp/fx/agy.tsv"
+printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\nagy\tagy\tgh-release\tgoogle-antigravity/antigravity-cli\tlatest\t--version\n' > "$tmp/fx/agy.tsv"
 agy_apply() { PATH="$tmp/agy-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/agy.tsv" apply --prefix "$1" --sources gh-release 2>&1; }
 out="$(agy_apply "$tmp/agy-prefix")"; code=$?
 [ "$code" = 0 ] && grep -qx 'installed agy 1.3.0' <<<"$out" && [ "$("$tmp/agy-prefix/bin/agy" --version)" = 1.3.0 ] \
@@ -529,14 +523,6 @@ out="$(agy_apply "$tmp/agy-prefix")"; code=$?
 out="$(BAD_SUM=1 agy_apply "$tmp/agy-bad")"; code=$?
 [ "$code" = 1 ] && grep -q "agy: $agy_asset does not match the digest that GitHub gives for it" <<<"$out" && [ ! -e "$tmp/agy-bad/bin/agy" ] \
   && pass "install_agy refuses an archive that does not match its digest, and installs nothing" || fail "agy bad digest: exit $code $out"
-
-# version-lt and latest-release: the version helpers, as verbs.
-bash "$TOOLS" version-lt 1.9.2 1.10.0 && ! bash "$TOOLS" version-lt 1.10.0 1.9.2 && ! bash "$TOOLS" version-lt 1.2.3 1.2.3 \
-  && bash "$TOOLS" version-lt 1.2.3-rc1 1.2.4 && pass "version-lt compares each dotted number" || fail "version-lt"
-out="$(PATH="$tmp/latest-bin:$PATH" bash "$TOOLS" latest-release moby/moby)"; code=$?
-[ "$code" = 0 ] && [ "$out" = 1.3.0 ] && pass "latest-release prints the version with no tag prefix" || fail "latest-release: exit $code '$out'"
-out="$(PATH="$tmp/latest-bin:$PATH" bash "$TOOLS" latest-release nobody/nothing)"; code=$?
-[ "$code" = 3 ] && [ -z "$out" ] && pass "latest-release exits 3 and prints nothing when the release cannot be read" || fail "latest-release unavailable: exit $code '$out'"
 
 # apply --sources apt as root, with stub apt-get and id: it refreshes the indexes, then installs each missing row and
 # upgrades each present row whose candidate is newer.
@@ -555,7 +541,7 @@ esac
 SH
 chmod +x "$tmp/apt-root-bin/"*
 cp "$tmp/fx/apt-only.tsv" "$tmp/fx/apt-apply.tsv"
-printf 'ghost%sghost-command-not-here%sapt%sghost-pkg%slatest%s--version%sall\n' "$T" "$T" "$T" "$T" "$T" "$T" >> "$tmp/fx/apt-apply.tsv"
+printf 'ghost%sghost-command-not-here%sapt%sghost-pkg%slatest%s--version\n' "$T" "$T" "$T" "$T" "$T" >> "$tmp/fx/apt-apply.tsv"
 apt_apply() {
   rm -f "$tmp/apt-get.log"; mkdir -p "$tmp/apply-lists"; printf 'fixture\n' > "$tmp/apply-lists/Packages"
   env PATH="$tmp/apt-root-bin:$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apply-lists" "$@" \
@@ -643,7 +629,7 @@ out="$(feature_apply "$tmp/fx/features.tsv" STUB_UID=1000)"; code=$?
   && pass "apply --sources feature without root: exit 1, runs no apt-get" || fail "feature non-root: exit $code $out"
 
 # HumanLayer help is local. A missing API child can succeed with its parent's help.
-printf 'humanlayer\thumanlayer\tnpm\t@humanlayer/cli\tlatest\t--version\timage\n' > "$tmp/fx/humanlayer.tsv"
+printf 'humanlayer\thumanlayer\tnpm\t@humanlayer/cli\tlatest\t--version\n' > "$tmp/fx/humanlayer.tsv"
 cat > "$tmp/bin/humanlayer" <<'SH'
 #!/usr/bin/env bash
 [ "${HUMANLAYER_DISABLE_SELF_UPDATE:-}" = 1 ] || [ "$1" = --version ] || exit 9
@@ -718,23 +704,16 @@ installs="$(grep -c '^install' "$tmp/npm.log")"
 [ "$code" = 0 ] && [ "$installs" = 1 ] && grep -qx "install -g --prefix $prefix --no-audit --no-fund --loglevel=error alpha-pkg@1.2.3" "$tmp/npm.log" \
   && grep -qx 'beta current 1.2.3' <<<"$out" && [ "$(grep -c '^view' "$tmp/npm.log")" = 2 ] \
   && pass "apply --sources npm with a stub npm: one install for each missing row, none for a current row, one lookup each" || fail "apply npm: exit $code $out $(cat "$tmp/npm.log")"
-# --scope all: apply installs only the all rows, never an image row.
-printf 'gamma\tgamma-command-not-here\tnpm\tgamma-pkg\tlatest\t--version\timage\n' >> "$tmp/fx/check.tsv"
-: > "$tmp/npm.log"
-out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sources npm --scope all 2>&1)"; code=$?
-[ "$code" = 0 ] && ! grep -q gamma "$tmp/npm.log" && grep -qx 'alpha current 1.2.3' <<<"$out" && pass "apply --scope all installs no image row" || fail "apply scope: exit $code $out $(cat "$tmp/npm.log")"
-out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sources npm 2>&1)"
-grep -q 'gamma-pkg@1.2.3' "$tmp/npm.log" && pass "apply with no --scope, as the image runs it, installs the image rows too" || fail "apply image scope: $out"
 # A current package whose executable is gone is reinstalled: apply exits 0 only when check then passes.
 rm -f "$prefix/bin/beta"; : > "$tmp/npm.log"
-out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/present.tsv" apply --prefix "$prefix" --sources npm --scope all 2>&1)"; code=$?
+out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/present.tsv" apply --prefix "$prefix" --sources npm 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx "repair: beta 1.2.3 has no beta in $prefix/bin; reinstalling" <<<"$out" && grep -qx "install -g --prefix $prefix --no-audit --no-fund --loglevel=error beta-pkg@1.2.3" "$tmp/npm.log" \
   && pass "apply reinstalls a current package whose executable is absent" || fail "absent executable: exit $code $out $(cat "$tmp/npm.log")"
 rm -f "$prefix/bin/beta"
-out="$(PATH="$tmp/bin:$PATH" NPM_OFFLINE=1 bash "$TOOLS" --list "$tmp/fx/present.tsv" apply --prefix "$prefix" --sources npm --scope all 2>&1)"; code=$?
+out="$(PATH="$tmp/bin:$PATH" NPM_OFFLINE=1 bash "$TOOLS" --list "$tmp/fx/present.tsv" apply --prefix "$prefix" --sources npm 2>&1)"; code=$?
 [ "$code" = 3 ] && grep -q 'the registry cannot be reached for beta-pkg; beta is missing' <<<"$out" && pass "apply offline names a package with no executable as missing, exit 3" || fail "absent executable offline: exit $code $out"
 printf '#!/bin/sh\necho 1.2.3\n' > "$prefix/bin/beta" && chmod +x "$prefix/bin/beta"
-rm -rf "$prefix/lib/node_modules/alpha-pkg" "$prefix/lib/node_modules/gamma-pkg"
+rm -rf "$prefix/lib/node_modules/alpha-pkg"
 out="$(PATH="$tmp/bin:$PATH" NPM_OFFLINE=1 bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sources npm 2>&1)"; code=$?
 [ "$code" = 3 ] && grep -q 'the registry cannot be reached for alpha-pkg; alpha is missing' <<<"$out" && grep -q 'beta kept 1.2.3' <<<"$out" \
   && pass "apply with a stub npm that cannot reach the registry for a missing tool: exit 3, names the tool" || fail "apply offline: exit $code $out"
@@ -748,7 +727,7 @@ out="$(bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sourc
 
 # The race of issue 102: the build records what it installed, and the check compares the image with that record, so a
 # release after the build does not fail the image, and a tool that differs from the record does.
-printf 'alpha\talpha\tnpm\talpha-pkg\tlatest\t--version\tall\nbeta\tbeta\tnpm\tbeta-pkg\tlatest\t--version\tall\n' > "$tmp/fx/npm-rec.tsv"
+printf 'alpha\talpha\tnpm\talpha-pkg\tlatest\t--version\nbeta\tbeta\tnpm\tbeta-pkg\tlatest\t--version\n' > "$tmp/fx/npm-rec.tsv"
 rec_prefix="$tmp/rec-prefix"; rec="$tmp/installed.tsv"
 npm_record() { env PATH="$tmp/bin:$PATH" "$@" bash "$TOOLS" --list "$tmp/fx/npm-rec.tsv" apply --prefix "$rec_prefix" --sources npm --record "$rec" --build b1 2>&1; }
 npm_check() { PATH="$rec_prefix/bin:$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/npm-rec.tsv" check --record "$rec" --build "${1:-b1}" 2>&1; }
@@ -858,7 +837,7 @@ out="$(PATH="$tmp/vbin:$PATH" SANDBOX=ok bash "$CLI" check --tag 2026.10.15-1-tr
 [ "$code" = 0 ] && grep -qx 'user: vercel-sandbox' <<<"$out" && grep -qx 'home: /home/vscode' <<<"$out" && grep -q -- '--image workbench:2026.10.15-1-trial' "$tmp/vercel.args" \
   && grep -q 'has each tool at the version that build 2026.10.15-1-trial recorded' <<<"$out" \
   && pass "check boots the tag's sandbox and passes a tool that its build recorded" || fail "check ok: exit $code $out"
-grep -q -- '/opt/digio/tools/tools.sh check --scope image --record /opt/digio/tools/installed.tsv --build "$1" check 2026.10.15-1-trial$' "$tmp/vercel.args" \
+grep -q -- '/opt/digio/tools/tools.sh check --record /opt/digio/tools/installed.tsv --build "$1" check 2026.10.15-1-trial$' "$tmp/vercel.args" \
   && pass "the sandbox checks the image against its own record, with the tag as the build" || fail "sandbox record check: $(cat "$tmp/vercel.args")"
 out="$(PATH="$tmp/vbin:$PATH" SANDBOX=missing bash "$CLI" check --tag x 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -q 'missing: tailscale' <<<"$out" && pass "workbench-image check with a missing tool: exit 1 and names it" || fail "check missing: exit $code $out"

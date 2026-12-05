@@ -107,7 +107,3 @@ Existing deployments keep their captured environments. Preserving them does not 
 If provisioning fails, keep Preview login disabled and repair the Preview-only configuration. Do not reset the root, delete branches, reconnect the coupled integration, restore old Preview credentials or dispatch a Production release.
 
 A lost branch-create response triggers a fresh inventory read, not a reset. Retries reuse a valid database branch. They reuse a live deployment of the same head, and request a new deployment after an error.
-
-## Proof
-
-`factory-sandbox` holds a synthetic product under `fixtures/preview-provision`, and its `Preview provision proof` workflow runs `test` from a pinned commit. That proof uses stub APIs. It does not prove live Vercel or Neon behaviour.

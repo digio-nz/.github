@@ -1,31 +1,27 @@
 #!/usr/bin/env bash
 # tools: the one list of the tools that the workbench image installs, and the verbs that read it.
 #
-#   tools.sh [--list <file>] list [--scope image|all] [--source <s>]   print the rows, from the file only
-#   tools.sh [--list <file>] apply --prefix <dir> --sources <s,...> [--scope image|all] [--record <file> --build <id>]
+#   tools.sh [--list <file>] list [--source <s>]                       print the rows, from the file only
+#   tools.sh [--list <file>] apply --prefix <dir> --sources <s,...> [--record <file> --build <id>]
 #                                                                      install each row of those sources that is missing or older
-#   tools.sh [--list <file>] check [--scope image|all] [--record <file> --build <id>]
-#                                                                      report presence; --record also rejects a row that the build did not record
+#   tools.sh [--list <file>] check [--record <file> --build <id>]      report presence; --record also rejects a row that the build did not record
 #   tools.sh [--list <file>] lint                                      one line per fault in the list and the files that agree with it
-#   tools.sh version-lt <a> <b>                                        exit 0 when version a is older than b, else 1
-#   tools.sh latest-release <owner/repo>                               print the latest GitHub release's version, with no v
 #
 # The list is --list, else tools.tsv beside this script (the image copies both to /opt/digio/tools/), else
 # ../references/tools.tsv. A row's version is latest, or org: the version that versions.tsv, found the same way, gives for
-# the row's command. --scope image is every row, the default; --scope all is only the rows whose scope column is all.
+# the row's command.
 # apply takes the sources in this order: apt, nodesource, npm, installer, gh-release, feature. It installs no feature row:
 # the devcontainer CLI installs the features from the image's devcontainer.json, and apply --sources feature, which needs
 # --record, compares each with the newest release of its channel. apt, nodesource, op, postgresql and feature need root.
 # With --record, apply fails a row that is behind the version that it resolved, and appends "<tool> <version> <build>" to
 # the file. check --record fails a row that the file lacks, that another build recorded, or whose version differs.
 # lint reads TOOLS_DOCKERFILE and TOOLS_DEVCONTAINER; the defaults are the image's Dockerfile and devcontainer.json.
-# version-lt and latest-release expose the version comparison and the release lookup that apply uses.
 # Exit 0 OK; 1 a finding: a fault, a missing tool, a row that the build did not record, or a failed install; 2 bad usage
 # or a bad list; 3 a version or registry cannot be read.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # The packages that the Dockerfile installs itself, before tools.sh: no person runs them, so they are not tools.
 BASE_PACKAGES="ca-certificates build-essential gnupg libegl1 python3-pip python3-venv python3-yaml"
@@ -41,9 +37,9 @@ fi
 has_word() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
 fn_of() { printf 'install_%s' "$(printf '%s' "$1" | tr -c 'a-zA-Z0-9\n' '_')"; }
 
-# parse: one line per row or fault of the list. "ROW<TAB>line<TAB>tool<TAB>command<TAB>source<TAB>package<TAB>version<TAB>probe<TAB>scope"
-# or "FAULT<TAB><message>". The faults are the list's own: the columns, a tool twice, the source, the scope, the version
-# and its version policy.
+# parse: one line per row or fault of the list. "ROW<TAB>line<TAB>tool<TAB>command<TAB>source<TAB>package<TAB>version<TAB>probe"
+# or "FAULT<TAB><message>". The faults are the list's own: the columns, a tool twice, the source, the version and its
+# version policy.
 parse() {
   [ -f "$LIST" ] || { echo "FAULT	$LIST: no such list"; return; }
   local versions="$DIR/versions.tsv"
@@ -54,19 +50,18 @@ parse() {
     /^#/ { next }
     {
       row = $0
-      if (NF != 7) { fault("the row has " NF " columns, not 7: " row); next }
+      if (NF != 6) { fault("the row has " NF " columns, not 6: " row); next }
       bad = 0
       if ($1 in seen) { fault("tool " $1 " is listed twice (first at line " seen[$1] ")"); bad = 1 } else seen[$1] = NR
       if (index(sources, " " $3 " ") == 0) { fault($1 ": unknown source \"" $3 "\": " row); bad = 1 }
       if ($6 !~ /^--?[A-Za-z][A-Za-z-]*$/) { fault($1 ": invalid version probe \"" $6 "\": " row); bad = 1 }
-      if ($7 != "all" && $7 != "image") { fault($1 ": unknown scope \"" $7 "\": " row); bad = 1 }
       if ($5 == "org" && index(orgs, " " $2 " ") == 0) { fault($1 ": version org, and versions.tsv has no row for " $2 ": " row); bad = 1 }
       else if ($5 != "latest" && $5 != "org") { fault($1 ": version \"" $5 "\" is pinned; use latest, or org for a tool of versions.tsv: " row); bad = 1 }
-      if (!bad) printf "ROW\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", NR, $1, $2, $3, $4, $5, $6, $7
+      if (!bad) printf "ROW\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", NR, $1, $2, $3, $4, $5, $6
     }' "$LIST"
 }
 
-# rows <scope> [source]: the valid rows, as the ROW lines without the ROW. A list with a fault exits 2 and names it.
+# rows [source]: the valid rows, as the ROW lines without the ROW. A list with a fault exits 2 and names it.
 ROWS=""
 load() {
   local parsed
@@ -77,8 +72,8 @@ load() {
   fi
   ROWS="$(sed -n 's/^ROW	//p' <<<"$parsed")"
 }
-rows() { # <scope all|image> [source]
-  awk -F'\t' -v scope="$1" -v source="${2:-}" '($8 == "all" || scope == "image") && (source == "" || $4 == source)' <<<"$ROWS"
+rows() { # [source]
+  awk -F'\t' -v source="${1:-}" 'source == "" || $4 == source' <<<"$ROWS"
 }
 
 # The first version number in a command's output, or nothing.
@@ -243,18 +238,16 @@ installed_version() {
 }
 
 cmd_list() {
-  local scope=image source=""
+  local source=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --scope) [ $# -ge 2 ] || usage; scope="$2"; shift 2 ;;
       --source) [ $# -ge 2 ] || usage; source="$2"; shift 2 ;;
       *) usage ;;
     esac
   done
-  case "$scope" in image | all) ;; *) usage ;; esac
   [ -z "$source" ] || has_word "$SOURCES" "$source" || usage
   load
-  rows "$scope" "$source" | cut -f2-8
+  rows "$source" | cut -f2-7
 }
 
 # Generated API commands can return parent help with exit 0 for an unknown child.
@@ -289,16 +282,14 @@ CAPABILITIES
 }
 
 cmd_check() {
-  local scope=image record="" build="" line tool command source package version probe present=0 missing=0 failed=0 v rec
+  local record="" build="" line tool command source package version probe present=0 missing=0 failed=0 v rec
   while [ $# -gt 0 ]; do
     case "$1" in
-      --scope) [ $# -ge 2 ] || usage; scope="$2"; shift 2 ;;
       --record) [ $# -ge 2 ] || usage; record="$2"; shift 2 ;;
       --build) [ $# -ge 2 ] || usage; build="$2"; shift 2 ;;
       *) usage ;;
     esac
   done
-  case "$scope" in image | all) ;; *) usage ;; esac
   { [ -n "$record" ] && [ -n "$build" ]; } || { [ -z "$record" ] && [ -z "$build" ]; } || usage
   load
   while IFS=$'\t' read -r line tool command source package version probe _; do
@@ -325,14 +316,14 @@ cmd_check() {
       echo "$tool present $v"; continue
     fi
     failed=$((failed + 1))
-  done < <(rows "$scope")
+  done < <(rows)
   echo "tools: $present present, $missing missing, $failed failed"
   [ "$missing" -eq 0 ] && [ "$failed" -eq 0 ]
 }
 
 # --- apply --------------------------------------------------------------------------------------------------------------
 
-PREFIX="" STATUS=0 SCOPE=image RECORD="" BUILD="" RESOLVED=""
+PREFIX="" STATUS=0 RECORD="" BUILD="" RESOLVED=""
 worse() { [ "$1" -gt "$STATUS" ] && STATUS="$1"; return 0; }
 need_root() { [ "$(id -u)" = 0 ] || { echo "$1: needs root to install $2" >&2; worse 1; return 1; }; }
 
@@ -355,7 +346,7 @@ record() {
 
 apply_apt() {
   local line tool command source package version probe lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}" installed candidate pkgs="" names="" unknown="" resolved=""
-  [ -n "$(rows "$SCOPE" apt)" ] || { echo "apt: no rows"; return 0; }
+  [ -n "$(rows apt)" ] || { echo "apt: no rows"; return 0; }
   need_root apt "the apt rows" || return 0
   if ! DEBIAN_FRONTEND=noninteractive apt-get update -qq; then
     echo "apt: cannot refresh the package indexes; no apt row was changed" >&2; worse 3; return 0
@@ -371,7 +362,7 @@ apply_apt() {
       dpkg --compare-versions "$installed" lt "$candidate" || continue
     fi
     pkgs="$pkgs $package"; names="$names $tool"
-  done < <(rows "$SCOPE" apt)
+  done < <(rows apt)
   [ -z "$unknown" ] || { echo "apt: no candidate version for:$unknown" >&2; worse 3; }
   # shellcheck disable=SC2086 # one word for each package
   if [ -z "$pkgs" ]; then
@@ -390,7 +381,7 @@ apply_apt() {
   while IFS=$'\t' read -r line tool command source package version probe _; do
     [ -n "$tool" ] || continue
     record "$tool" "$command" "$source" "$package" "$probe" "$(awk -F'\t' -v t="$tool" '$1 == t { print $2 }' <<<"$resolved")"
-  done < <(rows "$SCOPE" apt)
+  done < <(rows apt)
 }
 
 apply_nodesource() {
@@ -417,7 +408,7 @@ apply_nodesource() {
     else
       echo "install failed: $tool Node $major" >&2; worse 1
     fi
-  done < <(rows "$SCOPE" nodesource)
+  done < <(rows nodesource)
 }
 
 # The version of an npm package installed under the prefix, from its package.json; nothing when it is not there.
@@ -518,7 +509,7 @@ apply_npm() {
     else
       echo "install failed: $tool $package@$want" >&2; worse 1
     fi
-  done < <(rows "$SCOPE" npm)
+  done < <(rows npm)
 }
 
 # want_tag <tool> <version> <owner/repo>: the release tag to install, or exit 3 when the latest cannot be read.
@@ -785,7 +776,7 @@ apply_function_rows() { # <source>
     "$fn" "$version" "$package"; rc=$?
     worse "$rc"
     [ "$rc" != 0 ] || record "$tool" "$command" "$source" "$package" "$probe" "$RESOLVED"
-  done < <(rows "$SCOPE" "$1")
+  done < <(rows "$1")
 }
 apply_installer() { apply_function_rows installer; }
 apply_gh-release() { apply_function_rows gh-release; }
@@ -794,7 +785,7 @@ apply_gh-release() { apply_function_rows gh-release; }
 # keeps no record of the version that it resolved, so each is compared with its channel's newest release here instead.
 apply_feature() {
   local line tool command source package version probe newest lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}"
-  [ -n "$(rows "$SCOPE" feature)" ] || { echo "feature: no rows"; return 0; }
+  [ -n "$(rows feature)" ] || { echo "feature: no rows"; return 0; }
   need_root feature "the package indexes that the feature rows read" || return 0
   if ! DEBIAN_FRONTEND=noninteractive apt-get update -qq; then
     echo "feature: cannot refresh the package indexes; no feature row was recorded" >&2; worse 3; return 0
@@ -808,7 +799,7 @@ apply_feature() {
       echo "feature: cannot read the newest release of $tool" >&2; worse 3; continue
     fi
     record "$tool" "$command" "$source" "$package" "$probe" "$newest"
-  done < <(rows "$SCOPE" feature)
+  done < <(rows feature)
   rm -rf "${lists:?}"/*
 }
 
@@ -818,14 +809,12 @@ cmd_apply() {
     case "$1" in
       --prefix) [ $# -ge 2 ] || usage; PREFIX="$2"; shift 2 ;;
       --sources) [ $# -ge 2 ] || usage; sources="$(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
-      --scope) [ $# -ge 2 ] || usage; SCOPE="$2"; shift 2 ;;
       --record) [ $# -ge 2 ] || usage; RECORD="$2"; shift 2 ;;
       --build) [ $# -ge 2 ] || usage; BUILD="$2"; shift 2 ;;
       *) usage ;;
     esac
   done
   { [ -n "$PREFIX" ] && [ -n "$sources" ]; } || usage
-  case "$SCOPE" in image | all) ;; *) usage ;; esac
   { [ -n "$RECORD" ] && [ -n "$BUILD" ]; } || { [ -z "$RECORD" ] && [ -z "$BUILD" ]; } || usage
   for s in $sources; do
     has_word "$INSTALL_ORDER" "$s" || { echo "tools: apply takes the sources $INSTALL_ORDER; not $s" >&2; exit 2; }
@@ -946,13 +935,5 @@ case "$cmd" in
   apply) cmd_apply "$@" ;;
   check) cmd_check "$@" ;;
   lint) cmd_lint "$@" ;;
-  version-lt) [ $# -eq 2 ] || usage; ver_lt "$1" "$2" ;;
-  latest-release)
-    [ $# -eq 1 ] || usage
-    tag="$(latest_tag "$1")" || exit 3
-    version="$(printf '%s' "$tag" | sed -E 's/^[^0-9]*//; s/[^0-9.].*$//')"
-    [ -n "$version" ] || exit 3
-    printf '%s\n' "$version"
-    ;;
   *) usage ;;
 esac

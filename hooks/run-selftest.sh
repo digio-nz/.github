@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Offline proof for run.sh through real pushes: a clone whose core.hooksPath points at shims/, set in the clone by
-# install.sh or globally as the workbench image and Codespace do, runs every pre-push script, then the clone's own
-# .git/hooks pre-push and a committed .githooks/pre-push. run.sh must never chain back into shims/, which would call
+# Offline proof for run.sh through real pushes: a clone whose core.hooksPath points at shims/, set in the clone, globally
+# or in the system gitconfig as the workbench image does, runs every pre-push script, then the clone's own .git/hooks
+# pre-push and a committed .githooks/pre-push. run.sh must never chain back into shims/, which would call
 # it again without end. A missing secret-guard.sh fails closed.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
-# shellcheck source=../lib/host.sh
-. "$ROOT/lib/host.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 passes=0 failures=0
@@ -24,13 +22,20 @@ pw="$(printf 'k%.0s' {1..12})"
 push() {
   git checkout -q -b "$1" origin/main 2>/dev/null || git checkout -q -b "$1"
   printf '%s\n' "${2:-ok}" > "$1.txt"; git add -A; git commit -q -m "$1"
-  err="$(host_timeout 20 git push -q origin "$1" 2>&1)"; rc=$?
+  err="$(timeout 20 git push -q origin "$1" 2>&1)"; rc=$?
 }
 git commit -q --allow-empty -m base && git push -q --no-verify origin HEAD:main
 
-bash "$ROOT/hooks/install.sh" "$tmp/clone" >/dev/null
+# git runs a trigger folder only through its committed shim.
+for d in "$ROOT"/hooks/*/; do
+  t="$(basename "$d")"
+  [ "$t" = shims ] && continue
+  [ -x "$ROOT/hooks/shims/$t" ] && pass "hooks/shims/$t runs hooks/$t" || fail "hooks/$t has no executable hooks/shims/$t, so git never runs it"
+done
+
+git config core.hooksPath "$ROOT/hooks/shims"
 push clean
-[ "$rc" = 0 ] && pass "a clean push through the clone's hooksPath finishes" || fail "clean push through install.sh: rc=$rc err=[$err]"
+[ "$rc" = 0 ] && pass "a clean push through the clone's hooksPath finishes" || fail "clean push through the clone's hooksPath: rc=$rc err=[$err]"
 printf '#!/bin/sh\necho own >> "%s/own.log"\n' "$tmp" > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
 push chained
 [ "$rc" = 0 ] && [ "$(cat "$tmp/own.log" 2>/dev/null)" = own ] && pass "the clone's own .git/hooks pre-push runs once after the hook scripts" || fail "own hook: rc=$rc log=[$(cat "$tmp/own.log" 2>/dev/null)] err=[$err]"
@@ -57,25 +62,10 @@ push global
 [ "$rc" = 0 ] && pass "a clean push through a global hooksPath finishes" || fail "clean push through global hooksPath: rc=$rc err=[$err]"
 push global-leak "DATABASE_URL=postgres://app:${pw}@db/app"
 [ "$rc" = 1 ] && pass "a credential is refused through a global hooksPath" || fail "global credential: rc=$rc err=[$err]"
-
-# install.sh --global --check against the path we just set.
-out="$(bash "$ROOT/hooks/install.sh" --global --check 2>&1)"; code=$?
-[ "$code" = 0 ] && grep -q "ok: global hooks -> $ROOT/hooks/shims" <<<"$out" && pass "install.sh --global --check accepts the set path" || fail "install --global --check: exit $code $out"
-
-# install.sh refuses a repo that already has a foreign hooksPath (husky / lefthook).
-git config --unset --global core.hooksPath || true
-git -C "$tmp/clone" config --local core.hooksPath .husky/_
-out="$(bash "$ROOT/hooks/install.sh" "$tmp/clone" 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -q "has core.hooksPath set to '.husky/_'" <<<"$out" && pass "install.sh refuses to overwrite a husky hooksPath" || fail "husky refuse: exit $code $out"
-git -C "$tmp/clone" config --unset --local core.hooksPath
-
-# install.sh takes over a repo that points at its own committed .githooks; run.sh still chains to them.
-git -C "$tmp/clone" config --local core.hooksPath .githooks
-out="$(bash "$ROOT/hooks/install.sh" "$tmp/clone" 2>&1)"; code=$?
-[ "$code" = 0 ] && [ "$(git -C "$tmp/clone" config --local --get core.hooksPath)" = "$ROOT/hooks/shims" ] \
-  && pass "install.sh takes over a .githooks hooksPath (run.sh chains to it)" || fail ".githooks takeover: exit $code $out"
+git config --unset --global core.hooksPath
 
 # commit-msg: the agent-trailer strip runs, then the repo's committed commit-msg hook.
+git -C "$tmp/clone" config --local core.hooksPath "$ROOT/hooks/shims"
 mkdir -p .githooks
 printf '#!/bin/sh\ncp "$1" "%s/committed-msg"\n' "$tmp" > .githooks/commit-msg; chmod +x .githooks/commit-msg
 git checkout -q -b trailer origin/main
@@ -97,9 +87,9 @@ git config --file "$sys" core.hooksPath "$ROOT/hooks/shims"
 ( unset GIT_CONFIG_NOSYSTEM; export GIT_CONFIG_SYSTEM="$sys"
   push system-clean; [ "$rc" = 0 ] || exit 11
   push system-leak "DATABASE_URL=postgres://app:${pw}@db/app"; [ "$rc" = 1 ] && grep -q BLOCKED <<<"$err" || exit 12
-  bash "$ROOT/hooks/install.sh" --system --check >/dev/null || exit 13 )
+  bash "$ROOT/image/scripts/git-hooks.sh" || exit 13 )
 code=$?
-[ "$code" = 0 ] && pass "a system hooksPath (the workbench image) guards a push and install.sh --system --check sees it" || fail "system hooksPath: code $code"
+[ "$code" = 0 ] && pass "a system hooksPath (the workbench image) guards a push and git-hooks.sh accepts it" || fail "system hooksPath: code $code"
 
 # Worker sandboxes pin core.hooksPath through GIT_CONFIG_* (digio-skills dispatch). That wins over the system and
 # global path, so the shim of this repo does not also run: the worker's own hook calls the guard once.
@@ -113,10 +103,6 @@ code=$?
   && pass "a GIT_CONFIG_* worker hooksPath replaces the shim of this repo (no double run; the worker hook owns the guard)" \
   || fail "worker pin: code $code log=[$(cat "$tmp/worker.log" 2>/dev/null)]"
 git config --unset --global core.hooksPath
-
-# install.sh fails closed when the guard is missing.
-out="$(bash "$tmp/hooks-missing/install.sh" --global 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -q 'missing or unreadable' <<<"$out" && pass "install.sh fails closed when secret-guard.sh is missing" || fail "install missing guard: exit $code $out"
 
 printf '\nrun selftest: %d passed, %d failed\n' "$passes" "$failures"
 [ "$failures" -eq 0 ]

@@ -120,7 +120,7 @@ for mode in "${modes[@]}"; do
   [ "$got" = preset ] || fail "mode '$mode' overwrote a preset NODE_AUTH_TOKEN"
 done
 
-# On a machine, a GH_TOKEN in the environment (a Hermes job) wins over the gh login.
+# A GH_TOKEN in the environment wins over the gh login.
 got="$(env -i HOME="$TEST_DIR" PATH="$PATH" GH_TOKEN=from-gh-token sh -c ". '$DIR/node-auth-token.sh'; printf %s \"\${NODE_AUTH_TOKEN:-}\"")"
 [ "$got" = from-gh-token ] || fail "node-auth-token.sh did not take NODE_AUTH_TOKEN from GH_TOKEN: '$got'"
 got="$(env -i HOME="$TEST_DIR" PATH="$PATH" GH_TOKEN=from-gh-token sh -c ". '$DIR/node-auth-token.sh'; printf %s \"\${NIX_CONFIG:-}\"")"

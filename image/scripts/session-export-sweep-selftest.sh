@@ -77,7 +77,7 @@ if grep -Fq "$DIGIO_HISTORY_DATABASE_URL" "$log"; then
   fail "the scheduler wrote the database URL to its log"
 fi
 
-# once: the entrypoint the loop and dotfiles' jobs/session-sweep.sh both run.
+# once: the sweep that the loop runs.
 once_log="$TEST_DIR/once.log"
 once() { SESSION_SWEEP_LOG="$once_log" DIGIO_SKILLS_ROOT="$HOME/.digio/skills" bash "$TEST_DIR/session-export-sweep.sh" once "$@"; }
 : > "$SWEEP_CALLS"
