@@ -2,9 +2,10 @@
 # tools: the one list of the tools that the workbench image installs, and the verbs that read it.
 #
 #   tools.sh [--list <file>] list [--scope image|all] [--source <s>]   print the rows, from the file only
-#   tools.sh [--list <file>] apply --prefix <dir> --sources <s,...> [--scope image|all]
+#   tools.sh [--list <file>] apply --prefix <dir> --sources <s,...> [--scope image|all] [--record <file> --build <id>]
 #                                                                      install each row of those sources that is missing or older
-#   tools.sh [--list <file>] check [--scope image|all] [--latest]      report presence; --latest also rejects stale or unverified tools
+#   tools.sh [--list <file>] check [--scope image|all] [--record <file> --build <id>]
+#                                                                      report presence; --record also rejects a row that the build did not record
 #   tools.sh [--list <file>] lint                                      one line per fault in the list and the files that agree with it
 #   tools.sh version-lt <a> <b>                                        exit 0 when version a is older than b, else 1
 #   tools.sh latest-release <owner/repo>                               print the latest GitHub release's version, with no v
@@ -12,21 +13,24 @@
 # The list is --list, else tools.tsv beside this script (the image copies both to /opt/digio/tools/), else
 # ../references/tools.tsv. A row's version is latest, or org: the version that versions.tsv, found the same way, gives for
 # the row's command. --scope image is every row, the default; --scope all is only the rows whose scope column is all.
-# apply installs the sources in this order: apt, nodesource, npm, installer, gh-release. It never installs a feature row:
-# the devcontainer CLI installs the features from the image's devcontainer.json. apt, nodesource, op and postgresql need root.
+# apply takes the sources in this order: apt, nodesource, npm, installer, gh-release, feature. It installs no feature row:
+# the devcontainer CLI installs the features from the image's devcontainer.json, and apply --sources feature, which needs
+# --record, compares each with the newest release of its channel. apt, nodesource, op, postgresql and feature need root.
+# With --record, apply fails a row that is behind the version that it resolved, and appends "<tool> <version> <build>" to
+# the file. check --record fails a row that the file lacks, that another build recorded, or whose version differs.
 # lint reads TOOLS_DOCKERFILE and TOOLS_DEVCONTAINER; the defaults are the image's Dockerfile and devcontainer.json.
-# version-lt and latest-release expose the version comparison and the release lookup that apply and check use.
-# Exit 0 OK; 1 a finding: a fault, a missing or stale tool, or a failed install; 2 bad usage or a bad list; 3 freshness
-# cannot be verified because a version or registry cannot be read.
+# version-lt and latest-release expose the version comparison and the release lookup that apply uses.
+# Exit 0 OK; 1 a finding: a fault, a missing tool, a row that the build did not record, or a failed install; 2 bad usage
+# or a bad list; 3 a version or registry cannot be read.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # The packages that the Dockerfile installs itself, before tools.sh: no person runs them, so they are not tools.
 BASE_PACKAGES="ca-certificates build-essential gnupg libegl1 python3-pip python3-venv python3-yaml"
 SOURCES="apt nodesource npm installer gh-release feature"
-INSTALL_ORDER="apt nodesource npm installer gh-release"
+INSTALL_ORDER="apt nodesource npm installer gh-release feature"
 
 LIST=""
 if [ "${1:-}" = --list ]; then [ $# -ge 2 ] || usage; LIST="$2"; shift 2; fi
@@ -102,14 +106,10 @@ npm_command_version() {
     process.stdout.write(pkg.version);
   ' "$(command -v "$1")" "$2" 2>/dev/null
 }
-apt_lists_present() {
-  local lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}"
-  [ -d "$lists" ] && find "$lists" -maxdepth 1 -type f -name '*Packages*' -print -quit 2>/dev/null | grep -q .
-}
 # The candidate version in the configured APT repository.
 apt_latest() {
-  local candidate
-  apt_lists_present || return 3
+  local candidate lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}"
+  { [ -d "$lists" ] && find "$lists" -maxdepth 1 -type f -name '*Packages*' -print -quit 2>/dev/null | grep -q .; } || return 3
   candidate="$(apt-cache policy "$1" 2>/dev/null | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | sed -n '1p')"
   [ -n "$candidate" ] && [ "$candidate" != "(none)" ] || return 3
   printf '%s' "$candidate"
@@ -187,46 +187,19 @@ docker_package() {
   done
   return 3
 }
-# latest_of <tool> <source> <package>: the newest version that the row's own install channel offers, for check --latest.
-latest_of() {
-  local repo tag deb
-  case "$2" in
-    apt) apt_latest "$3" ;;
-    nodesource) apt_latest nodejs ;;
-    npm) npm view "$3" version 2>/dev/null || return 3 ;;
-    installer)
-      if [ "$1" = op ] || [ "$1" = postgresql ]; then apt_latest "$3"; return; fi
-      if [ "$1" = grok ]; then grok_latest "$3"; return; fi
-      repo="$(github_repo "$3")" || return 3
-      tag="$(latest_tag "$repo")" || return 3
-      printf '%s' "${tag#v}" ;;
-    gh-release)
-      repo="$(github_repo "$3")" || return 3
-      tag="$(latest_tag "$repo")" || return 3
-      printf '%s' "${tag#v}" ;;
-    feature)
-      case "$1" in
-        gh) repo=cli/cli ;;
-        sshd) apt_latest openssh-server; return ;;
-        docker) deb="$(docker_package)" || return 3; apt_latest "$deb"; return ;;
-        tailscale) tailscale_latest; return ;;
-        *) return 3 ;;
-      esac
-      tag="$(latest_tag "$repo")" || return 3
-      printf '%s' "${tag#v}" ;;
+# feature_latest <tool>: the newest version that a feature row's channel offers.
+feature_latest() {
+  local tag deb
+  case "$1" in
+    gh) tag="$(latest_tag cli/cli)" || return 3; printf '%s' "${tag#v}" ;;
+    sshd) apt_latest openssh-server ;;
+    docker) deb="$(docker_package)" || return 3; apt_latest "$deb" ;;
+    tailscale) tailscale_latest ;;
     *) return 3 ;;
   esac
 }
-# has_latest_lookup <tool> <source> <package>: whether latest_of has a lookup for the row.
-has_latest_lookup() {
-  case "$2" in
-    apt | nodesource | npm) return 0 ;;
-    gh-release) github_repo "$3" >/dev/null ;;
-    installer) [ "$1" = op ] || [ "$1" = postgresql ] || [ "$1" = grok ] || github_repo "$3" >/dev/null ;;
-    feature) case "$1" in gh | sshd | docker | tailscale) return 0 ;; *) return 1 ;; esac ;;
-    *) return 1 ;;
-  esac
-}
+# has_feature_lookup <tool>: whether feature_latest has a lookup for the feature row.
+has_feature_lookup() { case "$1" in gh | sshd | docker | tailscale) return 0 ;; *) return 1 ;; esac; }
 # package_for <tool> <source> <package>: the Debian package that owns the installed version, when there is one.
 package_for() {
   case "$2" in
@@ -242,7 +215,7 @@ package_for() {
     *) return 1 ;;
   esac
 }
-# is_behind <tool> <source> <package> <shown-version> <latest-version>: 0 behind, 1 current, 3 unverified.
+# is_behind <tool> <source> <package> <installed-version> <resolved-version>: 0 behind, 1 current, 3 unverified.
 is_behind() {
   local deb installed
   if deb="$(package_for "$1" "$2" "$3")"; then
@@ -252,6 +225,21 @@ is_behind() {
     return 1
   fi
   ver_lt "$4" "$5"
+}
+# installed_version <tool> <command> <source> <package> <probe>: the version of a row in this image, as apply --record
+# writes it and check --record reads it: the Debian version of a package row, the npm package version of humanlayer, else
+# the first version that the probe prints.
+installed_version() {
+  local deb v
+  if deb="$(package_for "$1" "$3" "$4")"; then
+    v="$(dpkg-query -W -f='${Version}' "$deb" 2>/dev/null)"
+  elif [ "$1" = humanlayer ]; then
+    v="$(npm_command_version "$2" "$4")"
+  else
+    v="$(present_version "$2" "$5")"; [ "$v" != "(no version)" ] || v=""
+  fi
+  [ -n "$v" ] || return 3
+  printf '%s' "$v"
 }
 
 cmd_list() {
@@ -301,68 +289,72 @@ CAPABILITIES
 }
 
 cmd_check() {
-  local scope=image latest=0 line tool command source package version probe present=0 missing=0 behind=0 unknown=0 v newest rc
+  local scope=image record="" build="" line tool command source package version probe present=0 missing=0 failed=0 v rec
   while [ $# -gt 0 ]; do
     case "$1" in
       --scope) [ $# -ge 2 ] || usage; scope="$2"; shift 2 ;;
-      --latest) latest=1; shift ;;
+      --record) [ $# -ge 2 ] || usage; record="$2"; shift 2 ;;
+      --build) [ $# -ge 2 ] || usage; build="$2"; shift 2 ;;
       *) usage ;;
     esac
   done
   case "$scope" in image | all) ;; *) usage ;; esac
+  { [ -n "$record" ] && [ -n "$build" ]; } || { [ -z "$record" ] && [ -z "$build" ]; } || usage
   load
-  if [ "$latest" = 1 ] && command -v apt-cache >/dev/null 2>&1 && ! apt_lists_present; then
-    echo "apt indexes: none in ${TOOLS_APT_LISTS:-/var/lib/apt/lists}; run apt-get update as root before check --latest"
-  fi
   while IFS=$'\t' read -r line tool command source package version probe _; do
     [ -n "$tool" ] || continue
     if ! command -v "$command" >/dev/null 2>&1; then
       echo "$tool missing"; missing=$((missing + 1)); continue
     fi
     present=$((present + 1))
-    v="$(present_version "$command" "$probe")"
     if [ "$tool" = humanlayer ] && ! check_humanlayer "$command"; then
-      echo "humanlayer present $v behind required capabilities"; behind=$((behind + 1)); continue
+      echo "humanlayer present $(present_version "$command" "$probe"); behind required capabilities"; failed=$((failed + 1)); continue
     fi
-    if [ "$latest" = 1 ]; then
-      if [ "$v" = "(no version)" ]; then
-        echo "$tool present; installed version unavailable from $command $probe"; unknown=$((unknown + 1)); continue
-      fi
-      if [ "$tool" = humanlayer ]; then
-        if ! v="$(npm_command_version "$command" "$package")"; then
-          echo "humanlayer present; installed npm package version unavailable"; unknown=$((unknown + 1)); continue
-        fi
-      fi
-      if [ "$version" = org ]; then
-        newest="$(org_version "$command")" || { unknown=$((unknown + 1)); continue; }
-        if [ "$v" != "$newest" ]; then echo "$tool present $v, not the organisation's $newest"; behind=$((behind + 1)); continue; fi
-        echo "$tool present $v"; continue
-      fi
-      if ! newest="$(latest_of "$tool" "$source" "$package")" || [ -z "$newest" ]; then
-        echo "$tool present $v; latest stable unavailable"; unknown=$((unknown + 1)); continue
-      fi
-      if is_behind "$tool" "$source" "$package" "$v" "$newest"; then
-        echo "$tool present $v behind $newest"; behind=$((behind + 1)); continue
-      else
-        rc=$?
-        if [ "$rc" = 3 ]; then echo "$tool present $v; installed package version unavailable"; unknown=$((unknown + 1)); continue; fi
-      fi
+    if [ -z "$record" ]; then echo "$tool present $(present_version "$command" "$probe")"; continue; fi
+    if ! v="$(installed_version "$tool" "$command" "$source" "$package" "$probe")"; then
+      echo "$tool present; installed version unreadable"; failed=$((failed + 1)); continue
     fi
-    echo "$tool present $v"
+    rec="$(awk -F'\t' -v t="$tool" '$1 == t { r = $2 "\t" $3 } END { printf "%s", r }' "$record" 2>/dev/null)"
+    if [ -z "$rec" ]; then
+      echo "$tool present $v; not in $record"
+    elif [ "${rec#*$'\t'}" != "$build" ]; then
+      echo "$tool present $v; recorded by build ${rec#*$'\t'}, not $build"
+    elif [ "${rec%%$'\t'*}" != "$v" ]; then
+      echo "$tool present $v; the build recorded ${rec%%$'\t'*}"
+    else
+      echo "$tool present $v"; continue
+    fi
+    failed=$((failed + 1))
   done < <(rows "$scope")
-  echo "tools: $present present, $missing missing, $behind behind, $unknown latest unavailable"
-  [ "$unknown" -eq 0 ] || return 3
-  [ "$missing" -eq 0 ] && [ "$behind" -eq 0 ]
+  echo "tools: $present present, $missing missing, $failed failed"
+  [ "$missing" -eq 0 ] && [ "$failed" -eq 0 ]
 }
 
 # --- apply --------------------------------------------------------------------------------------------------------------
 
-PREFIX="" STATUS=0 SCOPE=image
+PREFIX="" STATUS=0 SCOPE=image RECORD="" BUILD="" RESOLVED=""
 worse() { [ "$1" -gt "$STATUS" ] && STATUS="$1"; return 0; }
 need_root() { [ "$(id -u)" = 0 ] || { echo "$1: needs root to install $2" >&2; worse 1; return 1; }; }
 
+# record <tool> <command> <source> <package> <probe> <resolved>: with --record, the row's installed version must not be
+# behind the version that apply resolved for it, and the record gets "<tool><TAB><version><TAB><build>".
+record() {
+  local v rc
+  [ -n "$RECORD" ] || return 0
+  if [ -z "$6" ]; then echo "record: $1 has no version that this build resolved" >&2; worse 1; return 0; fi
+  if ! command -v "$2" >/dev/null 2>&1 || ! v="$(installed_version "$1" "$2" "$3" "$4" "$5")"; then
+    echo "record: $1 has no installed version to read" >&2; worse 1; return 0
+  fi
+  is_behind "$1" "$3" "$4" "$v" "$6"; rc=$?
+  case "$rc" in
+    0) echo "record: $1 $v is behind $6, the version that this build resolved" >&2; worse 1; return 0 ;;
+    3) echo "record: $1 $v cannot be compared with $6" >&2; worse 1; return 0 ;;
+  esac
+  printf '%s\t%s\t%s\n' "$1" "$v" "$BUILD" >> "$RECORD" || { echo "record: cannot write $RECORD" >&2; worse 1; }
+}
+
 apply_apt() {
-  local line tool command source package version lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}" installed candidate pkgs="" names="" unknown=""
+  local line tool command source package version probe lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}" installed candidate pkgs="" names="" unknown="" resolved=""
   [ -n "$(rows "$SCOPE" apt)" ] || { echo "apt: no rows"; return 0; }
   need_root apt "the apt rows" || return 0
   if ! DEBIAN_FRONTEND=noninteractive apt-get update -qq; then
@@ -371,30 +363,38 @@ apply_apt() {
   # A row is installed when its command is missing, dpkg does not own its package, or the candidate is newer.
   while IFS=$'\t' read -r line tool command source package version probe _; do
     [ -n "$tool" ] || continue
+    candidate="$(apt_latest "$package")" || candidate=""
+    resolved="$resolved$tool	$candidate
+"
     if command -v "$command" >/dev/null 2>&1 && installed="$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)"; then
-      if ! candidate="$(apt_latest "$package")"; then unknown="$unknown $tool"; continue; fi
+      [ -n "$candidate" ] || { unknown="$unknown $tool"; continue; }
       dpkg --compare-versions "$installed" lt "$candidate" || continue
     fi
     pkgs="$pkgs $package"; names="$names $tool"
   done < <(rows "$SCOPE" apt)
   [ -z "$unknown" ] || { echo "apt: no candidate version for:$unknown" >&2; worse 3; }
-  if [ -z "$pkgs" ]; then rm -rf "${lists:?}"/*; echo "apt: every row current"; return 0; fi
   # shellcheck disable=SC2086 # one word for each package
-  if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null; then
-    rm -rf "${lists:?}"/*
+  if [ -z "$pkgs" ]; then
+    echo "apt: every row current"
+  elif DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null; then
     echo "apt: installed$names"
   else
     rm -rf "${lists:?}"/*
     echo "apt: install failed:$names" >&2; worse 1; return 0
   fi
+  rm -rf "${lists:?}"/*
   # Debian names the fd binary fdfind, because another package has fd.
   if has_word "$names" fd && ! command -v fd >/dev/null 2>&1 && command -v fdfind >/dev/null 2>&1; then
     mkdir -p "$PREFIX/bin" && ln -sf "$(command -v fdfind)" "$PREFIX/bin/fd" && echo "apt: linked fd to fdfind"
   fi
+  while IFS=$'\t' read -r line tool command source package version probe _; do
+    [ -n "$tool" ] || continue
+    record "$tool" "$command" "$source" "$package" "$probe" "$(awk -F'\t' -v t="$tool" '$1 == t { print $2 }' <<<"$resolved")"
+  done < <(rows "$SCOPE" apt)
 }
 
 apply_nodesource() {
-  local line tool command source package version have want script major
+  local line tool command source package version probe have want script major
   while IFS=$'\t' read -r line tool command source package version probe _; do
     [ -n "$tool" ] || continue
     major="$(node_major)" || { worse 2; continue; }
@@ -403,12 +403,17 @@ apply_nodesource() {
       worse 3; continue
     fi
     have="$(node --version 2>/dev/null | version_in)"
-    if [ "${have%%.*}" = "$major" ] && ! ver_lt "$have" "$want"; then echo "$tool current $have"; continue; fi
+    if [ "${have%%.*}" = "$major" ] && ! ver_lt "$have" "$want"; then
+      echo "$tool current $have"; record "$tool" "$command" "$source" "$package" "$probe" "$want"; continue
+    fi
     need_root nodesource "$tool Node $major" || continue
     script="$(curl -fsSL "https://deb.nodesource.com/setup_$major.x")" || { echo "nodesource: cannot reach the setup script for Node $major; $tool is missing" >&2; worse 3; continue; }
-    if bash -c "$script" >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nodejs >/dev/null; then
+    # NodeSource can publish a release after nodejs.org lists it, so the install resolves to the channel's candidate.
+    if bash -c "$script" >/dev/null && { want="$(apt_latest nodejs)" || want=""; } \
+      && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nodejs >/dev/null; then
       rm -rf /var/lib/apt/lists/*
       echo "installed $tool $(node --version 2>/dev/null | version_in)"
+      record "$tool" "$command" "$source" "$package" "$probe" "$want"
     else
       echo "install failed: $tool Node $major" >&2; worse 1
     fi
@@ -471,7 +476,8 @@ apply_npm() {
     fi
     if [ "$version" = latest ]; then
       if ! want="$(npm view "$package" version 2>/dev/null)" || [ -z "$want" ]; then
-        if [ -n "$have" ]; then echo "$tool kept $have: the registry cannot be reached for $package"
+        if [ -n "$have" ]; then
+          echo "$tool kept $have: the registry cannot be reached for $package"; record "$tool" "$command" "$source" "$package" "$probe" ""
         else echo "npm: the registry cannot be reached for $package; $tool is missing" >&2; worse 3; fi
         continue
       fi
@@ -480,8 +486,9 @@ apply_npm() {
     else
       want="$version"
     fi
-    if [ "$version" = org ] && [ "$have" = "$want" ]; then echo "$tool current $have"; continue; fi
-    if [ "$version" != org ] && [ -n "$have" ] && ! ver_lt "$have" "$want"; then echo "$tool current $have"; continue; fi
+    if { [ "$version" = org ] && [ "$have" = "$want" ]; } || { [ "$version" != org ] && [ -n "$have" ] && ! ver_lt "$have" "$want"; }; then
+      echo "$tool current $have"; record "$tool" "$command" "$source" "$package" "$probe" "$want"; continue
+    fi
     script_arg=""
     # npm 12 blocks unapproved lifecycle scripts even when ignore-scripts is false.
     if ! ver_lt "$npm_version" 12.0.0; then script_arg="--allow-scripts=$package"; fi
@@ -500,14 +507,14 @@ apply_npm() {
             worse 1; continue
           fi
           if output="$("$PREFIX/bin/$command" "$probe" </dev/null 2>&1)"; then
-            echo "installed $tool $want${have:+ (was $have)}"
+            echo "installed $tool $want${have:+ (was $have)}"; record "$tool" "$command" "$source" "$package" "$probe" "$want"
             continue
           fi
         fi
         echo "install failed: $tool $package@$want; $command $probe failed: $output" >&2
         worse 1; continue
       fi
-      echo "installed $tool $want${have:+ (was $have)}"
+      echo "installed $tool $want${have:+ (was $have)}"; record "$tool" "$command" "$source" "$package" "$probe" "$want"
     else
       echo "install failed: $tool $package@$want" >&2; worse 1
     fi
@@ -521,6 +528,7 @@ want_tag() {
 }
 
 # install_<tool> <version> <package>: one function for each installer and gh-release row, because each takes its own options.
+# Each sets RESOLVED to the version that it resolved, which apply --record compares with the installed one.
 
 install_op() {
   local version="$1" package="$2" key policy arch
@@ -543,6 +551,7 @@ install_op() {
     || ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$package" >/dev/null; then
     rm -f "$key" "$policy"; echo "install failed: op" >&2; return 1
   fi
+  RESOLVED="$(apt_latest "$package")"
   rm -f "$key" "$policy"; rm -rf /var/lib/apt/lists/*
   echo "installed op $(op --version 2>/dev/null | version_in)"
 }
@@ -581,6 +590,7 @@ install_postgresql() {
     || ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$package" >/dev/null; then
     rm -f "$key"; rm -rf /var/lib/apt/lists/*; echo "install failed: postgresql $package" >&2; return 1
   fi
+  RESOLVED="$(apt_latest "$package")"
   rm -f "$key"; rm -rf /var/lib/apt/lists/*
   echo "installed postgresql $(dpkg-query -W -f='${Version}' "$package")"
 }
@@ -591,6 +601,7 @@ install_actionlint() {
   local version="$1" repo="$2" tag have os arch asset sums tmp want got
   have="$("$PREFIX/bin/actionlint" --version 2>/dev/null | version_in)"
   if ! tag="$(want_tag actionlint "$version" "$repo")"; then [ -n "$have" ] && { echo "actionlint kept $have"; return 0; }; return 3; fi
+  RESOLVED="${tag#v}"
   if [ -n "$have" ] && ! ver_lt "$have" "${tag#v}"; then echo "actionlint current $have"; return 0; fi
   case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) echo "actionlint: no release for $(uname -s)" >&2; return 1 ;; esac
   case "$(uname -m)" in x86_64 | amd64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "actionlint: no release for $(uname -m)" >&2; return 1 ;; esac
@@ -620,6 +631,7 @@ install_t3() {
   local version="$1" repo="$2" tag have os arch asset tmp want got
   have="$("$PREFIX/bin/t3" --version 2>/dev/null | version_in)"
   if ! tag="$(want_tag t3 "$version" "$repo")"; then [ -n "$have" ] && { echo "t3 kept $have"; return 0; }; return 3; fi
+  RESOLVED="${tag#v}"
   if [ -n "$have" ] && ! ver_lt "$have" "${tag#v}"; then echo "t3 current $have"; return 0; fi
   case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) echo "t3: no release for $(uname -s)" >&2; return 1 ;; esac
   case "$(uname -m)" in x86_64 | amd64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "t3: no release for $(uname -m)" >&2; return 1 ;; esac
@@ -647,6 +659,7 @@ install_uv() {
   local version="$1" repo="$2" tag have os arch asset tmp want got bin
   have="$("$PREFIX/bin/uv" --version 2>/dev/null | version_in)"
   if ! tag="$(want_tag uv "$version" "$repo")"; then [ -n "$have" ] && { echo "uv kept $have"; return 0; }; return 3; fi
+  RESOLVED="${tag#v}"
   if [ -n "$have" ] && ! ver_lt "$have" "${tag#v}"; then echo "uv current $have"; return 0; fi
   case "$(uname -s)" in Linux) os="unknown-linux-gnu" ;; Darwin) os="apple-darwin" ;; *) echo "uv: no release for $(uname -s)" >&2; return 1 ;; esac
   case "$(uname -m)" in x86_64 | amd64) arch=x86_64 ;; aarch64 | arm64) arch=aarch64 ;; *) echo "uv: no release for $(uname -m)" >&2; return 1 ;; esac
@@ -678,7 +691,7 @@ install_agy() {
   local version="$1" repo="$2" tag have os arch asset tmp want got
   have="$("$PREFIX/bin/agy" --version 2>/dev/null | version_in)"
   if ! tag="$(want_tag agy "$version" "$repo")"; then [ -n "$have" ] && { echo "agy kept $have"; return 0; }; return 3; fi
-  tag="${tag#v}"
+  tag="${tag#v}"; RESOLVED="$tag"
   if [ -n "$have" ] && ! ver_lt "$have" "$tag"; then echo "agy current $have"; return 0; fi
   case "$(uname -s)" in Linux) os=linux ;; Darwin) os=mac ;; *) echo "agy: no release for $(uname -s)" >&2; return 1 ;; esac
   case "$(uname -m)" in x86_64 | amd64) arch=x64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "agy: no release for $(uname -m)" >&2; return 1 ;; esac
@@ -715,6 +728,7 @@ install_grok() {
   else
     want="$version"
   fi
+  RESOLVED="$want"
   if [ -n "$have" ] && ! ver_lt "$have" "$want"; then echo "grok current $have"; return 0; fi
   case "$(uname -s)" in Linux) os=linux ;; Darwin) os=macos ;; *) echo "grok: no build for $(uname -s)" >&2; return 1 ;; esac
   case "$(uname -m)" in x86_64 | amd64) arch=x86_64 ;; aarch64 | arm64) arch=aarch64 ;; *) echo "grok: no build for $(uname -m)" >&2; return 1 ;; esac
@@ -742,7 +756,7 @@ install_no_mistakes() {
     || { echo "no-mistakes: unknown installer: $installer" >&2; return 1; }
   repo="$(github_repo "$installer")" || { echo "no-mistakes: cannot resolve the repository from $installer" >&2; return 1; }
   want="$(latest_tag "$repo")" || { echo "no-mistakes: cannot read the latest release of $repo" >&2; return 3; }
-  want="${want#v}"
+  want="${want#v}"; RESOLVED="$want"
   have="$("$PREFIX/bin/no-mistakes" --version </dev/null 2>/dev/null | version_in)"
   if [ -n "$have" ] && ! ver_lt "$have" "$want"; then echo "no-mistakes current $have"; return 0; fi
   script="$(curl -fsSL "$installer")" || { echo "no-mistakes: cannot download $installer" >&2; return 3; }
@@ -763,16 +777,40 @@ install_no_mistakes() {
 }
 
 apply_function_rows() { # <source>
-  local line tool command source package version fn rc
+  local line tool command source package version probe fn rc
   while IFS=$'\t' read -r line tool command source package version probe _; do
     [ -n "$tool" ] || continue
     fn="$(fn_of "$tool")"
+    RESOLVED=""
     "$fn" "$version" "$package"; rc=$?
     worse "$rc"
+    [ "$rc" != 0 ] || record "$tool" "$command" "$source" "$package" "$probe" "$RESOLVED"
   done < <(rows "$SCOPE" "$1")
 }
 apply_installer() { apply_function_rows installer; }
 apply_gh-release() { apply_function_rows gh-release; }
+
+# The devcontainer CLI installs the features after the Dockerfile, so the image runs this from its last feature. A feature
+# keeps no record of the version that it resolved, so each is compared with its channel's newest release here instead.
+apply_feature() {
+  local line tool command source package version probe newest lists="${TOOLS_APT_LISTS:-/var/lib/apt/lists}"
+  [ -n "$(rows "$SCOPE" feature)" ] || { echo "feature: no rows"; return 0; }
+  need_root feature "the package indexes that the feature rows read" || return 0
+  if ! DEBIAN_FRONTEND=noninteractive apt-get update -qq; then
+    echo "feature: cannot refresh the package indexes; no feature row was recorded" >&2; worse 3; return 0
+  fi
+  while IFS=$'\t' read -r line tool command source package version probe _; do
+    [ -n "$tool" ] || continue
+    if ! command -v "$command" >/dev/null 2>&1; then
+      echo "feature: $tool missing; the devcontainer CLI did not install $package before this" >&2; worse 1; continue
+    fi
+    if ! newest="$(feature_latest "$tool")" || [ -z "$newest" ]; then
+      echo "feature: cannot read the newest release of $tool" >&2; worse 3; continue
+    fi
+    record "$tool" "$command" "$source" "$package" "$probe" "$newest"
+  done < <(rows "$SCOPE" feature)
+  rm -rf "${lists:?}"/*
+}
 
 cmd_apply() {
   local sources="" s
@@ -781,14 +819,22 @@ cmd_apply() {
       --prefix) [ $# -ge 2 ] || usage; PREFIX="$2"; shift 2 ;;
       --sources) [ $# -ge 2 ] || usage; sources="$(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
       --scope) [ $# -ge 2 ] || usage; SCOPE="$2"; shift 2 ;;
+      --record) [ $# -ge 2 ] || usage; RECORD="$2"; shift 2 ;;
+      --build) [ $# -ge 2 ] || usage; BUILD="$2"; shift 2 ;;
       *) usage ;;
     esac
   done
-  [ -n "$PREFIX" ] && [ -n "$sources" ] || usage
+  { [ -n "$PREFIX" ] && [ -n "$sources" ]; } || usage
   case "$SCOPE" in image | all) ;; *) usage ;; esac
+  { [ -n "$RECORD" ] && [ -n "$BUILD" ]; } || { [ -z "$RECORD" ] && [ -z "$BUILD" ]; } || usage
   for s in $sources; do
     has_word "$INSTALL_ORDER" "$s" || { echo "tools: apply takes the sources $INSTALL_ORDER; not $s" >&2; exit 2; }
   done
+  if has_word "$sources" feature && [ -z "$RECORD" ]; then
+    echo "tools: apply --sources feature installs nothing, so it needs --record" >&2; exit 2
+  fi
+  # The record reads each tool from the PATH, as check does, so the prefix that apply installs into comes first.
+  [ -z "$RECORD" ] || PATH="$PREFIX/bin:$PATH"
   load
   for s in $INSTALL_ORDER; do
     if has_word "$sources" "$s"; then "apply_$s"; fi
@@ -857,11 +903,13 @@ cmd_lint() {
   parsed="$(parse)"
   while IFS= read -r f; do [ -n "$f" ] && { echo "$f"; faults=$((faults + 1)); }; done < <(sed -n 's/^FAULT	//p' <<<"$parsed")
   ROWS="$(sed -n 's/^ROW	//p' <<<"$parsed")"
-  # An installer or gh-release row needs its own install function.
+  # A feature row needs a lookup of its newest release, and an installer or gh-release row its own install function.
   while IFS=$'\t' read -r line tool command source package version probe _; do
     [ -n "$tool" ] || continue
-    has_latest_lookup "$tool" "$source" "$package" \
-      || { echo "$LIST:$line: $tool: the $source row has no latest stable lookup in tools.sh"; faults=$((faults + 1)); }
+    if [ "$source" = feature ]; then
+      has_feature_lookup "$tool" || { echo "$LIST:$line: $tool: the feature row has no newest-release lookup in tools.sh"; faults=$((faults + 1)); }
+      continue
+    fi
     case "$source" in installer | gh-release) ;; *) continue ;; esac
     fn="$(fn_of "$tool")"
     declare -F "$fn" >/dev/null || { echo "$LIST:$line: $tool: the $source row has no $fn function in tools.sh"; faults=$((faults + 1)); }

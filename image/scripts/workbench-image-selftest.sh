@@ -49,9 +49,25 @@ out="$(bash "$TOOLS" lint 2>&1)"; code=$?
 dockerfile="$MICHELIN/image/assets/image/Dockerfile"
 ! grep -qE 'npm install -g|corepack|curl[^|]*install' "$dockerfile" && pass "the Dockerfile has no npm install -g, no corepack and no installer curl" || fail "the Dockerfile installs a tool itself"
 grep -q '"TOOLS_REFRESH": "${localEnv:TOOLS_REFRESH}"' "$MICHELIN/image/assets/image/devcontainer.json" \
-  && grep -q 'TOOLS_REFRESH: \${{ github.run_id }}' "$MICHELIN/.github/workflows/build-image.yml" \
+  && grep -q 'TOOLS_REFRESH: \${{ steps.tag.outputs.version }}' "$MICHELIN/.github/workflows/build-image.yml" \
   && grep -q '^ARG TOOLS_REFRESH$' "$dockerfile" \
-  && pass "each workflow image build invalidates the cached tool layers" || fail "the tool-layer cache key is absent"
+  && pass "each workflow image build invalidates the cached tool layers with its version" || fail "the tool-layer cache key is absent"
+# Each tool layer and the tools-record feature write the record with the build's id, and the build checks it.
+applies="$(grep -c 'tools\.sh apply' "$dockerfile")"
+record_args='--record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"'
+feature_dir="$MICHELIN/image/assets/image/tools-record"
+[ "$applies" -gt 0 ] && [ "$(grep -cF -- "$record_args" "$dockerfile")" = "$applies" ] \
+  && grep -qF '"./tools-record": { "build": "${localEnv:TOOLS_REFRESH}" }' "$MICHELIN/image/assets/image/devcontainer.json" \
+  && grep -qF -- 'apply --prefix /usr/local --sources feature --record /opt/digio/tools/installed.tsv --build "$BUILD"' "$feature_dir/install.sh" \
+  && grep -qF 'runCmd: TOOLS_REFRESH="${{ steps.tag.outputs.version }}"' "$MICHELIN/.github/workflows/build-image.yml" \
+  && grep -qF -- '--record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"' "$DIR/image-selftest.sh" \
+  && pass "each tool layer and the tools-record feature record the build, and the build checks the image against it" \
+  || fail "a tool layer, the tools-record feature or the build check does not use the record of the build"
+# A feature that installs after tools-record has no row in the record, so tools-record installs after each feature.
+after="$(jq -r '.installsAfter[]' "$feature_dir/devcontainer-feature.json" | sort)"
+features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$MICHELIN/image/assets/image/devcontainer.json" | sed 's/^"//; s/"[[:space:]]*:$//; s/:[^:/]*$//' | sort)"
+[ -n "$features" ] && [ "$after" = "$features" ] \
+  && pass "the tools-record feature installs after each feature of devcontainer.json" || fail "installsAfter: '$after', features: '$features'"
 [ "$(grep -cE '^ +(amd64|arm64)\) asset=skills-manager-cli-Linux-(x64|arm64) sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
   && grep -q '^ && echo "$sum  /usr/local/bin/skills-manager-cli" | sha256sum -c - \\$' "$dockerfile" \
   && pass "the image installs skills-manager-cli with a pinned checksum for each architecture" \
@@ -113,9 +129,11 @@ out="$(lint "$(with_row pin "fd${T}fd${T}apt${T}fd-find${T}9.0.0${T}--version${T
 out="$(lint "$(with_row probe "fd${T}fd${T}apt${T}fd-find${T}latest${T}version${T}all")")"; code=$?
 [ "$code" = 1 ] && grep -q 'probe.tsv:9: fd: invalid version probe "version"' <<<"$out" && pass "an invalid version probe: lint exits 1 and names the row" || fail "probe: exit $code $out"
 out="$(lint "$(with_row nofn "mystery${T}mystery${T}installer${T}https://example.com/install.sh${T}latest${T}--version${T}all")")"; code=$?
-[ "$code" = 1 ] && grep -q 'nofn.tsv:9: mystery: the installer row has no latest stable lookup in tools.sh' <<<"$out" \
-  && grep -q 'nofn.tsv:9: mystery: the installer row has no install_mystery function in tools.sh' <<<"$out" \
-  && pass "an installer row with no functions: lint exits 1 and names both gaps" || fail "no function: exit $code $out"
+[ "$code" = 1 ] && grep -q 'nofn.tsv:9: mystery: the installer row has no install_mystery function in tools.sh' <<<"$out" \
+  && pass "an installer row with no install function: lint exits 1 and names it" || fail "no function: exit $code $out"
+out="$(lint "$(with_row nolookup "vim${T}vim${T}feature${T}ghcr.io/example/vim:1${T}latest${T}--version${T}image")")"; code=$?
+[ "$code" = 1 ] && grep -q 'nolookup.tsv:9: vim: the feature row has no newest-release lookup in tools.sh' <<<"$out" \
+  && pass "a feature row with no newest-release lookup: lint exits 1 and names it" || fail "no feature lookup: exit $code $out"
 out="$(lint "$(with_row cols "fd${T}fd${T}apt${T}fd-find${T}latest${T}--version")")"; code=$?
 [ "$code" = 1 ] && grep -q 'cols.tsv:9: the row has 6 columns, not 7' <<<"$out" && pass "a row of six columns: lint exits 1 and names it" || fail "columns: exit $code $out"
 out="$(lint "$(with_row scope "fd${T}fd${T}apt${T}fd-find${T}latest${T}--version${T}desk")")"; code=$?
@@ -200,7 +218,7 @@ case "$1" in
     spec="${*: -1}"; pkg="${spec%@*}"; ver="${spec##*@}"
     mkdir -p "$prefix/lib/node_modules/$pkg" "$prefix/bin" && printf '{\n  "name": "%s",\n  "version": "%s"\n}\n' "$pkg" "$ver" > "$prefix/lib/node_modules/$pkg/package.json"
     # npm links the package's executable into the prefix: <name>-pkg gives <name>.
-    printf '#!/bin/sh\necho %s\n' "$ver" > "$prefix/bin/${pkg%-pkg}" && chmod +x "$prefix/bin/${pkg%-pkg}" ;;
+    printf '#!/bin/sh\necho %s\n' "${NPM_INSTALLS:-$ver}" > "$prefix/bin/${pkg%-pkg}" && chmod +x "$prefix/bin/${pkg%-pkg}" ;;
   *) exit 9 ;;
 esac
 SH
@@ -215,52 +233,32 @@ ghost${T}ghost-command-not-here${T}apt${T}ghost${T}latest${T}--version${T}all
 EOF
 out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" check 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -qx 'ghost missing' <<<"$out" && grep -qx 'alpha present 1.2.3' <<<"$out" && grep -qx 'quiet present (no version)' <<<"$out" \
-  && [ "$(tail -n 1 <<<"$out")" = 'tools: 3 present, 1 missing, 0 behind, 0 latest unavailable' ] && pass "check with a missing command: exit 1 and names the missing tool" || fail "check missing: exit $code $out"
+  && [ "$(tail -n 1 <<<"$out")" = 'tools: 3 present, 1 missing, 0 failed' ] && pass "check with a missing command: exit 1 and names the missing tool" || fail "check missing: exit $code $out"
 out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/check.tsv" check --scope all 2>&1)"
-! grep -q '^quiet' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = 'tools: 2 present, 1 missing, 0 behind, 0 latest unavailable' ] && pass "check --scope all checks the all rows only" || fail "check scope: $out"
+! grep -q '^quiet' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = 'tools: 2 present, 1 missing, 0 failed' ] && pass "check --scope all checks the all rows only" || fail "check scope: $out"
 grep -v ghost "$tmp/fx/check.tsv" > "$tmp/fx/present.tsv"
-out="$(PATH="$tmp/bin:$PATH" NPM_LATEST=1.3.0 bash "$TOOLS" --list "$tmp/fx/present.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -qx 'alpha present 1.2.3 behind 1.3.0' <<<"$out" && grep -qx 'beta present 1.2.3 behind 1.3.0' <<<"$out" \
-  && grep -qx 'quiet present; installed version unavailable from noversion --version' <<<"$out" \
-  && grep -qx 'tools: 3 present, 0 missing, 2 behind, 1 latest unavailable' <<<"$out" \
-  && pass "check --latest with stale and unverified tools: exits 3 and names each result" || fail "check latest: exit $code $out"
-out="$(PATH="$tmp/bin:$PATH" NPM_OFFLINE=1 bash "$TOOLS" --list "$tmp/fx/present.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -qx 'alpha present 1.2.3; latest stable unavailable' <<<"$out" \
-  && grep -qx 'beta present 1.2.3; latest stable unavailable' <<<"$out" \
-  && grep -qx 'tools: 3 present, 0 missing, 0 behind, 3 latest unavailable' <<<"$out" \
-  && pass "check --latest with an unavailable registry: exits 3 and names each unverified tool" || fail "check latest unavailable: exit $code $out"
-
-# Every source and each feature lookup has a stale case and an unavailable case. The APT fixture differs only in its
-# Debian revision, and the command fixture rejects a probe other than the one in its row.
+# Stub lookups for apply: each command prints TOOL_VERSION and rejects a probe other than the one in its row; dpkg-query
+# and apt-cache give an installed package and a candidate that differ only in the Debian revision. Upstream Moby and
+# Tailscale releases are newer than the feature channels, so a lookup of the wrong channel fails a test.
 mkdir -p "$tmp/latest-bin"
-mkdir -p "$tmp/apt-lists"
-printf 'fixture\n' > "$tmp/apt-lists/Packages"
 cat > "$tmp/latest-bin/tool-version" <<'SH'
 #!/bin/sh
 name="$(basename "$0")"
 case "$name:$1" in
-  ffmpeg:-version | tmux:-V | unzip:-v | sshd:-V | *:--version) ;;
+  sshd:-V | *:--version) ;;
   *) exit 9 ;;
 esac
-[ "${PROBE_FAIL:-}" != "$name" ] || exit 9
-echo "$name 1.2.3"
+echo "$name ${TOOL_VERSION:-1.2.3}"
 SH
-for c in apt-tool ffmpeg tmux unzip node-tool npm-tool op psql grok actionlint gh sshd docker tailscale; do
+for c in apt-tool gh sshd docker tailscale; do
   ln -s tool-version "$tmp/latest-bin/$c"
 done
-cat > "$tmp/latest-bin/npm" <<'SH'
-#!/bin/sh
-[ "$1" = view ] || exit 9
-[ "${FAIL_LOOKUP:-}" != npm ] || exit 1
-echo 1.3.0
-SH
 cat > "$tmp/latest-bin/apt-cache" <<'SH'
 #!/bin/sh
 [ "$1" = policy ] || exit 9
 package="$2"
 case "${FAIL_LOOKUP:-}:$package" in
-  apt:apt-pkg | op:1password-cli | postgresql:postgresql-18 | feature-sshd:openssh-server | feature-docker:moby-cli) candidate='(none)' ;;
-  nodesource:nodejs) candidate='(none)' ;;
+  apt:apt-pkg | feature-sshd:openssh-server | feature-docker:moby-cli) candidate='(none)' ;;
   *:docker-ce-cli) candidate="${DOCKER_CE_CANDIDATE:-(none)}" ;;
   *) candidate="${CANDIDATE_DEB_VERSION:-1:1.2.3-2}" ;;
 esac
@@ -276,18 +274,10 @@ case "$*" in
   *) echo "${INSTALLED_DEB_VERSION:-1:1.2.3-1}" ;;
 esac
 SH
-ln -s "$(command -v dpkg)" "$tmp/latest-bin/dpkg"
 cat > "$tmp/latest-bin/curl" <<'SH'
 #!/bin/bash
 url="${*: -1}"
 case "$url" in
-  https://nodejs.org/dist/index.json)
-    [ "${FAIL_LOOKUP:-}" != nodesource ] || exit 22
-    echo '[{"version":"v1.3.0"}]'; exit 0 ;;
-  https://grok.example/cli/stable)
-    [ "${FAIL_LOOKUP:-}" != grok ] || exit 22
-    echo 1.3.0; exit 0 ;;
-  *rhysd/actionlint/releases/latest) key=gh-release; repo=rhysd/actionlint; tag=v1.3.0 ;;
   *cli/cli/releases/latest) key=feature-gh; repo=cli/cli; tag=v1.3.0 ;;
   'https://pkgs.tailscale.com/stable/?mode=json')
     [ "${FAIL_LOOKUP:-}" != feature-tailscale ] || exit 22
@@ -300,54 +290,18 @@ esac
 printf 'https://github.com/%s/releases/tag/%s' "$repo" "$tag"
 SH
 chmod +x "$tmp/latest-bin/"*
-cat > "$tmp/fx/all-latest.tsv" <<EOF
+ln -s "$(command -v dpkg)" "$tmp/latest-bin/dpkg"
+cat > "$tmp/fx/apt-only.tsv" <<EOF
 # tool${T}command${T}source${T}package${T}version${T}probe${T}scope
 apt-tool${T}apt-tool${T}apt${T}apt-pkg${T}latest${T}--version${T}all
-ffmpeg${T}ffmpeg${T}apt${T}ffmpeg-pkg${T}latest${T}-version${T}all
-tmux${T}tmux${T}apt${T}tmux-pkg${T}latest${T}-V${T}all
-unzip${T}unzip${T}apt${T}unzip-pkg${T}latest${T}-v${T}all
-node-tool${T}node-tool${T}nodesource${T}nodejs${T}latest${T}--version${T}all
-npm-tool${T}npm-tool${T}npm${T}npm-tool-pkg${T}latest${T}--version${T}all
-op${T}op${T}installer${T}1password-cli${T}latest${T}--version${T}all
-postgresql${T}psql${T}installer${T}postgresql-18${T}latest${T}--version${T}all
-grok${T}grok${T}installer${T}https://grok.example/cli${T}latest${T}--version${T}all
-actionlint${T}actionlint${T}gh-release${T}rhysd/actionlint${T}latest${T}--version${T}all
+EOF
+cat > "$tmp/fx/features.tsv" <<EOF
+# tool${T}command${T}source${T}package${T}version${T}probe${T}scope
 gh${T}gh${T}feature${T}ghcr.io/devcontainers/features/github-cli:latest${T}latest${T}--version${T}all
 sshd${T}sshd${T}feature${T}ghcr.io/devcontainers/features/sshd:latest${T}latest${T}-V${T}all
 docker${T}docker${T}feature${T}ghcr.io/devcontainers/features/docker-outside-of-docker:latest${T}latest${T}--version${T}all
 tailscale${T}tailscale${T}feature${T}ghcr.io/tailscale/codespace/tailscale:latest${T}latest${T}--version${T}all
 EOF
-out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" bash "$TOOLS" --list "$tmp/fx/all-latest.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -qx 'apt-tool present 1.2.3 behind 1:1.2.3-2' <<<"$out" \
-  && grep -qx 'tmux present 1.2.3 behind 1:1.2.3-2' <<<"$out" \
-  && grep -qx 'unzip present 1.2.3 behind 1:1.2.3-2' <<<"$out" \
-  && grep -qx 'docker present 1.2.3 behind 1:1.2.3-2' <<<"$out" \
-  && grep -qx 'tailscale present 1.2.3 behind 1.3.0' <<<"$out" \
-  && grep -qx 'postgresql present 1.2.3 behind 1:1.2.3-2' <<<"$out" \
-  && grep -qx 'tools: 14 present, 0 missing, 14 behind, 0 latest unavailable' <<<"$out" \
-  && pass "check --latest: every source and special probe reports stale, including an APT revision" || fail "all latest stale: exit $code $out"
-for case in apt:apt-tool nodesource:node-tool npm:npm-tool op:op postgresql:postgresql grok:grok gh-release:actionlint feature-gh:gh feature-sshd:sshd feature-docker:docker feature-tailscale:tailscale; do
-  lookup="${case%%:*}"; expected="${case#*:}"
-  out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" FAIL_LOOKUP="$lookup" bash "$TOOLS" --list "$tmp/fx/all-latest.tsv" check --latest 2>&1)"; code=$?
-  [ "$code" = 3 ] && grep -q "^$expected present .*latest stable unavailable$" <<<"$out" \
-    && pass "check --latest: $lookup lookup unavailable is red" || fail "$lookup unavailable: exit $code $out"
-done
-# docker compares the installed CLI package with its APT candidate, not with upstream Moby, which can be ahead of the feed.
-printf 'docker\tdocker\tfeature\tghcr.io/devcontainers/features/docker-outside-of-docker:latest\tlatest\t--version\timage\n' > "$tmp/fx/docker.tsv"
-docker_check() { PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" bash "$TOOLS" --list "$tmp/fx/docker.tsv" check --latest 2>&1; }
-out="$(INSTALLED_DEB_VERSION=29.9.3-ubuntu24.04u1 CANDIDATE_DEB_VERSION=29.9.3-ubuntu24.04u1 docker_check)"; code=$?
-[ "$code" = 0 ] && grep -qx 'docker present 1.2.3' <<<"$out" \
-  && pass "check --latest: docker at its feed's candidate is current, though upstream Moby is newer" || fail "docker current: exit $code $out"
-out="$(INSTALLED_DEB_VERSION=29.9.3-ubuntu24.04u1 CANDIDATE_DEB_VERSION=29.10.0-ubuntu24.04u1 docker_check)"; code=$?
-[ "$code" = 1 ] && grep -qx 'docker present 1.2.3 behind 29.10.0-ubuntu24.04u1' <<<"$out" \
-  && pass "check --latest: docker older than its feed's candidate is behind" || fail "docker behind: exit $code $out"
-out="$(DEB_INSTALLED=docker-ce-cli DOCKER_CE_CANDIDATE=5:29.10.0-1 docker_check)"; code=$?
-[ "$code" = 1 ] && grep -qx 'docker present 1.2.3 behind 5:29.10.0-1' <<<"$out" \
-  && pass "check --latest: docker from docker-ce-cli reads that package's candidate" || fail "docker-ce-cli: exit $code $out"
-out="$(DEB_INSTALLED=none docker_check)"; code=$?
-[ "$code" = 3 ] && grep -qx 'docker present 1.2.3; latest stable unavailable' <<<"$out" \
-  && grep -qx 'tools: 1 present, 0 missing, 0 behind, 1 latest unavailable' <<<"$out" \
-  && pass "check --latest: docker with no CLI package is unverified and exits 3" || fail "docker no package: exit $code $out"
 # apply --sources nodesource installs the newest release of the pinned major, never a newer major.
 pin="$(awk -F'\t' '$1 == "node" { print $2 }' "$DIR/../references/versions.tsv")"
 mkdir -p "$tmp/node-bin"
@@ -358,6 +312,11 @@ node_apply() { PATH="$tmp/node-bin:$PATH" NODE_FAKE_VERSION="$1" bash "$TOOLS" -
 out="$(node_apply "$pin.5.0")"; code=$?
 [ "$code" = 0 ] && grep -qx "nodejs current $pin.5.0" <<<"$out" \
   && pass "apply nodesource: the newest release of Node $pin is current, though Node $((pin + 1)) is out" || fail "node pin current: exit $code $out"
+rm -f "$tmp/node.rec"
+out="$(INSTALLED_DEB_VERSION="$pin.5.0-1nodesource1" PATH="$tmp/node-bin:$tmp/latest-bin:$PATH" NODE_FAKE_VERSION="$pin.5.0" bash "$TOOLS" --list "$tmp/fx/good.tsv" \
+  apply --prefix "$tmp/node-prefix" --sources nodesource --record "$tmp/node.rec" --build b1 2>&1)"; code=$?
+[ "$code" = 0 ] && [ "$(cat "$tmp/node.rec")" = "nodejs	$pin.5.0-1nodesource1	b1" ] \
+  && pass "apply nodesource --record: the NodeSource package is not behind the Node release that apply resolved" || fail "node record: exit $code $out"
 out="$(node_apply "$((pin + 1)).1.0")"; code=$?
 [ "$code" = 1 ] && grep -qx "nodesource: needs root to install nodejs Node $pin" <<<"$out" \
   && pass "apply nodesource: Node $((pin + 1)) is replaced by the pinned major" || fail "node other major: exit $code $out"
@@ -578,20 +537,6 @@ out="$(PATH="$tmp/latest-bin:$PATH" bash "$TOOLS" latest-release moby/moby)"; co
 [ "$code" = 0 ] && [ "$out" = 1.3.0 ] && pass "latest-release prints the version with no tag prefix" || fail "latest-release: exit $code '$out'"
 out="$(PATH="$tmp/latest-bin:$PATH" bash "$TOOLS" latest-release nobody/nothing)"; code=$?
 [ "$code" = 3 ] && [ -z "$out" ] && pass "latest-release exits 3 and prints nothing when the release cannot be read" || fail "latest-release unavailable: exit $code '$out'"
-out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" PROBE_FAIL=tmux bash "$TOOLS" --list "$tmp/fx/all-latest.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -qx 'tmux present; installed version unavailable from tmux -V' <<<"$out" \
-  && pass "check --latest: a failed declared probe is red and names the tool and probe" || fail "probe unavailable: exit $code $out"
-
-head -n 1 "$tmp/fx/all-latest.tsv" > "$tmp/fx/apt-only.tsv"
-sed -n '2p' "$tmp/fx/all-latest.tsv" >> "$tmp/fx/apt-only.tsv"
-mkdir -p "$tmp/empty-apt-lists"
-out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/empty-apt-lists" bash "$TOOLS" --list "$tmp/fx/apt-only.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -qx 'apt-tool present 1.2.3; latest stable unavailable' <<<"$out" \
-  && grep -qx "apt indexes: none in $tmp/empty-apt-lists; run apt-get update as root before check --latest" <<<"$out" \
-  && pass "check --latest: empty APT lists are unverified and name the tool and the missing indexes" || fail "empty APT lists: exit $code $out"
-out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" CANDIDATE_DEB_VERSION=1:1.2.3-1 bash "$TOOLS" --list "$tmp/fx/apt-only.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 0 ] && ! grep -q '^apt indexes:' <<<"$out" && grep -qx 'apt-tool present 1.2.3' <<<"$out" \
-  && pass "check --latest: current APT lists verify the tool without an index note" || fail "current APT lists: exit $code $out"
 
 # apply --sources apt as root, with stub apt-get and id: it refreshes the indexes, then installs each missing row and
 # upgrades each present row whose candidate is newer.
@@ -609,8 +554,7 @@ case "$*" in
 esac
 SH
 chmod +x "$tmp/apt-root-bin/"*
-head -n 1 "$tmp/fx/all-latest.tsv" > "$tmp/fx/apt-apply.tsv"
-sed -n '2p' "$tmp/fx/all-latest.tsv" >> "$tmp/fx/apt-apply.tsv"
+cp "$tmp/fx/apt-only.tsv" "$tmp/fx/apt-apply.tsv"
 printf 'ghost%sghost-command-not-here%sapt%sghost-pkg%slatest%s--version%sall\n' "$T" "$T" "$T" "$T" "$T" "$T" >> "$tmp/fx/apt-apply.tsv"
 apt_apply() {
   rm -f "$tmp/apt-get.log"; mkdir -p "$tmp/apply-lists"; printf 'fixture\n' > "$tmp/apply-lists/Packages"
@@ -637,17 +581,66 @@ out="$(apt_apply FAIL_LOOKUP=apt)"; code=$?
 out="$(apt_apply STUB_UID=1000)"; code=$?
 [ "$code" = 1 ] && grep -q 'apt: needs root' <<<"$out" && [ ! -e "$tmp/apt-get.log" ] \
   && pass "apply --sources apt without root: exit 1, runs no apt-get" || fail "apply apt non-root: exit $code $out"
-out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" FAIL_DPKG_QUERY=apt-pkg bash "$TOOLS" --list "$tmp/fx/apt-only.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -qx 'apt-tool present 1.2.3; installed package version unavailable' <<<"$out" \
-  && pass "check --latest: a failed installed-package lookup is red and names the tool" || fail "installed package unavailable: exit $code $out"
-out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" INSTALLED_DEB_VERSION=1:1.2.3-10 CANDIDATE_DEB_VERSION=1:1.2.3-2 bash "$TOOLS" --list "$tmp/fx/apt-only.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 0 ] && grep -qx 'apt-tool present 1.2.3' <<<"$out" \
-  && pass "check --latest: real dpkg ordering keeps a newer Debian revision current" || fail "Debian ordering: exit $code $out"
-head -n 1 "$tmp/fx/all-latest.tsv" > "$tmp/fx/node-only.tsv"
-sed -n '6p' "$tmp/fx/all-latest.tsv" >> "$tmp/fx/node-only.tsv"
-out="$(PATH="$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apt-lists" INSTALLED_DEB_VERSION=1:1.2.3-2 CANDIDATE_DEB_VERSION=1:1.2.3-2 bash "$TOOLS" --list "$tmp/fx/node-only.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 0 ] && grep -qx 'node-tool present 1.2.3' <<<"$out" \
-  && pass "check --latest: Node compares with the NodeSource channel, not a newer upstream release" || fail "NodeSource channel: exit $code $out"
+# With --record, apply compares each apt row with the candidate that it resolved, after the install.
+apt_record() {
+  rm -f "$tmp/apt.rec"; mkdir -p "$tmp/apply-lists"; printf 'fixture\n' > "$tmp/apply-lists/Packages"
+  env PATH="$tmp/apt-root-bin:$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apply-lists" "$@" \
+    bash "$TOOLS" --list "$tmp/fx/apt-only.tsv" apply --prefix "$tmp/apt-prefix" --sources apt --record "$tmp/apt.rec" --build b1 2>&1
+}
+apt_check() { env PATH="$tmp/latest-bin:$PATH" "$@" bash "$TOOLS" --list "$tmp/fx/apt-only.tsv" check --record "$tmp/apt.rec" --build b1 2>&1; }
+out="$(apt_record CANDIDATE_DEB_VERSION=1:1.2.3-1)"; code=$?
+[ "$code" = 0 ] && [ "$(cat "$tmp/apt.rec")" = "apt-tool	1:1.2.3-1	b1" ] \
+  && pass "apply apt --record: a row at its candidate is recorded with its Debian version and the build" || fail "apt record: exit $code $out"
+out="$(apt_check CANDIDATE_DEB_VERSION=1:1.2.3-9)"; code=$?
+[ "$code" = 0 ] && grep -qx 'apt-tool present 1:1.2.3-1' <<<"$out" \
+  && pass "check --record: a candidate that the archive publishes after the build does not fail the image" || fail "apt race: exit $code $out"
+out="$(apt_check INSTALLED_DEB_VERSION=1:1.2.3-0)"; code=$?
+[ "$code" = 1 ] && grep -qx 'apt-tool present 1:1.2.3-0; the build recorded 1:1.2.3-1' <<<"$out" \
+  && pass "check --record: an apt package that differs from the record fails and names both versions" || fail "apt differs: exit $code $out"
+out="$(apt_record)"; code=$?
+[ "$code" = 1 ] && grep -qx 'record: apt-tool 1:1.2.3-1 is behind 1:1.2.3-2, the version that this build resolved' <<<"$out" && [ ! -s "$tmp/apt.rec" ] \
+  && pass "apply apt --record: an install that kept an older package fails, and records nothing" || fail "apt kept older: exit $code $out"
+out="$(apt_record INSTALLED_DEB_VERSION=1:1.2.3-10 CANDIDATE_DEB_VERSION=1:1.2.3-2)"; code=$?
+[ "$code" = 0 ] && [ "$(cat "$tmp/apt.rec")" = "apt-tool	1:1.2.3-10	b1" ] \
+  && pass "apply apt --record: real dpkg ordering keeps a newer Debian revision current" || fail "Debian ordering: exit $code $out"
+
+# apply --sources feature, as root: the devcontainer CLI installed each feature, and apply compares it with the newest
+# release of its channel before it records it.
+feature_apply() { # <list> [VAR=value...]
+  local list="$1"; shift
+  rm -f "$tmp/apt-get.log" "$tmp/features.rec"; mkdir -p "$tmp/apply-lists"; printf 'fixture\n' > "$tmp/apply-lists/Packages"
+  env PATH="$tmp/apt-root-bin:$tmp/latest-bin:$PATH" TOOLS_APT_LISTS="$tmp/apply-lists" "$@" \
+    bash "$TOOLS" --list "$list" apply --prefix "$tmp/feature-prefix" --sources feature --record "$tmp/features.rec" --build b1 2>&1
+}
+out="$(feature_apply "$tmp/fx/features.tsv" TOOL_VERSION=1.3.0 CANDIDATE_DEB_VERSION=1:1.2.3-1)"; code=$?
+[ "$code" = 0 ] && [ "$(sed -n 1p "$tmp/apt-get.log")" = 'update -qq' ] && [ ! -e "$tmp/apply-lists/Packages" ] \
+  && [ "$(cat "$tmp/features.rec")" = "$(printf 'gh\t1.3.0\tb1\nsshd\t1:1.2.3-1\tb1\ndocker\t1:1.2.3-1\tb1\ntailscale\t1.3.0\tb1')" ] \
+  && pass "apply --sources feature refreshes the indexes and records each feature at its channel's newest release" || fail "features current: exit $code $out"
+out="$(feature_apply "$tmp/fx/features.tsv")"; code=$?
+[ "$code" = 1 ] && grep -qx 'record: gh 1.2.3 is behind 1.3.0, the version that this build resolved' <<<"$out" \
+  && grep -qx 'record: sshd 1:1.2.3-1 is behind 1:1.2.3-2, the version that this build resolved' <<<"$out" \
+  && grep -qx 'record: docker 1:1.2.3-1 is behind 1:1.2.3-2, the version that this build resolved' <<<"$out" \
+  && grep -qx 'record: tailscale 1.2.3 is behind 1.3.0, the version that this build resolved' <<<"$out" && [ ! -s "$tmp/features.rec" ] \
+  && pass "apply --sources feature fails each feature behind its channel, and records none" || fail "features behind: exit $code $out"
+for case in feature-gh:gh feature-sshd:sshd feature-docker:docker feature-tailscale:tailscale; do
+  out="$(feature_apply "$tmp/fx/features.tsv" TOOL_VERSION=1.3.0 CANDIDATE_DEB_VERSION=1:1.2.3-1 FAIL_LOOKUP="${case%%:*}")"; code=$?
+  [ "$code" = 3 ] && grep -qx "feature: cannot read the newest release of ${case#*:}" <<<"$out" \
+    && pass "apply --sources feature: an unreadable ${case%%:*} lookup exits 3 and names the tool" || fail "${case%%:*} unavailable: exit $code $out"
+done
+# docker compares the CLI package with its APT candidate, from docker-ce-cli when the feature installs that one.
+out="$(feature_apply "$tmp/fx/features.tsv" TOOL_VERSION=1.3.0 CANDIDATE_DEB_VERSION=1:1.2.3-1 DEB_INSTALLED=docker-ce-cli DOCKER_CE_CANDIDATE=5:29.10.0-1)"; code=$?
+[ "$code" = 1 ] && grep -qx 'record: docker 1:1.2.3-1 is behind 5:29.10.0-1, the version that this build resolved' <<<"$out" \
+  && pass "apply --sources feature: docker from docker-ce-cli reads that package's candidate" || fail "docker-ce-cli: exit $code $out"
+sed 's/^tailscale\ttailscale\t/tailscale\ttailscale-not-here\t/' "$tmp/fx/features.tsv" > "$tmp/fx/features-missing.tsv"
+out="$(feature_apply "$tmp/fx/features-missing.tsv" TOOL_VERSION=1.3.0 CANDIDATE_DEB_VERSION=1:1.2.3-1)"; code=$?
+[ "$code" = 1 ] && grep -qx 'feature: tailscale missing; the devcontainer CLI did not install ghcr.io/tailscale/codespace/tailscale:latest before this' <<<"$out" \
+  && ! grep -q '^tailscale' "$tmp/features.rec" && pass "apply --sources feature: a feature that is not installed fails and names it" || fail "feature missing: exit $code $out"
+out="$(feature_apply "$tmp/fx/features.tsv" APT_UPDATE_FAIL=1)"; code=$?
+[ "$code" = 3 ] && grep -q 'feature: cannot refresh the package indexes' <<<"$out" && [ ! -e "$tmp/features.rec" ] \
+  && pass "apply --sources feature with a failed index refresh: exit 3, records nothing" || fail "feature update fail: exit $code $out"
+out="$(feature_apply "$tmp/fx/features.tsv" STUB_UID=1000)"; code=$?
+[ "$code" = 1 ] && grep -q 'feature: needs root' <<<"$out" && [ ! -e "$tmp/apt-get.log" ] \
+  && pass "apply --sources feature without root: exit 1, runs no apt-get" || fail "feature non-root: exit $code $out"
 
 # HumanLayer help is local. A missing API child can succeed with its parent's help.
 printf 'humanlayer\thumanlayer\tnpm\t@humanlayer/cli\tlatest\t--version\timage\n' > "$tmp/fx/humanlayer.tsv"
@@ -681,17 +674,21 @@ ln -s "$tmp/hl-package/bin/humanlayer" "$tmp/bin/humanlayer"
 out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/humanlayer.tsv" check 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx 'humanlayer present 0.31.0' <<<"$out" \
   && pass "HumanLayer supports every required capability without login or updates" || fail "HumanLayer supported: exit $code $out"
-out="$(PATH="$tmp/bin:$PATH" NPM_LATEST=0.31.222 bash "$TOOLS" --list "$tmp/fx/humanlayer.tsv" check --latest 2>&1)"; code=$?
+printf 'humanlayer\t0.31.222\tb1\n' > "$tmp/hl.rec"
+hl_check() { env PATH="$tmp/bin:$PATH" "$@" bash "$TOOLS" --list "$tmp/fx/humanlayer.tsv" check --record "$tmp/hl.rec" --build b1 2>&1; }
+out="$(hl_check)"; code=$?
 [ "$code" = 0 ] && grep -Fxq 'humanlayer present 0.31.222' <<<"$out" \
-  && pass "HumanLayer freshness uses the npm release, not the binary's fixed version" || fail "HumanLayer npm version: exit $code $out"
-out="$(PATH="$tmp/bin:$PATH" NPM_LATEST=0.31.223 bash "$TOOLS" --list "$tmp/fx/humanlayer.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -Fxq 'humanlayer present 0.31.222 behind 0.31.223' <<<"$out" \
-  && pass "HumanLayer freshness rejects an older npm release" || fail "HumanLayer stale npm: exit $code $out"
+  && pass "check --record reads HumanLayer's npm package version, not the binary's fixed version" || fail "HumanLayer npm version: exit $code $out"
+printf 'humanlayer\t0.31.223\tb1\n' > "$tmp/hl.rec"
+out="$(hl_check)"; code=$?
+[ "$code" = 1 ] && grep -Fxq 'humanlayer present 0.31.222; the build recorded 0.31.223' <<<"$out" \
+  && pass "check --record rejects a HumanLayer package other than the recorded one" || fail "HumanLayer differs: exit $code $out"
 mv "$tmp/hl-package/package.json" "$tmp/hl-package/package.good"
-out="$(PATH="$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/humanlayer.tsv" check --latest 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -Fxq 'humanlayer present; installed npm package version unavailable' <<<"$out" \
-  && pass "HumanLayer freshness fails loudly without package metadata" || fail "HumanLayer absent metadata: exit $code $out"
+out="$(hl_check)"; code=$?
+[ "$code" = 1 ] && grep -Fxq 'humanlayer present; installed version unreadable' <<<"$out" \
+  && pass "check --record fails loudly without HumanLayer's package metadata" || fail "HumanLayer absent metadata: exit $code $out"
 mv "$tmp/hl-package/package.good" "$tmp/hl-package/package.json"
+printf 'humanlayer\t0.31.222\tb1\n' > "$tmp/hl.rec"
 for path in 'daemon launch' 'api auth daemon launch-token create' 'api sync online-hosts' 'api sessions create' 'api sessions list' 'api sessions interrupt' 'api artifacts list' 'api artifacts get' 'api tasks archive' 'api hosts delete'; do
   out="$(PATH="$tmp/bin:$PATH" HL_MISSING="$path" bash "$TOOLS" --list "$tmp/fx/humanlayer.tsv" check 2>&1)"; code=$?
   [ "$code" = 1 ] && grep -Fxq "humanlayer present; missing capability: $path" <<<"$out" \
@@ -702,9 +699,10 @@ for capability in 'daemon launch --launch-token' 'daemon launch --no-self-update
   [ "$code" = 1 ] && grep -Fxq "humanlayer present; missing capability: $capability" <<<"$out" \
     && pass "HumanLayer missing $capability is red" || fail "HumanLayer $capability: exit $code $out"
 done
-out="$(PATH="$tmp/bin:$PATH" HL_HELP_FAIL='api artifacts get' bash "$TOOLS" --list "$tmp/fx/humanlayer.tsv" check --latest 2>&1)"; code=$?
+out="$(hl_check HL_HELP_FAIL='api artifacts get')"; code=$?
 [ "$code" = 1 ] && grep -Fxq 'humanlayer present; missing capability: api artifacts get' <<<"$out" \
-  && pass "HumanLayer help failure also fails check --latest" || fail "HumanLayer help failure: exit $code $out"
+  && grep -Fxq 'humanlayer present 0.31.0; behind required capabilities' <<<"$out" \
+  && pass "HumanLayer help failure also fails check --record" || fail "HumanLayer help failure: exit $code $out"
 
 bash "$DIR/tools-npm-selftest.sh" || fail "npm install probes and Claude repair"
 
@@ -743,7 +741,52 @@ out="$(PATH="$tmp/bin:$PATH" NPM_OFFLINE=1 bash "$TOOLS" --list "$tmp/fx/check.t
 out="$(PATH="$tmp/bin:$PATH" NPM_FAIL=1 bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sources npm 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -q 'install failed: alpha alpha-pkg@1.2.3' <<<"$out" && pass "apply exits 1 and names the tool when an install fails" || fail "apply fail: exit $code $out"
 out="$(bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sources feature 2>&1)"; code=$?
-[ "$code" = 2 ] && pass "apply refuses the feature source: the devcontainer CLI installs features" || fail "apply feature: exit $code $out"
+[ "$code" = 2 ] && grep -q 'apply --sources feature installs nothing, so it needs --record' <<<"$out" \
+  && pass "apply --sources feature without --record exits 2: the devcontainer CLI installs features" || fail "apply feature: exit $code $out"
+out="$(bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --prefix "$prefix" --sources npm --record "$tmp/x.rec" 2>&1)"; code=$?
+[ "$code" = 2 ] && pass "apply --record without --build exits 2" || fail "apply record no build: exit $code $out"
+
+# The race of issue 102: the build records what it installed, and the check compares the image with that record, so a
+# release after the build does not fail the image, and a tool that differs from the record does.
+printf 'alpha\talpha\tnpm\talpha-pkg\tlatest\t--version\tall\nbeta\tbeta\tnpm\tbeta-pkg\tlatest\t--version\tall\n' > "$tmp/fx/npm-rec.tsv"
+rec_prefix="$tmp/rec-prefix"; rec="$tmp/installed.tsv"
+npm_record() { env PATH="$tmp/bin:$PATH" "$@" bash "$TOOLS" --list "$tmp/fx/npm-rec.tsv" apply --prefix "$rec_prefix" --sources npm --record "$rec" --build b1 2>&1; }
+npm_check() { PATH="$rec_prefix/bin:$tmp/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/npm-rec.tsv" check --record "$rec" --build "${1:-b1}" 2>&1; }
+out="$(npm_record NPM_LATEST=1.2.3)"; code=$?
+[ "$code" = 0 ] && [ "$(cat "$rec")" = "$(printf 'alpha\t1.2.3\tb1\nbeta\t1.2.3\tb1')" ] \
+  && pass "apply npm --record records each installed version with the build" || fail "npm record: exit $code $out $(cat "$rec")"
+: > "$tmp/npm.log"
+out="$(NPM_LATEST=1.3.0 npm_check)"; code=$?
+[ "$code" = 0 ] && [ "$(tail -n 1 <<<"$out")" = 'tools: 2 present, 0 missing, 0 failed' ] && ! grep -q '^view' "$tmp/npm.log" \
+  && pass "check --record: a release after the build does not fail the image, and the check reads no registry" || fail "npm race: exit $code $out"
+printf '#!/bin/sh\necho 1.3.0\n' > "$rec_prefix/bin/alpha"
+out="$(npm_check)"; code=$?
+[ "$code" = 1 ] && grep -qx 'alpha present 1.3.0; the build recorded 1.2.3' <<<"$out" && grep -qx 'beta present 1.2.3' <<<"$out" \
+  && [ "$(tail -n 1 <<<"$out")" = 'tools: 2 present, 0 missing, 1 failed' ] \
+  && pass "check --record: a tool that differs from the record fails and names both versions" || fail "npm differs: exit $code $out"
+printf '#!/bin/sh\nexit 1\n' > "$rec_prefix/bin/alpha"
+out="$(npm_check)"; code=$?
+[ "$code" = 1 ] && grep -qx 'alpha present; installed version unreadable' <<<"$out" \
+  && pass "check --record: a tool whose probe fails is red and named" || fail "probe fails: exit $code $out"
+rm "$rec_prefix/bin/alpha"
+out="$(PATH="$rec_prefix/bin:$PATH" bash "$TOOLS" --list "$tmp/fx/npm-rec.tsv" check --record "$rec" --build b1 2>&1)"; code=$?
+[ "$code" = 1 ] && grep -qx 'alpha missing' <<<"$out" \
+  && pass "check --record: a missing tool fails and names it" || fail "npm missing: exit $code $out"
+out="$(npm_check b2)"; code=$?
+[ "$code" = 1 ] && grep -qx 'beta present 1.2.3; recorded by build b1, not b2' <<<"$out" \
+  && pass "check --record: a record from another build, such as a cached layer, fails" || fail "npm other build: exit $code $out"
+grep -v '^beta' "$rec" > "$rec.part" && mv "$rec.part" "$rec"
+out="$(npm_check)"; code=$?
+[ "$code" = 1 ] && grep -qx "beta present 1.2.3; not in $rec" <<<"$out" \
+  && pass "check --record: a tool that the record lacks fails" || fail "npm unrecorded: exit $code $out"
+rm -rf "$rec_prefix" "$rec"
+out="$(npm_record NPM_LATEST=1.2.3 NPM_INSTALLS=1.2.2)"; code=$?
+[ "$code" = 1 ] && grep -qx 'record: alpha 1.2.2 is behind 1.2.3, the version that this build resolved' <<<"$out" && [ ! -s "$rec" ] \
+  && pass "apply npm --record: an install that left an older version fails, and records nothing" || fail "npm kept older: exit $code $out"
+rm -rf "$rec_prefix" "$rec"; npm_record >/dev/null; rm -f "$rec"
+out="$(npm_record NPM_OFFLINE=1)"; code=$?
+[ "$code" = 1 ] && grep -qx 'record: alpha has no version that this build resolved' <<<"$out" && [ ! -s "$rec" ] \
+  && pass "apply npm --record: a tool kept with no registry fails, because no version was resolved" || fail "npm kept offline: exit $code $out"
 out="$(bash "$TOOLS" --list "$tmp/fx/check.tsv" apply --sources npm 2>&1)"; code=$?
 [ "$code" = 2 ] && pass "apply without --prefix exits 2" || fail "apply no prefix: exit $code $out"
 
@@ -793,14 +836,11 @@ cat > "$tmp/vbin/vercel" <<'SH'
 printf '%s\n' "$*" > "$TEST_DIR/vercel.args"
 case "${SANDBOX:-ok}" in
   down) echo "Error: sandbox failed to start" >&2; exit 1 ;;
-  missing) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1\ntailscale missing\ntools: 30 present, 1 missing, 0 behind, 0 latest unavailable\n'; exit 1 ;;
-  floor) printf 'user: vercel-sandbox\nhome: /home/vscode\nhumanlayer present; missing capability: api hosts delete\nhumanlayer present 0.31.0 behind required capabilities\ntools: 1 present, 0 missing, 1 behind, 0 latest unavailable\n'; exit 1 ;;
-  failed) printf 'tools: 1 present, 0 missing, 0 behind, 0 latest unavailable\n'; exit 1 ;;
-  stale) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1 behind 1.8.0\ntools: 31 present, 0 missing, 1 behind, 0 latest unavailable\n'; exit 1 ;;
-  unknown) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1; latest stable unavailable\ntools: 31 present, 0 missing, 0 behind, 1 latest unavailable\n'; exit 3 ;;
-  mixed) printf 'user: vercel-sandbox\nhome: /home/vscode\ntailscale missing\njq present 1.7.1; latest stable unavailable\ntools: 30 present, 1 missing, 0 behind, 1 latest unavailable\n'; exit 3 ;;
-  noindex) printf 'user: vercel-sandbox\nhome: /home/vscode\napt indexes: sudo -n apt-get update failed\napt indexes: none in /var/lib/apt/lists; run apt-get update as root before check --latest\njq present 1.7.1; latest stable unavailable\ntools: 31 present, 0 missing, 0 behind, 1 latest unavailable\n'; exit 3 ;;
-  ok) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1\ntools: 31 present, 0 missing, 0 behind, 0 latest unavailable\n' ;;
+  missing) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1\ntailscale missing\ntools: 30 present, 1 missing, 0 failed\n'; exit 1 ;;
+  floor) printf 'user: vercel-sandbox\nhome: /home/vscode\nhumanlayer present; missing capability: api hosts delete\nhumanlayer present 0.31.0; behind required capabilities\ntools: 1 present, 0 missing, 1 failed\n'; exit 1 ;;
+  failed) printf 'tools: 1 present, 0 missing, 0 failed\n'; exit 1 ;;
+  differs) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1; the build recorded 1.7.0\nclaude present 2.1.337; recorded by build 2026.12.03-1-release, not x\ntools: 31 present, 0 missing, 2 failed\n'; exit 1 ;;
+  ok) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1\ntools: 31 present, 0 missing, 0 failed\n' ;;
 esac
 SH
 cat > "$tmp/vbin/docker" <<'SH'
@@ -816,29 +856,25 @@ SH
 chmod +x "$tmp/vbin/"*
 out="$(PATH="$tmp/vbin:$PATH" SANDBOX=ok bash "$CLI" check --tag 2026.10.15-1-trial 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx 'user: vercel-sandbox' <<<"$out" && grep -qx 'home: /home/vscode' <<<"$out" && grep -q -- '--image workbench:2026.10.15-1-trial' "$tmp/vercel.args" \
-  && grep -q 'tools.sh check --scope image --latest' "$tmp/vercel.args" && pass "check verifies latest stable for the tools in the tag's sandbox" || fail "check ok: exit $code $out"
-grep -q 'sudo -n apt-get update -qq [^;]*|| echo "apt indexes: sudo -n apt-get update failed"; /opt/digio/tools/tools.sh check --scope image --latest' "$tmp/vercel.args" \
-  && pass "the sandbox refreshes the APT indexes that the devcontainer features delete, before the tool check" || fail "sandbox index refresh: $(cat "$tmp/vercel.args")"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=noindex bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -qx 'apt indexes: sudo -n apt-get update failed' <<<"$out" && grep -q 'could not verify latest stable for: jq' <<<"$out" \
-  && pass "workbench-image check with a failed index refresh: exit 3, names the refresh and the unverified tool" || fail "check noindex: exit $code $out"
+  && grep -q 'has each tool at the version that build 2026.10.15-1-trial recorded' <<<"$out" \
+  && pass "check boots the tag's sandbox and passes a tool that its build recorded" || fail "check ok: exit $code $out"
+grep -q -- '/opt/digio/tools/tools.sh check --scope image --record /opt/digio/tools/installed.tsv --build "$1" check 2026.10.15-1-trial$' "$tmp/vercel.args" \
+  && pass "the sandbox checks the image against its own record, with the tag as the build" || fail "sandbox record check: $(cat "$tmp/vercel.args")"
 out="$(PATH="$tmp/vbin:$PATH" SANDBOX=missing bash "$CLI" check --tag x 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -q 'missing: tailscale' <<<"$out" && pass "workbench-image check with a missing tool: exit 1 and names it" || fail "check missing: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=stale bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -q 'behind: jq' <<<"$out" && pass "workbench-image check with a stale tool: exit 1 and names it" || fail "check stale: exit $code $out"
+out="$(PATH="$tmp/vbin:$PATH" SANDBOX=differs bash "$CLI" check --tag x 2>&1)"; code=$?
+[ "$code" = 1 ] && grep -q 'differs from what build x recorded: claude jq$' <<<"$out" \
+  && pass "workbench-image check with tools that differ from the record: exit 1 and names each" || fail "check differs: exit $code $out"
 out="$(PATH="$tmp/vbin:$PATH" SANDBOX=floor bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -q 'missing capability: api hosts delete' <<<"$out" && grep -q 'behind: humanlayer' <<<"$out" \
+[ "$code" = 1 ] && grep -q 'missing capability: api hosts delete' <<<"$out" && grep -q 'recorded: humanlayer$' <<<"$out" \
   && pass "sandbox check preserves the missing HumanLayer capability" || fail "sandbox floor: exit $code $out"
 out="$(PATH="$tmp/vbin:$PATH" SANDBOX=failed bash "$CLI" check --tag x 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -q 'tool check failed (exit 1)' <<<"$out" \
   && pass "sandbox check refuses a failed tool check with a healthy summary" || fail "sandbox failed: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=unknown bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -q 'could not verify latest stable for: jq' <<<"$out" && pass "workbench-image check with an unavailable lookup: exit 3 and names it" || fail "check unknown: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=mixed bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -q 'missing: tailscale' <<<"$out" && grep -q 'could not verify latest stable for: jq' <<<"$out" \
-  && pass "workbench-image check reports missing and unverified tools together" || fail "check mixed: exit $code $out"
 out="$(PATH="$tmp/vbin:$PATH" SANDBOX=down bash "$CLI" check --tag x 2>&1)"; code=$?
 [ "$code" = 3 ] && grep -q 'did not start' <<<"$out" && pass "workbench-image check with a stub sandbox that does not start: exit 3" || fail "check down: exit $code $out"
+out="$(PATH="$tmp/vbin:$PATH" bash "$CLI" check 2>&1)"; code=$?
+[ "$code" = 2 ] && grep -q 'check needs --tag' <<<"$out" && pass "check without --tag exits 2: the record names a build, not latest" || fail "check no tag: exit $code $out"
 out="$(PATH="$tmp/vbin:$PATH" bash "$CLI" layers --tag big 2>&1)"; code=$?
 [ "$code" = 1 ] && grep -qx 'layer sha256:huge 2100000000 over 2 GB' <<<"$out" && grep -qx 'layer sha256:small 1000' <<<"$out" \
   && pass "workbench-image layers with a stub manifest that has a layer of 2.1 GB: exit 1, names the layer" || fail "layers big: exit $code $out"

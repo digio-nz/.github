@@ -60,16 +60,17 @@ COPY references/tools.tsv references/versions.tsv scripts/tools.sh /opt/digio/to
 RUN chmod 0755 /opt/digio/tools/tools.sh
 
 # One layer for each source group keeps each layer under VCR's limit of 2 GB. /usr/local is on the PATH of each user, so
-# a sandbox whose user is not vscode finds each tool. Each build supplies a new value to prevent cached tools and indexes.
+# a sandbox whose user is not vscode finds each tool. Each build supplies its own id, so no tool layer comes from the
+# cache, and installed.tsv records each tool's version with that id. The tools-record feature adds the feature rows.
 ARG TOOLS_REFRESH
 RUN test -n "$TOOLS_REFRESH"
-RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources apt
-RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources nodesource
-RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources npm \
+RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources apt --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"
+RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources nodesource --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"
+RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources npm --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH" \
  && npm cache clean --force
-RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources installer,gh-release
-# agy would replace itself; the image keeps the version that tools.sh installed.
+# agy would replace itself, also when apply reads its version; the image keeps the version that tools.sh installed.
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=1
+RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources installer,gh-release --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"
 
 # The browser of the image's playwright lives in the image, so container create does no download. A dev container tool
 # can give the user another uid, so each user can write the folder.

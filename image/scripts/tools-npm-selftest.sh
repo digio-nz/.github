@@ -133,7 +133,10 @@ rm -rf "$tmp/prefix"
 run
 [ "$rc" = 0 ] && "$tmp/prefix/bin/humanlayer" --version >/dev/null \
   || fail "HumanLayer metadata-only wrapper left no command: exit $rc $out"
-out="$(PATH="$tmp/prefix/bin:$PATH" bash "$DIR/tools.sh" --list "$tmp/tools.tsv" check --latest 2>&1)" \
+rm -rf "$tmp/prefix"
+out="$(bash "$DIR/tools.sh" --list "$tmp/tools.tsv" apply --prefix "$tmp/prefix" --sources npm --record "$tmp/installed.tsv" --build b1 2>&1)" \
+  || fail "HumanLayer did not install and record: $out"
+out="$(PATH="$tmp/prefix/bin:$PATH" bash "$DIR/tools.sh" --list "$tmp/tools.tsv" check --record "$tmp/installed.tsv" --build b1 2>&1)" \
   || fail "HumanLayer platform metadata check failed: $out"
 grep -qx 'humanlayer present 1.2.3' <<<"$out" || fail "HumanLayer used binary version instead of platform metadata: $out"
 : > "$tmp/npm.log"

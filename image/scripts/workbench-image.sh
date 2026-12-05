@@ -4,7 +4,7 @@
 #   workbench-image.sh build [--tag <tag>] [--platform <p>] [--push] [--dry-run]   build here with the devcontainer CLI, so the features are baked in
 #   workbench-image.sh publish [--ref <branch>] [--platform <p>] [--type release|trial] [--dry-run]
 #                                                                                  run the Build image workflow and print the run URL
-#   workbench-image.sh check [--tag <tag>]                                         boot a sandbox from the VCR image; print its user, home and tools
+#   workbench-image.sh check --tag <tag>                                           boot a sandbox from the VCR image; check its tools against its build
 #   workbench-image.sh layers --tag <tag>                                          each compressed layer of the linux/amd64 build; VCR refuses one over 2 GB
 #   workbench-image.sh status                                                      the newest tags in ghcr.io and in VCR
 #   workbench-image.sh test                                                        run the offline self-test
@@ -12,8 +12,9 @@
 # The image is image/assets/image/devcontainer.json; its tools are references/tools.tsv (scripts/tools.sh).
 # Images: ghcr.io/digio-nz/workbench:<tag> and vcr.vercel.com/<team>/<project>/workbench:<tag>;
 # DIGIO_SANDBOX_TEAM (default digbycampbells-projects) and DIGIO_SANDBOX_PROJECT (default digio-sandbox) name the VCR home.
-# Exit 0 OK; 1 a finding: a missing tool, a layer over 2 GB; 2 bad usage; 3 an external call failed: a sandbox that does
-# not start, a registry that cannot be read.
+# The Build image workflow gives each image its version tag as the build id (TOOLS_REFRESH), so check takes a version tag.
+# Exit 0 OK; 1 a finding: a missing tool, a tool that the build did not record, a layer over 2 GB; 2 bad usage; 3 an
+# external call failed: a sandbox that does not start, a registry that cannot be read.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
@@ -24,7 +25,7 @@ PROJECT="${DIGIO_SANDBOX_PROJECT:-digio-sandbox}"
 GHCR="ghcr.io/digio-nz/workbench"
 # VCR refuses a compressed layer over 2 GB.
 LAYER_MAX=2000000000
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "workbench-image: $*" >&2; exit 2; }
 
 tag=latest; type=release; platform=linux/amd64; push=0; dry=0; ref=main; tag_set=0
@@ -43,35 +44,34 @@ parse() {
 }
 show_or_run() { if [ "$dry" = 1 ]; then echo "would run: $*"; else echo "run: $*"; "$@"; fi; }
 
-# The tool check that runs in the sandbox: the user, the home, then tools.sh check from the image's own copy. The
-# devcontainer features delete the APT indexes after the Dockerfile, so the sandbox reads current ones first.
+# The tool check that runs in the sandbox, with the tag as $1: the user, the home, then tools.sh check from the image's own
+# copy, against the record that the build wrote into the image.
 # shellcheck disable=SC2016 # the sandbox expands these
-SANDBOX_CHECK='printf "user: %s\nhome: %s\n" "$(id -un)" "$HOME"; sudo -n apt-get update -qq >/dev/null 2>&1 || echo "apt indexes: sudo -n apt-get update failed"; /opt/digio/tools/tools.sh check --scope image --latest'
+SANDBOX_CHECK='printf "user: %s\nhome: %s\n" "$(id -un)" "$HOME"; /opt/digio/tools/tools.sh check --scope image --record /opt/digio/tools/installed.tsv --build "$1"'
 
 cmd_check() {
-  local out rc=0 last missing behind unknown
-  out="$(vercel sandbox run --scope "$TEAM" --project "$PROJECT" --image "workbench:$tag" --timeout 5m --rm -- bash -c "$SANDBOX_CHECK" 2>&1)" || rc=$?
-  printf '%s\n' "$out" | grep -E '^(user|home|apt indexes): |^[a-z0-9][a-z0-9.-]* (present|missing)|^tools: ' || true
-  last="$(printf '%s\n' "$out" | grep -E '^tools: [0-9]+ present, [0-9]+ missing, [0-9]+ behind, [0-9]+ latest unavailable$' | tail -n 1 || true)"
+  local out rc=0 last missing failed
+  [ "$tag_set" = 1 ] || die "check needs --tag <tag>, the version tag of a build"
+  out="$(vercel sandbox run --scope "$TEAM" --project "$PROJECT" --image "workbench:$tag" --timeout 5m --rm -- bash -c "$SANDBOX_CHECK" check "$tag" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | grep -E '^(user|home): |^[a-z0-9][a-z0-9.-]* (present|missing)|^tools: ' || true
+  last="$(printf '%s\n' "$out" | grep -E '^tools: [0-9]+ present, [0-9]+ missing, [0-9]+ failed$' | tail -n 1 || true)"
   if [ -z "$last" ]; then
     printf '%s\n' "$out" | tail -n 5 >&2
     echo "check: the sandbox did not start from workbench:$tag, or did not run the tool check (exit $rc)" >&2
     exit 3
   fi
   missing="$(printf '%s\n' "$out" | sed -n 's/^\([a-z0-9][a-z0-9.-]*\) missing$/\1/p' | paste -sd' ' -)"
-  behind="$(printf '%s\n' "$out" | sed -n 's/^\([a-z0-9][a-z0-9.-]*\) present .* behind .*$/\1/p' | paste -sd' ' -)"
-  unknown="$(printf '%s\n' "$out" | sed -n 's/^\([a-z0-9][a-z0-9.-]*\) present.*\(latest stable unavailable\|installed .* unavailable\).*$/\1/p' | paste -sd' ' -)"
-  if [ -z "$missing" ] && [ -z "$behind" ] && [ -z "$unknown" ]; then
+  failed="$(printf '%s\n' "$out" | sed -n 's/^\([a-z0-9][a-z0-9.-]*\) present[^;]*; .*$/\1/p' | sort -u | paste -sd' ' -)"
+  if [ -z "$missing" ] && [ -z "$failed" ]; then
     if [ "$rc" -ne 0 ]; then
       echo "check: workbench:$tag tool check failed (exit $rc)" >&2
       exit 1
     fi
-    echo "check: workbench:$tag has every tool at latest stable"
+    echo "check: workbench:$tag has each tool at the version that build $tag recorded"
     return
   fi
   [ -z "$missing" ] || echo "check: workbench:$tag is missing: $missing" >&2
-  [ -z "$behind" ] || echo "check: workbench:$tag is behind: $behind" >&2
-  [ -z "$unknown" ] || { echo "check: workbench:$tag could not verify latest stable for: $unknown" >&2; exit 3; }
+  [ -z "$failed" ] || echo "check: workbench:$tag differs from what build $tag recorded: $failed" >&2
   exit 1
 }
 
@@ -110,11 +110,11 @@ case "$cmd" in
       trap 'rm -rf "$hooks_dir"; rmdir "${hooks_dir%/*}" 2>/dev/null || true' EXIT
       # Bake the live hooks tree into the image (secret-guard + committed shims). Fail closed if the guard is missing.
       cp -a "$MICHELIN/hooks" "$hooks_dir" || die "cannot stage hooks into $hooks_dir"
-      [ -r "$hooks_dir/pre-push/secret-guard.sh" ] && [ -x "$hooks_dir/shims/pre-push" ] \
+      { [ -r "$hooks_dir/pre-push/secret-guard.sh" ] && [ -x "$hooks_dir/shims/pre-push" ]; } \
         || die "staged hooks lack secret-guard or pre-push shim"
     fi
     show_or_run "${args[@]}"
-    echo "image: $GHCR:$tag"
+    echo "image: $GHCR:$tag, build $TOOLS_REFRESH"
     ;;
   publish)
     platform=linux/amd64,linux/arm64; parse "$@"
