@@ -14,7 +14,11 @@
 # publishes, and a run of another branch builds and self-tests only; OP_RELEASE_SERVICE_ACCOUNT_TOKEN, an Actions secret, loads VERCEL_TOKEN
 # from the factory-ci-release Environment for the sandbox check only; DIGIO_SKILLS_READ_TOKEN, an organisation secret, checks out digio-skills. The
 # variables VERCEL_TEAM_ID and VERCEL_PROJECT_ID name the team and the digio-sandbox project; they are ids, not secrets.
+#
+# The run name holds the type, and each run that made a version uploads the artifact build-record. The weekly update of
+# the pins (AGENTS.md) reads the two, because the API returns neither the step summary nor the inputs of a run.
 name: Build image
+run-name: Build image ${{ github.ref != 'refs/heads/main' && 'trial' || inputs.type || 'weekly' }}
 
 on:
   schedule:
@@ -56,25 +60,20 @@ jobs:
     name: Image Skills
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.skills-commit.outputs.commit }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Read the Skills Pin
-        id: skills-pin
-        shell: bash
-        run: echo "ref=$(cat image/skills.ref)" >> "$GITHUB_OUTPUT"
       - name: Check Out Skills
         uses: actions/checkout@v7
         with:
           repository: digio-nz/digio-skills
-          ref: ${{ steps.skills-pin.outputs.ref }}
           token: ${{ secrets.DIGIO_SKILLS_READ_TOKEN }}
           path: .digio-skills
           persist-credentials: false
-      - name: Set the Skills Root
+      - name: Read the Skills Commit
+        id: skills-commit
         shell: bash
-        run: echo "DIGIO_SKILLS_ROOT=$GITHUB_WORKSPACE/.digio-skills" >> "$GITHUB_ENV"
+        run: echo "commit=$(git -C .digio-skills rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Upload Skills
         uses: actions/upload-artifact@v7
         with:
@@ -166,7 +165,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: build
+    needs: [skills, build]
     # The OIDC policy trusts main only (header).
     if: github.ref == 'refs/heads/main'
     # It loads VERCEL_SANDBOX_TOKEN, so it runs on GitHub's runner.
@@ -179,20 +178,19 @@ jobs:
     env:
       VERSION: ${{ needs.build.outputs.version }}
       TYPE: ${{ needs.build.outputs.type }}
+    outputs:
+      latest_moved: ${{ steps.latest.outcome == 'success' }}
     steps:
       - name: Check Out
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Read the Skills Pin
-        id: skills-pin
-        shell: bash
-        run: echo "ref=$(cat image/skills.ref)" >> "$GITHUB_OUTPUT"
+      # The commit that the build used, not a newer main.
       - name: Check Out Skills
         uses: actions/checkout@v7
         with:
           repository: digio-nz/digio-skills
-          ref: ${{ steps.skills-pin.outputs.ref }}
+          ref: ${{ needs.skills.outputs.commit }}
           token: ${{ secrets.DIGIO_SKILLS_READ_TOKEN }}
           path: .digio-skills
           persist-credentials: false
@@ -255,6 +253,7 @@ jobs:
           exit "$status"
       - name: Move latest in Both Registries
         if: env.TYPE != 'trial' && github.ref == 'refs/heads/main'
+        id: latest
         shell: bash
         run: |
           docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$VERSION"
@@ -273,3 +272,33 @@ jobs:
         shell: bash
         run: |
           echo "latest: not moved; $VERSION is a trial" >> "$GITHUB_STEP_SUMMARY"
+
+  # A run that made a version uploads its record, also when the build or the publish failed after the tag.
+  record:
+    name: Build Record
+    needs: [skills, build, publish]
+    if: always() && needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Write the Build Record
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TYPE: ${{ needs.build.outputs.type }}
+          PLATFORMS: ${{ inputs.platforms || 'linux/amd64,linux/arm64' }}
+          LATEST_MOVED: ${{ needs.publish.outputs.latest_moved == 'true' }}
+          SKILLS_COMMIT: ${{ needs.skills.outputs.commit }}
+        run: |
+          jq -n --arg version "$VERSION" --arg type "$TYPE" --arg platforms "$PLATFORMS" --argjson latest_moved "$LATEST_MOVED" \
+            --arg skills_commit "$SKILLS_COMMIT" --arg github_commit "$GITHUB_SHA" \
+            '{version: $version, type: $type, platforms: ($platforms | split(",") | map(sub("^linux/"; ""))),
+              latest_moved: $latest_moved, skills_commit: $skills_commit, github_commit: $github_commit}' \
+            | tee build-record.json
+      - name: Upload the Build Record
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-record
+          path: build-record.json

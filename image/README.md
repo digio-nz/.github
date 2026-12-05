@@ -3,6 +3,10 @@
 Run `bash image/scripts/workbench-image.sh build` to build the image.
 Run `bash image/scripts/workbench-image.sh test` to test the image scripts.
 
+The name of each run of `build-image.yml` holds its type: `weekly`, `release` or `trial`.
+Each run that made a version uploads the artifact `build-record`, whose `build-record.json` gives the version, the type, the architectures, whether `latest` moved, the digio-skills commit and the commit of this repo.
+The weekly update of the pins in [AGENTS.md](../AGENTS.md) reads the two, because the GitHub API returns neither the step summary nor the inputs of a run.
+
 `image/references/tools.tsv` lists the tools of the image, and `image/scripts/tools.sh` reads it.
 A build installs the newest version of each tool from the channel that installs it.
 That channel is the APT candidate of a Debian package, the npm registry, or the release that an installer or a feature reads.
@@ -47,8 +51,8 @@ The Dockerfile pins its version and the checksum of the release asset for each a
 `post-start.sh` uses it to link the skills of the `factory` preset into `~/.claude/skills` and `~/.codex/skills`.
 
 The image holds [tailcat](https://github.com/tailscale/tailcat) in `/usr/local/bin`, which links two machines that share no tailnet.
-The two ends of a link need the same version, so the Dockerfile pins the version and the checksum of the release archive for each architecture.
-The pin is the version that `base/pkgs/tailcat.nix` of digio-nz/digio-machines gives each machine. Change the two pins together, because no check compares them.
+The two ends of a link need the same version, so `image/references/tailcat.tsv` pins the version and the checksum of the release archive for each Linux architecture.
+The Dockerfile installs from that file, and `base/pkgs/tailcat.nix` of digio-nz/digio-machines reads it at the image tag of each machine.
 
 The image holds a single-user [nix](https://nix.dev/manual/nix/latest/), so an agent can check a flake before a commit.
 The Dockerfile pins its release and the checksum of the tarball for each architecture, and the tarball stays in the image.
