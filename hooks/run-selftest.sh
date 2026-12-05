@@ -26,6 +26,13 @@ push() {
 }
 git commit -q --allow-empty -m base && git push -q --no-verify origin HEAD:main
 
+# git runs a trigger folder only through its committed shim.
+for d in "$ROOT"/hooks/*/; do
+  t="$(basename "$d")"
+  [ "$t" = shims ] && continue
+  [ -x "$ROOT/hooks/shims/$t" ] && pass "hooks/shims/$t runs hooks/$t" || fail "hooks/$t has no executable hooks/shims/$t, so git never runs it"
+done
+
 git config core.hooksPath "$ROOT/hooks/shims"
 push clean
 [ "$rc" = 0 ] && pass "a clean push through the clone's hooksPath finishes" || fail "clean push through the clone's hooksPath: rc=$rc err=[$err]"
