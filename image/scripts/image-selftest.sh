@@ -12,7 +12,7 @@ fail() {
 # The image's copy of the list and the script, not the checkout's: this is what a sandbox gets. TOOLS_REFRESH is the id
 # that the build gave the image.
 [ -n "${TOOLS_REFRESH:-}" ] || fail "TOOLS_REFRESH is empty, so the tool check has no build to compare with"
-out="$(/opt/digio/tools/tools.sh check --scope image --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH")" \
+out="$(/opt/digio/tools/tools.sh check --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH")" \
   || { echo "$out" >&2; fail "tools.sh check found a missing tool, or one that build $TOOLS_REFRESH did not record"; }
 echo "$out"
 
@@ -59,8 +59,6 @@ grep -Fq "command = \"$hook\"" /etc/codex/requirements.toml \
 # push to a throwaway local remote is refused through them.
 [ "$(git config --system --get core.hooksPath)" = /opt/digio/michelin-hooks/shims ] \
   || fail "the system gitconfig does not point core.hooksPath at /opt/digio/michelin-hooks/shims"
-bash /opt/digio/michelin-hooks/install.sh --system --check >/dev/null \
-  || fail "the baked hooks fail install.sh --system --check"
 probe="$(mktemp -d)"
 (
   set -e

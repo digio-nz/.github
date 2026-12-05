@@ -112,20 +112,18 @@ So a change to the start-up scripts, to the briefs in digio-michelin or to digio
 The image holds this repository's `hooks/` at `/opt/digio/michelin-hooks`, and its system gitconfig sets `core.hooksPath` to their shims, so each `git push` runs secret-guard.
 `git-hooks.sh` fails the create or the start when no pre-push hook is in effect, and its message names the path.
 
-At each start, `post-start.sh` calls `lib/skill-links.sh` of digio-skills for Claude Code and for Codex, with the preset `factory`.
-The script links the skills of the preset into `~/.claude/skills` and `~/.codex/skills` with `skills-manager-cli`.
+At each start, `post-start.sh` calls `lib/install-skills.sh apply factory` of digio-skills.
+The script links the skills of the preset `factory` into `~/.claude/skills` and `~/.codex/skills` with `skills-manager-cli`, and installs the skill packages.
 The links point into `~/.digio/skills`, the installed clone of digio-skills, which each start pulls.
 `~/devs/digio-skills` is a working clone: the start does not read it or change it, so a branch there changes no agent.
 The presets and the skill records are in digio-skills `skills/.skills-manager/`.
 
 The script first removes each link into the installed clone, so a skill that left the preset loses its link.
-Each start also removes each link into `~/devs/digio-skills`, which a home from an older image holds.
 `skills-manager-cli` keeps its database in `~/.skills-manager` and writes nothing into the clone.
-Each start also removes the SkillPort servers and the `skill-search` links from a home that SkillPort configured.
-When a step fails, `post-start.sh` prints `skills: <step> failed`, and the start fails.
+When the script fails, `post-start.sh` prints `FAIL: install-skills: preset factory failed`, and the start fails.
 
 The session export needs the `DIGIO_HISTORY_DATABASE_URL` secret or `~/devs/digio-history/.env.local`; `post-start.sh` prints a `WARN:` line when it has neither.
-The sweep loop runs `session-export-sweep.sh once` every 15 minutes, the entrypoint a physical machine's timer runs too.
+The sweep loop runs `session-export-sweep.sh once` every 15 minutes.
 It writes its log to `${XDG_STATE_HOME:-$HOME/.local/state}/digio-workbench/session-export-sweep.log`.
 
 `DIGIO_SKILLS_ROOT` selects an installed clone other than `~/.digio/skills`.

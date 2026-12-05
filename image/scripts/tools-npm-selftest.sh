@@ -67,7 +67,7 @@ esac
 STUB
 chmod +x "$tmp/bin/npm"
 export FIXTURE="$tmp" PATH="$tmp/bin:$PATH"
-printf 'claude\tclaude\tnpm\t@anthropic-ai/claude-code\tlatest\t--version\tall\nother\tother\tnpm\tother-pkg\tlatest\t-V\tall\n' > "$tmp/tools.tsv"
+printf 'claude\tclaude\tnpm\t@anthropic-ai/claude-code\tlatest\t--version\nother\tother\tnpm\tother-pkg\tlatest\t-V\n' > "$tmp/tools.tsv"
 run() {
   rc=0
   out="$(bash "$DIR/tools.sh" --list "$tmp/tools.tsv" apply --prefix "$tmp/prefix" --sources npm 2>&1)" || rc=$?
@@ -104,7 +104,7 @@ echo 'ok: npm script approval, Claude repair, failed probes, and current-package
 
 # A row with the version org installs the organisation's version from versions.tsv, also over a newer one.
 pin="$(awk -F'\t' '$1 == "playwright" { print $2 }' "$DIR/../references/versions.tsv")"
-printf 'playwright\tplaywright\tnpm\tplaywright\torg\t--version\timage\n' > "$tmp/tools.tsv"
+printf 'playwright\tplaywright\tnpm\tplaywright\torg\t--version\n' > "$tmp/tools.tsv"
 rm -rf "$tmp/prefix"; : > "$tmp/npm.log"
 run
 [ "$rc" = 0 ] && grep -q -- " playwright@$pin\$" "$tmp/npm.log" || fail "org did not install playwright@$pin: exit $rc $out"
@@ -114,7 +114,7 @@ run
 printf '{"version":"999.0.0"}\n' > "$tmp/prefix/lib/node_modules/playwright/package.json"
 run
 [ "$rc" = 0 ] && grep -q -- " playwright@$pin\$" "$tmp/npm.log" || fail "org kept a newer playwright than $pin: exit $rc $out"
-printf 'other\tother\tnpm\tother-pkg\torg\t-V\tall\n' > "$tmp/tools.tsv"
+printf 'other\tother\tnpm\tother-pkg\torg\t-V\n' > "$tmp/tools.tsv"
 out="$(bash "$DIR/tools.sh" --list "$tmp/tools.tsv" lint 2>&1)" && fail "org for a tool with no row in versions.tsv passed lint: $out"
 grep -q 'version org, and versions.tsv has no row for other' <<<"$out" || fail "org with no row: lint said $out"
 echo "ok: org installs the organisation's version of a tool"
@@ -128,7 +128,7 @@ path="$*"; path="${path% --help}"
 printf 'Usage: humanlayer %s [options]\n' "$path"
 printf '%s\n' '--launch-token' '--no-self-update' '--host-id' '--working-directory' '--cascade-to-sessions'
 STUB
-printf 'humanlayer\thumanlayer\tnpm\t@humanlayer/cli\tlatest\t--version\tall\n' > "$tmp/tools.tsv"
+printf 'humanlayer\thumanlayer\tnpm\t@humanlayer/cli\tlatest\t--version\n' > "$tmp/tools.tsv"
 rm -rf "$tmp/prefix"
 run
 [ "$rc" = 0 ] && "$tmp/prefix/bin/humanlayer" --version >/dev/null \

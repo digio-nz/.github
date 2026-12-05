@@ -5,8 +5,6 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 HOOKS="$(cd "$DIR/../../hooks" && pwd -P)"
-# shellcheck source=../../lib/host.sh
-. "$DIR/../../lib/host.sh"
 # A workbench has GH_TOKEN, and with it post-start.sh calls the stub gh, which refuses each auth command.
 unset GH_TOKEN
 TEST_DIR="$(mktemp -d)"
@@ -81,17 +79,6 @@ for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
   done
 done
 STUB
-# SKILLPORT_LEFT is a home that an older start configured: mcp get finds the server.
-for command in claude codex; do
-  cat > "$TEST_DIR/bin/$command" <<'STUB'
-#!/usr/bin/env bash
-echo "${0##*/} $*" >> "$CALLS"
-case "$*" in
-  "mcp get skillport") [ -n "${SKILLPORT_LEFT:-}" ] ;;
-  *) [ -z "${FAIL_mcp_remove:-}" ] ;;
-esac
-STUB
-done
 # op inject resolves the one reference post-create may ask for, into the file it names.
 cat > "$TEST_DIR/bin/op" <<'STUB'
 #!/usr/bin/env bash
@@ -199,7 +186,6 @@ done
 grep -Fxq "install-skills $home/.digio/skills apply factory" "$CALLS" \
   || fail "post-start did not install the factory preset: $(cat "$CALLS")"
 [ -d "$home/.claude/skills" ] && [ -d "$home/.codex/skills" ] || fail "post-start did not make the skills folders that the deploy needs"
-! grep -q 'mcp remove' "$CALLS" || fail "post-start removed SkillPort from a home that has none: $(cat "$CALLS")"
 grep -Fxq "session-export-sweep.sh start $home/.digio/skills" "$CALLS" \
   || fail "post-start did not schedule session exports from the skills checkout"
 ! grep -q "humanlayer-daemon.sh" "$CALLS" || fail "post-start started the HumanLayer daemon: $(cat "$CALLS")"
@@ -253,25 +239,6 @@ HOME="$home" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 
 if ! { grep -Fxq "git -C $home/.digio/skills pull -q --ff-only origin main" "$CALLS" && ! grep -q '^git clone' "$CALLS"; }; then
   fail "post-start did not pull the existing skills checkout: $(cat "$CALLS")"
 fi
-
-# A home from before ~/.digio/skills: ~/devs/digio-skills is the working clone, and the skill links point into it, by
-# the ~/devs link and by the workspace path. The start leaves the clone alone and replaces the links.
-: > "$CALLS"
-home="$(fixture_home working-clone)"; ws="$TEST_DIR/ws-working-clone"
-mkdir -p "$ws/devs" "$home/.claude/skills" "$home/.codex/skills"; ln -s "$ws/devs" "$home/devs"
-cp -R "$TEST_DIR/skills-template" "$ws/devs/digio-skills"; mkdir -p "$ws/devs/digio-skills/.git"
-ln -s "$home/devs/digio-skills/skills/fixture-skill" "$home/.claude/skills/fixture-skill"
-ln -s "$ws/devs/digio-skills/skills/session-close" "$home/.codex/skills/session-close"
-ln -s "$ws/devs/digio-skills/skills/left-the-preset" "$home/.codex/skills/left-the-preset"
-before="$(cd "$ws/devs/digio-skills" && find . | sort)"
-HOME="$home" DIGIO_WORKSPACES="$ws" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 \
-  || fail "post-start failed with a working clone in ~/devs: $(cat "$TEST_DIR/out")"
-! grep -q "devs/digio-skills" "$CALLS" || fail "post-start touched the working clone: $(grep 'devs/digio-skills' "$CALLS")"
-[ "$(cd "$ws/devs/digio-skills" && find . | sort)" = "$before" ] || fail "post-start changed the working clone"
-[ "$(readlink "$home/.claude/skills/fixture-skill")" = "$home/.digio/skills/skills/fixture-skill" ] \
-  && [ "$(readlink "$home/.codex/skills/session-close")" = "$home/.digio/skills/skills/session-close" ] \
-  || fail "post-start kept a skill link into the working clone: $(cat "$TEST_DIR/out")"
-[ ! -L "$home/.codex/skills/left-the-preset" ] || fail "post-start kept the link of a skill that only the working clone has"
 
 # DIGIO_SKILLS_ROOT through a link: npm and the deploy get the physical path.
 : > "$CALLS"
@@ -388,12 +355,11 @@ grep -Fq "FAIL: install-briefs: $home/.digio/michelin is missing" "$TEST_DIR/out
 
 : > "$CALLS"
 home="$(fixture_home skills-failure)"
-if HOME="$home" FAIL_skills=1 SKILLPORT_LEFT=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
+if HOME="$home" FAIL_skills=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
   fail "post-start exited 0 when the skills deploy failed"
 fi
 grep -Fxq 'FAIL: install-skills: links claude_code: deploy refused' "$TEST_DIR/out" \
   || fail "post-start did not name the failed skills deploy: $(cat "$TEST_DIR/out")"
-! grep -q 'mcp remove' "$CALLS" || fail "post-start removed SkillPort when the skills deploy failed: $(cat "$CALLS")"
 grep -Fq 'install-briefs.sh apply' "$CALLS" || fail "post-start stopped before installing briefs"
 
 : > "$CALLS"
@@ -403,29 +369,6 @@ if HOME="$home" FAIL_briefs=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TE
 fi
 grep -Fxq 'FAIL: install-briefs: fixture brief refused' "$TEST_DIR/out" || fail "the brief failure was hidden"
 grep -Fxq "install-skills $home/.digio/skills apply factory" "$CALLS" || fail "the brief failure stopped skills"
-
-# A home that SkillPort configured: the start removes its two servers and its skill-search links, and the links of
-# skills that left the preset. It keeps a link that points outside the skills library.
-: > "$CALLS"
-home="$(fixture_home skillport-left)"
-mkdir -p "$home/.claude/skills" "$home/.agents/skills" "$home/.codex/skills" "$TEST_DIR/other-skill"
-cp -R "$TEST_DIR/skills-template" "$home/.digio/skills"; mkdir -p "$home/.digio/skills/.git"
-ln -s "$home/.digio/skills/skills/skill-search" "$home/.claude/skills/skill-search"
-ln -s "$home/.digio/skills/skills/skill-search" "$home/.agents/skills/skill-search"
-ln -s "$home/.digio/skills/skills/left-the-preset" "$home/.codex/skills/left-the-preset"
-ln -s "$TEST_DIR/other-skill" "$home/.codex/skills/other-skill"
-HOME="$home" SKILLPORT_LEFT=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 \
-  || fail "post-start failed on a home that SkillPort configured: $(cat "$TEST_DIR/out")"
-if ! { grep -Fxq 'claude mcp remove --scope user skillport' "$CALLS" && grep -Fxq 'codex mcp remove skillport' "$CALLS"; }; then
-  fail "post-start did not remove the SkillPort servers: $(cat "$CALLS")"
-fi
-[ ! -L "$home/.claude/skills/skill-search" ] && [ ! -L "$home/.agents/skills/skill-search" ] || fail "post-start kept a skill-search link"
-[ ! -L "$home/.codex/skills/left-the-preset" ] || fail "post-start kept the link of a skill that left the preset"
-[ -L "$home/.codex/skills/other-skill" ] || fail "post-start removed a link that points outside the skills library"
-if HOME="$home" SKILLPORT_LEFT=1 FAIL_mcp_remove=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
-  fail "post-start exited 0 when it could not remove SkillPort"
-fi
-grep -Fxq 'FAIL: install-skills: SkillPort removal failed' "$TEST_DIR/out" || fail "post-start did not name the failed SkillPort removal: $(cat "$TEST_DIR/out")"
 
 : > "$CALLS"
 home="$(fixture_home scheduler-failure)"
@@ -498,7 +441,7 @@ home="$(fixture_home logins-fresh)"; ws="$TEST_DIR/ws-logins-fresh"; mkdir -p "$
 CODESPACES=true start_with_workspaces "$home" "$ws" || fail "post-start failed to keep logins: $(cat "$TEST_DIR/out")"
 [ "$(readlink "$home/.codex")" = "$ws/.home/codex" ] && [ "$(readlink "$home/.humanlayer/riptide")" = "$ws/.home/humanlayer-riptide" ] \
   || fail "post-start did not link the Codex and HumanLayer folders to the kept disk"
-[ "$(host_mode "$ws/.home")" = 700 ] || fail "the login store is not private"
+[ -n "$(find "$ws/.home" -maxdepth 0 -perm 700)" ] || fail "the login store is not private"
 
 home="$(fixture_home logins-move)"; ws="$TEST_DIR/ws-logins-move"; mkdir -p "$ws" "$home/.codex"; echo login > "$home/.codex/auth.json"
 CODESPACES=true start_with_workspaces "$home" "$ws" || fail "post-start failed to move a login: $(cat "$TEST_DIR/out")"
@@ -591,4 +534,4 @@ grep -Fxq 'CMD ["/usr/local/bin/workbench-start.sh"]' "$DIR/../assets/image/Dock
 grep -Fq '"BASH_ENV": "/home/vscode/.digio/node-auth-token.sh"' "$DIR/../../.devcontainer/devcontainer.json" \
   || fail "devcontainer.json BASH_ENV no longer matches workbench-start.sh"
 
-echo "workbench start self-test passed: the image CMD runs the dev container start-up, then T3, retries the 1Password load 3 times, the start scripts check the git hooks and remove a stale global hooksPath, post-start sets the hidden-email git identity and guards the content checkouts and token helper, post-create writes the session-export store from 1Password or warns, a rebuild keeps ~/devs and the logins, post-start links ~/devs to the workspace devs folder, keeps Codespace logins on the kept disk, routes Codespace git over HTTPS, links the factory skills, removes what SkillPort left, leaves the HumanLayer daemon stopped and fails loudly"
+echo "workbench start self-test passed: the image CMD runs the dev container start-up, then T3, retries the 1Password load 3 times, the start scripts check the git hooks, post-start sets the hidden-email git identity and guards the content checkouts and token helper, post-create writes the session-export store from 1Password or warns, a rebuild keeps ~/devs and the logins, post-start links ~/devs to the workspace devs folder, keeps Codespace logins on the kept disk, routes Codespace git over HTTPS, links the factory skills, leaves the HumanLayer daemon stopped and fails loudly"

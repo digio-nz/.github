@@ -169,26 +169,10 @@ else
 fi
 
 if [ "$skills_ready" -eq 1 ]; then
-  setup_skills() (
-    set -e
-    trap 'echo "FAIL: install-skills: $step failed" >&2' ERR
-    step='removal of the links into ~/devs/digio-skills'
-    for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
-      mkdir -p "$folder"
-      find "$folder" -maxdepth 1 -type l -lname '*/devs/digio-skills/skills/*' -delete
-    done
-    step='preset factory'
-    bash "$SKILL_REPO/lib/install-skills.sh" apply factory
-    step='SkillPort removal'
-    if claude mcp get skillport >/dev/null 2>&1; then claude mcp remove --scope user skillport >/dev/null; fi
-    if codex mcp get skillport >/dev/null 2>&1; then codex mcp remove skillport >/dev/null; fi
-    for folder in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
-      [ ! -L "$folder/skill-search" ] || rm "$folder/skill-search"
-    done
-  )
-  setup_skills
-  skills_code=$?
-  [ "$skills_code" -eq 0 ] || failed=1
+  if ! mkdir -p "$HOME/.claude/skills" "$HOME/.codex/skills" || ! bash "$SKILL_REPO/lib/install-skills.sh" apply factory; then
+    echo "FAIL: install-skills: preset factory failed" >&2
+    failed=1
+  fi
   bash "$SKILL_REPO/skills/session-close/scripts/session-close.sh" apply >/dev/null || { echo "FAIL: session-close: the SessionEnd hook is not installed" >&2; failed=1; }
   history_env="${DIGIO_HISTORY_ENV:-$HOME/devs/digio-history/.env.local}"
   [ -n "${DIGIO_HISTORY_DATABASE_URL:-}" ] || [ -s "$history_env" ] \

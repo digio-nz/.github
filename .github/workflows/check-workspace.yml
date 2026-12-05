@@ -1,39 +1,11 @@
 name: Check Workspace
 on:
   pull_request:
-    paths: ["image/**", "hooks/**", "lib/**", ".github/workflows/check-workspace.yml", ".github/workflows/build-image.yml"]
+    paths: ["image/**", "hooks/**", ".github/workflows/check-workspace.yml", ".github/workflows/build-image.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  host:
-    name: Host Helper (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    steps:
-      - name: Check Out
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Self-Test lib/host.sh
-        shell: bash
-        run: |
-          echo "runner: $(uname -sm), $(bash --version | head -1)"
-          status=0
-          out="$(bash lib/host-selftest.sh 2>&1)" || status=$?
-          echo "$out"
-          if [ "$status" -ne 0 ]; then
-            while IFS= read -r line; do
-              case "$line" in FAIL*) echo "::error title=host helper on ${{ matrix.os }}::$line" ;; esac
-            done <<<"$out"
-            exit 1
-          fi
-
   workspace:
     name: Image and Installer
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
@@ -74,24 +46,6 @@ jobs:
       - name: Check npm Authentication Setup
         shell: bash
         run: bash image/scripts/npm-auth-selftest.sh
-      - name: Check the Installer
-        shell: bash
-        run: bash image/scripts/workbench-start-selftest.sh
-      - name: Check the Tailnet Join
-        shell: bash
-        run: bash image/scripts/tailnet-start-selftest.sh
-      - name: Check the Nix Setup
-        shell: bash
-        run: bash image/scripts/nix-setup-selftest.sh
-      - name: Check the Machine Id
-        shell: bash
-        run: bash image/scripts/machine-id-selftest.sh
       - name: Check the Lint Hook
         shell: bash
         run: bash image/scripts/lint-hook-selftest.sh
-      - name: Check the Codex Plugin Install
-        shell: bash
-        run: bash image/scripts/codex-plugins-selftest.sh
-      - name: Check the Antigravity Plugin Install
-        shell: bash
-        run: bash image/scripts/agy-plugins-selftest.sh

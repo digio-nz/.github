@@ -4,9 +4,9 @@
 # Runs every executable in hooks/<trigger>/ whose name does not end in -selftest.sh, in name order,
 # feeding each the same stdin Git gave the hook. The first non-zero exit stops the push or commit.
 # Then it chains to the repository's own hook of the same name under .git/hooks, if one exists, and
-# to a committed .githooks/<trigger> (the way digio-nz/dotfiles chains), so a global core.hooksPath
-# never silences either. run-selftest.sh beside it pins it.
-# install.sh points core.hooksPath at hooks/shims/, whose one-line files call this with their trigger.
+# to a committed .githooks/<trigger>, so a global core.hooksPath never silences either.
+# run-selftest.sh beside it pins it.
+# core.hooksPath names hooks/shims/, whose one-line files call this with their trigger.
 #
 # pre-push fails closed when secret-guard.sh is missing or unreadable: a bare hooks folder must not
 # let a credential-shaped push through.

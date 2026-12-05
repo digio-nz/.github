@@ -47,7 +47,7 @@ show_or_run() { if [ "$dry" = 1 ]; then echo "would run: $*"; else echo "run: $*
 # The tool check that runs in the sandbox, with the tag as $1: the user, the home, then tools.sh check from the image's own
 # copy, against the record that the build wrote into the image.
 # shellcheck disable=SC2016 # the sandbox expands these
-SANDBOX_CHECK='printf "user: %s\nhome: %s\n" "$(id -un)" "$HOME"; /opt/digio/tools/tools.sh check --scope image --record /opt/digio/tools/installed.tsv --build "$1"'
+SANDBOX_CHECK='printf "user: %s\nhome: %s\n" "$(id -un)" "$HOME"; /opt/digio/tools/tools.sh check --record /opt/digio/tools/installed.tsv --build "$1"'
 
 cmd_check() {
   local out rc=0 last missing failed

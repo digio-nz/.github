@@ -17,6 +17,7 @@ A feature keeps no note of the version that it resolved, so `tools-record` compa
 The image self-test and the sandbox check of the Build image workflow run `tools.sh check --record`.
 The check fails a tool that is missing, that another build recorded, or whose version is not the recorded one.
 A release after the build does not fail the check, because an image is a snapshot. digio-machines pins the image tag.
+The form of the tag is in the [versioning brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/versioning.md) of digio-michelin.
 
 PyYAML (`python3-yaml`) is a base package of the Dockerfile, not a row, because it is a library with no command to probe.
 libEGL (`libegl1`) is a base package for the same reason. The NVIDIA Vulkan driver loads it, and a Linux host can pass that driver into the container.
