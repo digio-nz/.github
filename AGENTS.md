@@ -51,7 +51,7 @@ After the build:
    If no run started after the scheduled time of this week, or the run is not complete, end with `waiting`, and book one more run of the task a few hours later with the T3 tool `schedule_task`.
    A day after the scheduled time, tell Digby that no run started, and book no more.
    If the run failed, tell Digby which run, and move no tag.
-   If its build record says `latest_moved: true` and both architectures, take its version.
+   If its build record says `latest_moved: true`, take its version.
    Record the run and what the task did in the thread.
 5. If the tag of `.devcontainer/devcontainer.json` is older than the version, move it on the branch `chore-image-tag`, and merge the PR when its checks pass.
    The PR names the run, the old tag and the new tag.

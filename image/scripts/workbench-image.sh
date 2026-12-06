@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # workbench-image: build the one workbench image in digio-nz/.github and publish it to GitHub's registry.
 #
-#   workbench-image.sh build [--tag <tag>] [--platform <p>] [--push] [--dry-run]   build here with the devcontainer CLI, so the features are baked in
-#   workbench-image.sh publish [--ref <branch>] [--platform <p>] [--type release|trial] [--dry-run]
+#   workbench-image.sh build [--tag <tag>] [--push] [--dry-run]                    build linux/amd64 here with the devcontainer CLI, so the features are baked in
+#   workbench-image.sh publish [--ref <branch>] [--type release|trial] [--dry-run]
 #                                                                                  run the Build image workflow and print the run URL
-#   workbench-image.sh check --tag <tag>                                           run the linux/amd64 build with docker; check its user, home and tools against its build
+#   workbench-image.sh check --tag <tag>                                           run the build with docker; check its user, home and tools against its build
 #   workbench-image.sh status                                                      the newest tags in ghcr.io
 #   workbench-image.sh test                                                        run the offline self-test
 #
-# The image is image/assets/image/devcontainer.json; its tools are references/tools.tsv (scripts/tools.sh).
+# The image is image/assets/image/devcontainer.json, for linux/amd64 only; its tools are references/tools.tsv (scripts/tools.sh).
 # Image: ghcr.io/digio-nz/workbench:<tag>.
 # The Build image workflow gives each image its version tag as the build id (TOOLS_REFRESH), so check takes a version tag.
 # Exit 0 OK; 1 a finding: a wrong user or home, a missing tool, a tool that the build did not record; 2 bad usage; 3 an
@@ -25,13 +25,12 @@ IMAGE_HOME=/home/vscode
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "workbench-image: $*" >&2; exit 2; }
 
-tag=latest; type=release; platform=linux/amd64; push=0; dry=0; ref=main; tag_set=0
+tag=latest; type=release; push=0; dry=0; ref=main; tag_set=0
 parse() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --tag) [ $# -ge 2 ] || usage; tag="$2"; tag_set=1; shift 2 ;;
       --type) [ $# -ge 2 ] || usage; type="$2"; shift 2 ;;
-      --platform) [ $# -ge 2 ] || usage; platform="$2"; shift 2 ;;
       --ref) [ $# -ge 2 ] || usage; ref="$2"; shift 2 ;;
       --push) push=1; shift ;;
       --dry-run) dry=1; shift ;;
@@ -81,7 +80,7 @@ case "$cmd" in
     parse "$@"
     [ -f "$ROOT/$CONFIG" ] || die "no $CONFIG under $ROOT"
     TOOLS_REFRESH="${TOOLS_REFRESH:-$(date -u +%s)}"; export TOOLS_REFRESH
-    args=(npx --yes @devcontainers/cli build --workspace-folder "$ROOT" --config "$ROOT/$CONFIG" --image-name "$GHCR:$tag" --platform "$platform")
+    args=(npx --yes @devcontainers/cli build --workspace-folder "$ROOT" --config "$ROOT/$CONFIG" --image-name "$GHCR:$tag" --platform linux/amd64)
     [ "$push" = 1 ] && args+=(--push)
     if [ "$dry" = 0 ]; then
       hooks_dir="$ROOT/image/.build/hooks"
@@ -97,14 +96,12 @@ case "$cmd" in
     echo "image: $GHCR:$tag, build $TOOLS_REFRESH"
     ;;
   publish)
-    platform=linux/amd64,linux/arm64; parse "$@"
+    parse "$@"
     case "$type" in release | trial) ;; *) die "type must be release or trial, got '$type'" ;; esac
-    # The publish job checks the linux/amd64 build, so each run builds it.
-    case "$platform" in linux/amd64 | linux/amd64,linux/arm64) ;; *) die "platform must be linux/amd64 or linux/amd64,linux/arm64, got '$platform'" ;; esac
     [ "$ref" = main ] || [ "$type" = trial ] || echo "note: a $type run from $ref is a trial; only main moves latest" >&2
     args=(gh workflow run build-image.yml --repo digio-nz/.github --ref "$ref")
-    [ "$dry" = 1 ] && { echo "would run: ${args[*]} -f platforms=$platform -f type=$type"; exit 0; }
-    "${args[@]}" -f "platforms=$platform" -f "type=$type" >/dev/null || exit 3
+    [ "$dry" = 1 ] && { echo "would run: ${args[*]} -f type=$type"; exit 0; }
+    "${args[@]}" -f "type=$type" >/dev/null || exit 3
     sleep 3
     url="$(gh run list --repo digio-nz/.github --workflow build-image.yml --limit 1 --json url --jq '.[0].url')" || exit 3
     echo "run: $url"

@@ -21,11 +21,10 @@ bash "$CLI" nope >/dev/null 2>&1; [ $? = 2 ] && pass "unknown verb exits 2" || f
 out="$(bash "$CLI" build --dry-run)"
 grep -q "would run: npx --yes @devcontainers/cli build --workspace-folder $ROOT --config $ROOT/image/assets/image/devcontainer.json --image-name ghcr.io/digio-nz/workbench:latest --platform linux/amd64$" <<<"$out" \
   && pass "build --dry-run builds image/assets/image/devcontainer.json in this repo" || fail "build dry-run: $out"
-out="$(bash "$CLI" build --tag 20261009 --platform linux/arm64 --push --dry-run)"; grep -q 'workbench:20261009 --platform linux/arm64 --push$' <<<"$out" && pass "build honours tag, platform and push" || fail "build flags: $out"
+out="$(bash "$CLI" build --tag 20261009 --push --dry-run)"; grep -q 'workbench:20261009 --platform linux/amd64 --push$' <<<"$out" && pass "build honours tag and push" || fail "build flags: $out"
 bash "$CLI" build --bogus >/dev/null 2>&1; [ $? = 2 ] && pass "an unknown flag exits 2" || fail "unknown flag"
-out="$(bash "$CLI" publish --platform linux/amd64 --type trial --dry-run)"; grep -q -- 'gh workflow run build-image.yml --repo digio-nz/.github --ref main -f platforms=linux/amd64 -f type=trial$' <<<"$out" && pass "publish runs the Build image workflow with the platform and type" || fail "publish inputs: $out"
+out="$(bash "$CLI" publish --type trial --dry-run)"; grep -q -- 'gh workflow run build-image.yml --repo digio-nz/.github --ref main -f type=trial$' <<<"$out" && pass "publish runs the Build image workflow with the type" || fail "publish inputs: $out"
 [ "$(bash "$CLI" publish --type weekly --dry-run >/dev/null 2>&1; echo $?)" = 2 ] && pass "publish refuses a type other than release or trial" || fail "publish bad type"
-[ "$(bash "$CLI" publish --platform linux/arm64 --dry-run >/dev/null 2>&1; echo $?)" = 2 ] && pass "publish refuses a run with no linux/amd64 build: the publish job checks that build" || fail "publish arm64 only"
 out="$(bash "$CLI" publish --ref fm/x --dry-run 2>&1)"; grep -q 'is a trial; only main moves latest' <<<"$out" && pass "publish says a release from a branch other than main is a trial" || fail "publish branch: $out"
 # The step that moves latest runs only for a non-trial build of main.
 latest_steps="$(awk '/- name: .*latest/ { name = $0; getline; print name " :: " $0 }' "$ROOT/.github/workflows/build-image.yml")"
@@ -40,7 +39,10 @@ if [ -n "$check_at" ] && [ -n "$latest_at" ] && [ "$check_at" -lt "$latest_at" ]
   && ! grep -q 'continue-on-error' <<<"$publish_job"; then
   pass "the publish job checks the image before it moves latest"; else fail "publish job: check at line '${check_at}', latest at line '${latest_at}'"; fi
 grep -q 'cancel-in-progress: false' "$ROOT/.github/workflows/build-image.yml" && pass "a run never cancels another, so two runs never move latest at the same time" || fail "cancel-in-progress"
-out="$(bash "$CLI" publish --dry-run)"; grep -q -- '-f platforms=linux/amd64,linux/arm64 -f type=release$' <<<"$out" && pass "publish defaults to both architectures and a release" || fail "publish defaults: $out"
+out="$(bash "$CLI" publish --dry-run)"; grep -q -- '-f type=release$' <<<"$out" && pass "publish defaults to a release" || fail "publish defaults: $out"
+# The publish job checks the linux/amd64 build, so the workflow builds that architecture and no other.
+[ "$(grep -c 'platform' "$wf")" = 1 ] && grep -qx '          platform: linux/amd64' "$wf" && ! grep -qiE 'qemu|arm64' "$wf" \
+  && pass "the workflow builds linux/amd64 only" || fail "the workflow builds an architecture other than linux/amd64: $(grep -niE 'platform|qemu|arm64' "$wf" | paste -sd' ' -)"
 
 # --- tools.sh lint ---------------------------------------------------------------------------------------------------
 
@@ -77,27 +79,27 @@ after="$(jq -r '.installsAfter[]' "$feature_dir/devcontainer-feature.json" | sor
 features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$ROOT/image/assets/image/devcontainer.json" | sed 's/^"//; s/"[[:space:]]*:$//; s/:[^:/]*$//' | sort)"
 [ -n "$features" ] && [ "$after" = "$features" ] \
   && pass "the tools-record feature installs after each feature of devcontainer.json" || fail "installsAfter: '$after', features: '$features'"
-[ "$(grep -cE '^ +(amd64|arm64)\) asset=skills-manager-cli-Linux-(x64|arm64) sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
-  && grep -q '^ && echo "$sum  /usr/local/bin/skills-manager-cli" | sha256sum -c - \\$' "$dockerfile" \
-  && pass "the image installs skills-manager-cli with a pinned checksum for each architecture" \
-  || fail "the skills-manager-cli install has no pinned checksum for each architecture"
+grep -qE '^RUN curl -fsSL -o /usr/local/bin/skills-manager-cli "https://github.com/xingkongliang/skills-manager/releases/download/v[0-9.]+/skills-manager-cli-Linux-x64" \\$' "$dockerfile" \
+  && grep -qE '^ && echo "[0-9a-f]{64}  /usr/local/bin/skills-manager-cli" \| sha256sum -c - \\$' "$dockerfile" \
+  && pass "the image installs the linux x64 skills-manager-cli with a pinned checksum" \
+  || fail "the skills-manager-cli install is not the linux x64 release with a pinned checksum"
 # The digio-machines flake reads the same rows with lib.splitString, so the form is exact.
 tailcat_rows="$(grep -v '^#' "$ROOT/image/references/tailcat.tsv")"
-[ "$(cut -f1 <<<"$tailcat_rows" | sort | paste -sd ' ' -)" = "amd64 arm64 version" ] \
+[ "$(cut -f1 <<<"$tailcat_rows" | sort | paste -sd ' ' -)" = "amd64 version" ] \
   && [ "$(grep -cE "^version${T}[0-9]+\.[0-9]+\.[0-9]+$" <<<"$tailcat_rows")" = 1 ] \
-  && [ "$(grep -cE "^(amd64|arm64)${T}[0-9a-f]{64}$" <<<"$tailcat_rows")" = 2 ] \
-  && pass "tailcat.tsv pins one version and a checksum for each architecture" \
-  || fail "tailcat.tsv must hold the rows version, amd64 and arm64, each with a tab and a version or a sha256: $tailcat_rows"
+  && [ "$(grep -cE "^amd64${T}[0-9a-f]{64}$" <<<"$tailcat_rows")" = 1 ] \
+  && pass "tailcat.tsv pins one version and the amd64 checksum" \
+  || fail "tailcat.tsv must hold the rows version and amd64, each with a tab and a version or a sha256: $tailcat_rows"
 grep -qx 'COPY references/tailcat.tsv /opt/digio/tools/tailcat.tsv' "$dockerfile" \
   && grep -q '^ && echo "$sum  /tmp/tailcat.tar.gz" | sha256sum -c - \\$' "$dockerfile" \
   && grep -q '^ && test "$(tailcat version)" = "v$version"$' "$dockerfile" \
   && pass "the image installs tailcat from tailcat.tsv with its checksum, and the build checks its version" \
   || fail "the Dockerfile does not install tailcat from tailcat.tsv with its checksum, or does not check its version"
-[ "$(grep -cE '^ +(amd64|arm64)\) system=(x86_64|aarch64)-linux sum=[0-9a-f]{64} ;; \\$' "$dockerfile")" = 2 ] \
-  && grep -q '^ && echo "$sum  /opt/digio/nix/nix.tar.xz" | sha256sum -c - \\$' "$dockerfile" \
+grep -qE '^ && curl -fsSL -o /opt/digio/nix/nix.tar.xz "https://releases.nixos.org/nix/nix-[0-9.]+/nix-[0-9.]+-x86_64-linux.tar.xz" \\$' "$dockerfile" \
+  && grep -qE '^ && echo "[0-9a-f]{64}  /opt/digio/nix/nix.tar.xz" \| sha256sum -c - \\$' "$dockerfile" \
   && [ "$(grep -A1 -x 'USER ${USERNAME}' "$dockerfile" | tail -n 1)" = 'RUN nix-setup.sh' ] \
-  && pass "the image installs nix as its user from a release with a pinned checksum for each architecture" \
-  || fail "the nix install has no pinned checksum for each architecture, or the user does not install it"
+  && pass "the image installs the x86_64-linux nix as its user from a release with a pinned checksum" \
+  || fail "the nix install is not the x86_64-linux release with a pinned checksum, or the user does not install it"
 grep -q 'cp -a hooks image/.build/hooks' "$ROOT/.github/workflows/build-image.yml" \
   && grep -q '^COPY .build/hooks/ /opt/digio/michelin-hooks/$' "$dockerfile" \
   && grep -q 'git config --system core.hooksPath /opt/digio/michelin-hooks/shims' "$dockerfile" \

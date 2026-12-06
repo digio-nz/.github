@@ -4,7 +4,7 @@ Run `bash image/scripts/workbench-image.sh build` to build the image.
 Run `bash image/scripts/workbench-image.sh test` to test the image scripts.
 
 The name of each run of `build-image.yml` holds its type: `weekly`, `release` or `trial`.
-Each run that made a version uploads the artifact `build-record`, whose `build-record.json` gives the version, the type, the architectures, whether `latest` moved, the digio-skills commit and the commit of this repo.
+Each run that made a version uploads the artifact `build-record`, whose `build-record.json` gives the version, the type, whether `latest` moved, the digio-skills commit and the commit of this repo.
 The weekly update of the pins in [AGENTS.md](../AGENTS.md) reads the two, because the GitHub API returns neither the step summary nor the inputs of a run.
 
 `image/references/tools.tsv` lists the tools of the image, and `image/scripts/tools.sh` reads it.
@@ -48,15 +48,15 @@ The git hooks are the image's own copy of `hooks/`; `image/scripts/git-hooks.sh`
 `DIGIO_SKILLS_ROOT` selects a different skills checkout.
 
 The image holds [skills-manager-cli](https://github.com/xingkongliang/skills-manager) in `/usr/local/bin`.
-The Dockerfile pins its version and the checksum of the release asset for each architecture.
+The Dockerfile pins its version and the checksum of its release asset.
 `post-start.sh` uses it to link the skills of the `factory` preset into `~/.claude/skills` and `~/.codex/skills`.
 
 The image holds [tailcat](https://github.com/tailscale/tailcat) in `/usr/local/bin`, which links two machines that share no tailnet.
-The two ends of a link need the same version, so `image/references/tailcat.tsv` pins the version and the checksum of the release archive for each Linux architecture.
+The two ends of a link need the same version, so `image/references/tailcat.tsv` pins the version and the checksum of the linux amd64 release archive.
 The Dockerfile installs from that file. `base/pkgs/tailcat.nix` of digio-nz/digio-machines gives each machine the same release, so change the two pins together.
 
 The image holds a single-user [nix](https://nix.dev/manual/nix/latest/), so an agent can check a flake before a commit.
-The Dockerfile pins its release and the checksum of the tarball for each architecture, and the tarball stays in the image.
+The Dockerfile pins its release and the checksum of its tarball, and the tarball stays in the image.
 `nix-setup.sh` installs it into `/nix` for the user at the build.
 `post-start.sh` runs the script again at each start, because a volume at `/nix` can be empty or can hold the nix of an older image.
 The script also gives `/nix` to the user when a dev container tool has changed the uid of the user.
