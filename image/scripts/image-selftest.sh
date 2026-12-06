@@ -9,7 +9,7 @@ fail() {
   exit 1
 }
 
-# The image's copy of the list and the script, not the checkout's: this is what a sandbox gets. TOOLS_REFRESH is the id
+# The image's copy of the list and the script, not the checkout's: this is what a container gets. TOOLS_REFRESH is the id
 # that the build gave the image.
 [ -n "${TOOLS_REFRESH:-}" ] || fail "TOOLS_REFRESH is empty, so the tool check has no build to compare with"
 out="$(/opt/digio/tools/tools.sh check --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH")" \
@@ -140,4 +140,4 @@ bash "$DIR/npm-auth-selftest.sh"
 # The start scripts' hooks check, on the image's own system gitconfig and a home with no global one.
 bash "$DIR/git-hooks.sh" || fail "git-hooks.sh does not accept the image's baked hooksPath"
 
-echo "image self-test passed: tools, Node major, PyYAML, Playwright, Postgres, skills, git hooks and worker setup"
+echo "image self-test passed: tools, Node major, PyYAML, Playwright, Postgres, skills, git hooks and plugins"

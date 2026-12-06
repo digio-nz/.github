@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Offline: nothing is built, pushed or booted. Fixture lists and stub npm, vercel and docker commands stand in for the
-# registries and the sandbox. Then the self-tests of the start scripts that the image runs.
+# Offline: nothing is built, pushed or run. Fixture lists, a fixture image and stub npm and docker commands stand in for
+# the registries and the image. Then the self-tests of the start scripts that the image runs.
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
 CLI="$DIR/workbench-image.sh"
@@ -9,7 +9,6 @@ ROOT="$(cd "$DIR/../.." && pwd -P)"
 export DIGIO_SKILLS_ROOT="${DIGIO_SKILLS_ROOT:-$HOME/.digio/skills}"
 # The physical path: on macOS mktemp gives /var/..., a link to /private/var/..., and the tools resolve links.
 tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
-export DIGIO_SANDBOX_TEAM=team-x DIGIO_SANDBOX_PROJECT=proj-y
 passes=0 failures=0
 pass() { printf 'ok: %s\n' "$1"; passes=$((passes + 1)); }
 fail() { printf 'FAIL: %s\n' "$1" >&2; failures=$((failures + 1)); }
@@ -19,7 +18,6 @@ T=$'\t'
 
 bash "$CLI" >/dev/null 2>&1; [ $? = 2 ] && pass "no verb exits 2" || fail "no verb"
 bash "$CLI" nope >/dev/null 2>&1; [ $? = 2 ] && pass "unknown verb exits 2" || fail "unknown verb"
-bash "$CLI" vcr-push --tag x --dry-run >/dev/null 2>&1; [ $? = 2 ] && pass "vcr-push is gone: the workflow pushes to VCR" || fail "vcr-push still a verb"
 out="$(bash "$CLI" build --dry-run)"
 grep -q "would run: npx --yes @devcontainers/cli build --workspace-folder $ROOT --config $ROOT/image/assets/image/devcontainer.json --image-name ghcr.io/digio-nz/workbench:latest --platform linux/amd64$" <<<"$out" \
   && pass "build --dry-run builds image/assets/image/devcontainer.json in this repo" || fail "build dry-run: $out"
@@ -27,18 +25,21 @@ out="$(bash "$CLI" build --tag 20261009 --platform linux/arm64 --push --dry-run)
 bash "$CLI" build --bogus >/dev/null 2>&1; [ $? = 2 ] && pass "an unknown flag exits 2" || fail "unknown flag"
 out="$(bash "$CLI" publish --platform linux/amd64 --type trial --dry-run)"; grep -q -- 'gh workflow run build-image.yml --repo digio-nz/.github --ref main -f platforms=linux/amd64 -f type=trial$' <<<"$out" && pass "publish runs the Build image workflow with the platform and type" || fail "publish inputs: $out"
 [ "$(bash "$CLI" publish --type weekly --dry-run >/dev/null 2>&1; echo $?)" = 2 ] && pass "publish refuses a type other than release or trial" || fail "publish bad type"
-[ "$(bash "$CLI" publish --platform linux/arm64 --dry-run >/dev/null 2>&1; echo $?)" = 2 ] && pass "publish refuses a run with no linux/amd64 build: the publish job copies that build to VCR" || fail "publish arm64 only"
+[ "$(bash "$CLI" publish --platform linux/arm64 --dry-run >/dev/null 2>&1; echo $?)" = 2 ] && pass "publish refuses a run with no linux/amd64 build: the publish job checks that build" || fail "publish arm64 only"
 out="$(bash "$CLI" publish --ref fm/x --dry-run 2>&1)"; grep -q 'is a trial; only main moves latest' <<<"$out" && pass "publish says a release from a branch other than main is a trial" || fail "publish branch: $out"
-# Each step that touches latest, the move and the wait, runs only for a non-trial build of main.
+# The step that moves latest runs only for a non-trial build of main.
 latest_steps="$(awk '/- name: .*latest/ { name = $0; getline; print name " :: " $0 }' "$ROOT/.github/workflows/build-image.yml")"
-if [ "$(grep -c . <<<"$latest_steps")" = 2 ] && ! grep -v "if: env.TYPE != 'trial' && github.ref == 'refs/heads/main'" <<<"$latest_steps" | grep -q . \
+if [ "$(grep -c . <<<"$latest_steps")" = 1 ] && ! grep -v "if: env.TYPE != 'trial' && github.ref == 'refs/heads/main'" <<<"$latest_steps" | grep -q . \
   && grep -q 'TYPE=trial' "$ROOT/.github/workflows/build-image.yml"; then pass "the workflow moves latest only from main"; else fail "latest from a branch: $latest_steps"; fi
-# The Vercel OIDC policy trusts main only, with a custom audience: each vcr-action step names it, and only main publishes.
+# The publish job runs the image check before it moves latest, and the check's failure stops the job.
 wf="$ROOT/.github/workflows/build-image.yml"
-uses="$(grep -c 'uses: vercel/vcr-action/' "$wf")"; aud="$(grep -c 'audience: https://github.com/digio-nz$' "$wf")"
-if [ "$uses" -ge 3 ] && [ "$uses" = "$aud" ] && awk '/^  publish:/ { p = 1 } p && /^    if: github.ref == .refs\/heads\/main.$/ { f = 1 } END { exit !f }' "$wf"; then
-  pass "each vcr-action step names the OIDC audience, and only a run of main publishes"; else fail "OIDC policy: $uses vcr-action steps, $aud audiences, or a publish job not limited to main"; fi
-grep -q 'cancel-in-progress: false' "$ROOT/.github/workflows/build-image.yml" && pass "a run never cancels another between the two latest moves" || fail "cancel-in-progress"
+publish_job="$(awk '/^  publish:/ { p = 1; next } p && /^  [a-z]/ { p = 0 } p' "$wf")"
+check_at="$(grep -n 'out="$(bash image/scripts/workbench-image.sh check --tag "$VERSION" 2>&1)" && status=0 || status=$?$' <<<"$publish_job" | cut -d: -f1)"
+latest_at="$(grep -n -- '- name: Move latest$' <<<"$publish_job" | cut -d: -f1)"
+if [ -n "$check_at" ] && [ -n "$latest_at" ] && [ "$check_at" -lt "$latest_at" ] && grep -q '^          exit "$status"$' <<<"$publish_job" \
+  && ! grep -q 'continue-on-error' <<<"$publish_job"; then
+  pass "the publish job checks the image before it moves latest"; else fail "publish job: check at line '${check_at}', latest at line '${latest_at}'"; fi
+grep -q 'cancel-in-progress: false' "$ROOT/.github/workflows/build-image.yml" && pass "a run never cancels another, so two runs never move latest at the same time" || fail "cancel-in-progress"
 out="$(bash "$CLI" publish --dry-run)"; grep -q -- '-f platforms=linux/amd64,linux/arm64 -f type=release$' <<<"$out" && pass "publish defaults to both architectures and a release" || fail "publish defaults: $out"
 
 # --- tools.sh lint ---------------------------------------------------------------------------------------------------
@@ -822,61 +823,76 @@ for t in $npm_axi; do
     || fail "npm axi tool $t is missing under the image prefix"
 done
 
-# --- workbench-image.sh check and layers, with a stub vercel and docker ------------------------------------------------
+# --- workbench-image.sh check, with a stub docker that runs the check on a fixture image ---------------------------------
 
-mkdir -p "$tmp/vbin"
-cat > "$tmp/vbin/vercel" <<'SH'
+# The fixture image: the image's tools.sh with a list of two tools, a record of build 2026.10.15-1-trial, and an id that
+# names the user of the image.
+img="$tmp/image-root"; tag=2026.10.15-1-trial
+mkdir -p "$img/opt/digio/tools" "$img/bin" "$tmp/dbin"
+cp "$TOOLS" "$ROOT/image/references/versions.tsv" "$img/opt/digio/tools/"
+printf 'alpha\talpha\tnpm\talpha-pkg\tlatest\t--version\nbeta\tbeta\tnpm\tbeta-pkg\tlatest\t--version\n' > "$img/opt/digio/tools/tools.tsv"
+printf 'alpha\t1.2.3\t%s\nbeta\t2.0.0\t%s\n' "$tag" "$tag" > "$img/opt/digio/tools/installed.tsv"
+printf '#!/bin/sh\necho "alpha 1.2.3"\n' > "$img/bin/alpha"
+printf '#!/bin/sh\necho "beta ${BETA_VERSION:-2.0.0}"\n' > "$img/bin/beta"
+printf '#!/bin/sh\n[ "$1" = -un ] || exit 9\necho "${IMAGE_USER_NAME:-vscode}"\n' > "$img/bin/id"
+cat > "$tmp/dbin/docker" <<'SH'
 #!/bin/bash
-printf '%s\n' "$*" > "$TEST_DIR/vercel.args"
-case "${SANDBOX:-ok}" in
-  down) echo "Error: sandbox failed to start" >&2; exit 1 ;;
-  missing) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1\ntailscale missing\ntools: 30 present, 1 missing, 0 failed\n'; exit 1 ;;
-  floor) printf 'user: vercel-sandbox\nhome: /home/vscode\nhumanlayer present; missing capability: api hosts delete\nhumanlayer present 0.31.0; behind required capabilities\ntools: 1 present, 0 missing, 1 failed\n'; exit 1 ;;
-  failed) printf 'tools: 1 present, 0 missing, 0 failed\n'; exit 1 ;;
-  differs) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1; the build recorded 1.7.0\nclaude present 2.1.337; recorded by build 2026.12.03-1-release, not x\ntools: 31 present, 0 missing, 2 failed\n'; exit 1 ;;
-  ok) printf 'user: vercel-sandbox\nhome: /home/vscode\njq present 1.7.1\ntools: 31 present, 0 missing, 0 failed\n' ;;
+printf '%s\n' "$@" > "$TEST_DIR/docker.args"
+[ "$1" = run ] || exit 9
+case "${IMAGE_RUN:-image}" in
+  pull) echo "docker: Error response from daemon: manifest unknown" >&2; exit 125 ;;
+  failed) printf 'user: vscode\nhome: /home/vscode\ntools: 1 present, 0 missing, 0 failed\n'; exit 1 ;;
+  floor) printf 'user: vscode\nhome: /home/vscode\nhumanlayer present; missing capability: api hosts delete\nhumanlayer present 0.31.0; behind required capabilities\ntools: 1 present, 0 missing, 1 failed\n'; exit 1 ;;
 esac
+while [ "$1" != -c ]; do shift; done
+script="${2//\/opt\/digio\/tools/$IMAGE_ROOT/opt/digio/tools}"; shift 2
+exec env -i PATH="$IMAGE_ROOT/bin:/usr/bin:/bin" HOME="${IMAGE_HOME_DIR:-/home/vscode}" IMAGE_USER_NAME="${IMAGE_USER_NAME:-}" \
+  BETA_VERSION="${BETA_VERSION:-}" bash -c "$script" "$@"
 SH
-cat > "$tmp/vbin/docker" <<'SH'
-#!/bin/bash
-[ "$1 $2 $3 $4" = "buildx imagetools inspect --raw" ] || exit 9
-case "$5" in
-  *:big) printf '{"manifests":[{"digest":"sha256:arm","platform":{"os":"linux","architecture":"arm64"}},{"digest":"sha256:amd","platform":{"os":"linux","architecture":"amd64"}}]}\n' ;;
-  *@sha256:amd) printf '{"layers":[{"digest":"sha256:small","size":1000},{"digest":"sha256:huge","size":2100000000}]}\n' ;;
-  *:fine) printf '{"layers":[{"digest":"sha256:small","size":1000}]}\n' ;;
-  *) echo "not found" >&2; exit 1 ;;
-esac
-SH
-chmod +x "$tmp/vbin/"*
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=ok bash "$CLI" check --tag 2026.10.15-1-trial 2>&1)"; code=$?
-[ "$code" = 0 ] && grep -qx 'user: vercel-sandbox' <<<"$out" && grep -qx 'home: /home/vscode' <<<"$out" && grep -q -- '--image workbench:2026.10.15-1-trial' "$tmp/vercel.args" \
-  && grep -q 'has each tool at the version that build 2026.10.15-1-trial recorded' <<<"$out" \
-  && pass "check boots the tag's sandbox and passes a tool that its build recorded" || fail "check ok: exit $code $out"
-grep -q -- '/opt/digio/tools/tools.sh check --record /opt/digio/tools/installed.tsv --build "$1" check 2026.10.15-1-trial$' "$tmp/vercel.args" \
-  && pass "the sandbox checks the image against its own record, with the tag as the build" || fail "sandbox record check: $(cat "$tmp/vercel.args")"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=missing bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -q 'missing: tailscale' <<<"$out" && pass "workbench-image check with a missing tool: exit 1 and names it" || fail "check missing: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=differs bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -q 'differs from what build x recorded: claude jq$' <<<"$out" \
-  && pass "workbench-image check with tools that differ from the record: exit 1 and names each" || fail "check differs: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=floor bash "$CLI" check --tag x 2>&1)"; code=$?
+chmod +x "$img/bin/"* "$tmp/dbin/docker"
+image_check() { env PATH="$tmp/dbin:$PATH" TEST_DIR="$tmp" IMAGE_ROOT="$img" "$@" bash "$CLI" check --tag "$tag" 2>&1; }
+
+out="$(image_check)"; code=$?
+[ "$code" = 0 ] && grep -qx 'user: vscode' <<<"$out" && grep -qx 'home: /home/vscode' <<<"$out" && grep -qx 'alpha present 1.2.3' <<<"$out" \
+  && grep -qx "check: workbench:$tag runs as vscode in /home/vscode and has each tool at the version that build $tag recorded" <<<"$out" \
+  && pass "check runs the tag's image and passes the user, the home and each tool that its build recorded" || fail "check ok: exit $code $out"
+[ "$(head -n 9 "$tmp/docker.args" | paste -sd' ' -)" = "run --rm --pull always --platform linux/amd64 --entrypoint bash ghcr.io/digio-nz/workbench:$tag" ] \
+  && [ "$(tail -n 2 "$tmp/docker.args" | paste -sd' ' -)" = "check $tag" ] \
+  && pass "check pulls and runs the linux/amd64 build of the tag, with the tag as the build" || fail "docker args: $(cat "$tmp/docker.args")"
+grep -qF -- '/opt/digio/tools/tools.sh check --record /opt/digio/tools/installed.tsv --build "$1"' "$tmp/docker.args" \
+  && pass "check runs the image's own tools.sh against the image's own record" || fail "record check: $(cat "$tmp/docker.args")"
+want_user="$(sed -n 's/^IMAGE_USER=//p' "$CLI")"; want_home="$(sed -n 's/^IMAGE_HOME=//p' "$CLI")"
+[ -n "$want_user" ] && [ "$want_home" = "/home/$want_user" ] && grep -qx "ARG USERNAME=$want_user" "$dockerfile" \
+  && grep -qxF 'ENV HOME=/home/${USERNAME}' "$dockerfile" && grep -qF "\"remoteUser\": \"$want_user\"" "$ROOT/image/assets/image/devcontainer.json" \
+  && pass "the user and the home that check wants are the image's" || fail "check wants '$want_user' in '$want_home', and the Dockerfile or devcontainer.json differs"
+mv "$img/bin/beta" "$img/beta.off"
+out="$(image_check)"; code=$?
+[ "$code" = 1 ] && grep -qx 'beta missing' <<<"$out" && grep -qx "check: workbench:$tag is missing: beta" <<<"$out" \
+  && pass "check with a missing tool: exit 1 and names it" || fail "check missing: exit $code $out"
+mv "$img/beta.off" "$img/bin/beta"
+out="$(image_check BETA_VERSION=2.0.1)"; code=$?
+[ "$code" = 1 ] && grep -qx 'beta present 2.0.1; the build recorded 2.0.0' <<<"$out" && grep -qx "check: workbench:$tag differs from what build $tag recorded: beta" <<<"$out" \
+  && pass "check with a tool that differs from the record: exit 1 and names it" || fail "check differs: exit $code $out"
+out="$(env PATH="$tmp/dbin:$PATH" TEST_DIR="$tmp" IMAGE_ROOT="$img" bash "$CLI" check --tag 2026.10.16-1-release 2>&1)"; code=$?
+[ "$code" = 1 ] && grep -qx 'check: workbench:2026.10.16-1-release differs from what build 2026.10.16-1-release recorded: alpha beta' <<<"$out" \
+  && pass "check of an image whose record names another build: exit 1 and names each tool" || fail "check other build: exit $code $out"
+out="$(image_check IMAGE_USER_NAME=root)"; code=$?
+[ "$code" = 1 ] && grep -qx "check: workbench:$tag runs as user 'root', not vscode" <<<"$out" \
+  && pass "check of an image that runs as another user: exit 1 and names the user" || fail "check user: exit $code $out"
+out="$(image_check IMAGE_HOME_DIR=/root)"; code=$?
+[ "$code" = 1 ] && grep -qx "check: workbench:$tag has the home '/root', not /home/vscode" <<<"$out" \
+  && pass "check of an image with another home: exit 1 and names the home" || fail "check home: exit $code $out"
+out="$(image_check IMAGE_RUN=floor)"; code=$?
 [ "$code" = 1 ] && grep -q 'missing capability: api hosts delete' <<<"$out" && grep -q 'recorded: humanlayer$' <<<"$out" \
-  && pass "sandbox check preserves the missing HumanLayer capability" || fail "sandbox floor: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=failed bash "$CLI" check --tag x 2>&1)"; code=$?
+  && pass "check keeps the missing HumanLayer capability" || fail "check floor: exit $code $out"
+out="$(image_check IMAGE_RUN=failed)"; code=$?
 [ "$code" = 1 ] && grep -q 'tool check failed (exit 1)' <<<"$out" \
-  && pass "sandbox check refuses a failed tool check with a healthy summary" || fail "sandbox failed: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" SANDBOX=down bash "$CLI" check --tag x 2>&1)"; code=$?
-[ "$code" = 3 ] && grep -q 'did not start' <<<"$out" && pass "workbench-image check with a stub sandbox that does not start: exit 3" || fail "check down: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" bash "$CLI" check 2>&1)"; code=$?
+  && pass "check refuses a failed tool check with a healthy summary" || fail "check failed: exit $code $out"
+out="$(image_check IMAGE_RUN=pull)"; code=$?
+[ "$code" = 3 ] && grep -q 'manifest unknown' <<<"$out" && grep -q 'docker did not run the linux/amd64 build' <<<"$out" \
+  && pass "check of an image that docker cannot pull: exit 3 and says so" || fail "check pull: exit $code $out"
+out="$(PATH="$tmp/dbin:$PATH" bash "$CLI" check 2>&1)"; code=$?
 [ "$code" = 2 ] && grep -q 'check needs --tag' <<<"$out" && pass "check without --tag exits 2: the record names a build, not latest" || fail "check no tag: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" bash "$CLI" layers --tag big 2>&1)"; code=$?
-[ "$code" = 1 ] && grep -qx 'layer sha256:huge 2100000000 over 2 GB' <<<"$out" && grep -qx 'layer sha256:small 1000' <<<"$out" \
-  && pass "workbench-image layers with a stub manifest that has a layer of 2.1 GB: exit 1, names the layer" || fail "layers big: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" bash "$CLI" layers --tag fine 2>&1)"; code=$?
-[ "$code" = 0 ] && grep -q 'layers: 1 layers, each under 2 GB' <<<"$out" && pass "layers passes a build whose layers are each under 2 GB" || fail "layers fine: exit $code $out"
-out="$(PATH="$tmp/vbin:$PATH" bash "$CLI" layers --tag gone 2>&1)"; code=$?
-[ "$code" = 3 ] && pass "layers exits 3 when the registry cannot be read" || fail "layers gone: exit $code $out"
-bash "$CLI" layers >/dev/null 2>&1; [ $? = 2 ] && pass "layers without --tag exits 2" || fail "layers no tag"
 
 # --- the start scripts ---------------------------------------------------------------------------------------------------
 

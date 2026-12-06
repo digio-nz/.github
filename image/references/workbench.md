@@ -14,7 +14,6 @@ The image build reads `image/assets/image/devcontainer.json`.
 | NixOS (msi) | Docker Engine, from a systemd unit of digio-nz/digio-machines | always on: the T3 workbench |
 | Mac | OrbStack or Docker Desktop | by hand only; the Macs are not agent environments |
 | GitHub Codespaces | GitHub's VM | away from the desk, or for a clean instance |
-| Vercel Sandbox | Vercel's microVM, from the `linux/amd64` copy in VCR | each worker job |
 
 The config does not change between hosts. Inside, the container is Linux on each host.
 The Mac never builds the image; it pulls the arm64 build.
@@ -30,14 +29,12 @@ devcontainer exec --workspace-folder . zsh
 ## Released image selection
 
 Each consumer selects one explicit `YYYY.MM.DD-N-release` image tag from a successful Build image release of `main`.
-The same release tag exists in GitHub's registry and Vercel's registry.
 A `trial` tests a build and is not a release selection.
 `latest` moves after successful weekly and release builds; it is not a stable selection.
 
 | Consumer | Selection |
 | --- | --- |
 | Codespace or desk container | The `image` field in its devcontainer config, such as `ghcr.io/digio-nz/workbench:YYYY.MM.DD-N-release`. |
-| Worker sandbox | A dispatch's `--image`, such as `workbench:YYYY.MM.DD-N-release`. |
 | Always-on container | Its container launcher selects `ghcr.io/digio-nz/workbench:YYYY.MM.DD-N-release`. |
 
 Replace `YYYY.MM.DD-N-release` with an actual successful release tag.
@@ -48,7 +45,7 @@ To upgrade the image:
 
 1. Publish a trial from the proposed image change and read its checks.
 2. After the change merges, publish a release from `main` through `workbench-image.sh publish`.
-3. Read the successful run's version and sandbox check.
+3. Read the successful run's version and image check.
 4. Replace the selected tag with that released version.
 5. Recreate or rebuild the container from the new selection.
 
@@ -170,8 +167,6 @@ ESLint holds the standard rules of the language and the framework.
 
 Do not edit the runtime copy.
 To change digio-michelin, clone it to `~/devs/digio-michelin`, work on a branch, and open a PR.
-A worker sandbox has no `/workspaces`, so it uses the same `$HOME/.digio/michelin`.
-The sandbox scripts of digio-skills read the path of the runtime copy from `DIGIO_MICHELIN_ROOT`.
 
 ## Codespaces facts
 

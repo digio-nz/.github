@@ -91,18 +91,5 @@ git config --file "$sys" core.hooksPath "$ROOT/hooks/shims"
 code=$?
 [ "$code" = 0 ] && pass "a system hooksPath (the workbench image) guards a push and git-hooks.sh accepts it" || fail "system hooksPath: code $code"
 
-# Worker sandboxes pin core.hooksPath through GIT_CONFIG_* (digio-skills dispatch). That wins over the system and
-# global path, so the shim of this repo does not also run: the worker's own hook calls the guard once.
-mkdir -p "$tmp/worker-hooks"
-printf '#!/bin/sh\necho worker >> "%s/worker.log"\ncat >/dev/null\n' "$tmp" > "$tmp/worker-hooks/pre-push"; chmod +x "$tmp/worker-hooks/pre-push"
-git config --global core.hooksPath "$ROOT/hooks/shims"
-( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tmp/worker-hooks"
-  push worker-pin "DATABASE_URL=postgres://app:${pw}@db/app"; [ "$rc" = 0 ] || exit 21 )
-code=$?
-[ "$code" = 0 ] && [ "$(cat "$tmp/worker.log" 2>/dev/null)" = worker ] \
-  && pass "a GIT_CONFIG_* worker hooksPath replaces the shim of this repo (no double run; the worker hook owns the guard)" \
-  || fail "worker pin: code $code log=[$(cat "$tmp/worker.log" 2>/dev/null)]"
-git config --unset --global core.hooksPath
-
 printf '\nrun selftest: %d passed, %d failed\n' "$passes" "$failures"
 [ "$failures" -eq 0 ]

@@ -1,5 +1,4 @@
-# The workbench image: the environment of each worker sandbox, each Codespace, each dev container at a desk and each
-# local run. The tools come from references/tools.tsv through scripts/tools.sh, and this file names none of them.
+# The workbench image: the environment of each Codespace, each dev container at a desk and each local run. The tools come from references/tools.tsv through scripts/tools.sh, and this file names none of them.
 # The build context is image/ (devcontainer.json beside this file).
 FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
 
@@ -58,9 +57,9 @@ RUN chmod 0755 /usr/local/bin/nix-setup.sh /usr/local/bin/machine-id.sh
 COPY references/tools.tsv references/versions.tsv scripts/tools.sh /opt/digio/tools/
 RUN chmod 0755 /opt/digio/tools/tools.sh
 
-# One layer for each source group keeps each layer under VCR's limit of 2 GB. /usr/local is on the PATH of each user, so
-# a sandbox whose user is not vscode finds each tool. Each build supplies its own id, so no tool layer comes from the
-# cache, and installed.tsv records each tool's version with that id. The tools-record feature adds the feature rows.
+# /usr/local is on the PATH of each user, so a user other than vscode finds each tool. Each build supplies its own id,
+# so no tool layer comes from the cache, and installed.tsv records each tool's version with that id. The tools-record
+# feature adds the feature rows.
 ARG TOOLS_REFRESH
 RUN test -n "$TOOLS_REFRESH"
 RUN /opt/digio/tools/tools.sh apply --prefix /usr/local --sources apt --record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"
@@ -88,9 +87,6 @@ RUN chmod 0755 /usr/local/bin/systemctl
 
 # The git hooks of digio-nz/.github: every push in the image runs secret-guard, then the repo's own hook.
 # workbench-image.sh and the Build image workflow copy hooks/ into image/.build/hooks.
-# digio-skills worker-pipeline.ts names /opt/digio/michelin-hooks.
-# Worker sandboxes override core.hooksPath via GIT_CONFIG_* to digio-skills worker-hooks, which
-# call secret-guard themselves, so the two paths never both run on one push.
 COPY .build/hooks/ /opt/digio/michelin-hooks/
 RUN test -r /opt/digio/michelin-hooks/pre-push/secret-guard.sh \
  && chmod -R a+rX /opt/digio/michelin-hooks \
@@ -114,7 +110,6 @@ RUN chmod 0755 /usr/local/bin/workbench-start.sh
 
 USER ${USERNAME}
 RUN nix-setup.sh
-# The home does not depend on the runtime: a Vercel Sandbox runs no entrypoint and sets its own environment.
 ENV HOME=/home/${USERNAME}
 WORKDIR /workspaces
 # A dev container tool replaces CMD and runs the start-up scripts from its own slots; a plain container run uses this.
