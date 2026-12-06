@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Joins the tailnet as workbench-<hostname>. The key is TS_AUTH_KEY, or the 1Password item of a workbench with a service account.
+# A Codespace must join. Another container with no key stays off the tailnet.
 # A node that is joined already needs no key: a container that keeps /var/lib/tailscale keeps its node.
 set -euo pipefail
 
@@ -8,6 +9,10 @@ OP_TOKEN_FILE="$HOME/.config/digio/op-workbench"
 TUN_DEV="${TAILNET_START_TUN:-/dev/net/tun}"
 
 if [ -z "${TS_AUTH_KEY:-}" ] && [ ! -r "$OP_TOKEN_FILE" ]; then
+  if [ -n "${CODESPACES:-}" ]; then
+    echo "tailnet join failed: this Codespace has no TS_AUTH_KEY; image/scripts/codespace-secrets.sh copies it from 1Password" >&2
+    exit 1
+  fi
   echo "tailnet: workbench is not on the tailnet: TS_AUTH_KEY is not set"
   exit 0
 fi

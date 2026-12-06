@@ -74,7 +74,7 @@ The image's `CMD` runs them from a digio-nz/.github checkout at `~/.digio/github
   It joins the tailnet with `tailnet-start.sh` and runs `git-hooks.sh`.
 
   The key of the join is `TS_AUTH_KEY`. A workbench with a 1Password service account has no such variable, and reads `op://workbench/TS_AUTH_KEY_WORKBENCH/credential`.
-  With neither, the container stays off the tailnet.
+  A Codespace with neither fails the join, and `post-start.sh` continues. Another container with neither stays off the tailnet.
   The script gives no key to a node that is on the tailnet. So a container that keeps `/var/lib/tailscale` in a volume keeps its node, and needs the key once.
 
   A plain container run has no Tailscale daemon, so the script starts one. Without `/dev/net/tun`, the daemon uses userspace networking, which serves pages and Tailscale SSH.
@@ -193,6 +193,9 @@ The sandbox scripts of digio-skills read the path of the runtime copy from `DIGI
 - There is no GUI browser inside.
   Agents use headless Playwright; people use their local browser on a forwarded port.
 - A Codespace pulls the published image. There is no Codespaces prebuild.
+- A Codespace reads `TS_AUTH_KEY` and `DIGIO_HISTORY_DATABASE_URL` from the Codespaces secrets of the org, which only digio-nz/.github gets.
+  1Password holds each value, and `scripts/codespace-secrets.sh` copies it to GitHub.
+  Run the script after each rotation, with an `op` that reads both references and a gh login with the `admin:org` scope.
 
 ## Local models and heavy work
 

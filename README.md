@@ -23,7 +23,6 @@ The image bakes in `hooks/`, the git hooks. `check-workspace.yml` tests `image/`
 
 The shared packages call `digio-nz/.github/.github/workflows/package-release.yml@main`.
 The workflow calls the package release action from this repository.
-Michelin's design-map release checks out this repository to use the same release script.
 
 `DIGIO_SKILLS_READ_TOKEN` supplies Contents read access to `digio-skills` for checkout only.
 
