@@ -15,7 +15,8 @@
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
     "ghcr.io/tailscale/codespace/tailscale:1": {},
     // After the other features: records the version of each feature row in /opt/digio/tools/installed.tsv.
-    "./tools-record": { "build": "${localEnv:TOOLS_REFRESH}" }
+    // The devcontainer CLI takes a local feature only from the .devcontainer folder of the workspace, the repo root.
+    "../../../.devcontainer/tools-record": { "build": "${localEnv:TOOLS_REFRESH}" }
   },
   "remoteUser": "vscode"
 }
