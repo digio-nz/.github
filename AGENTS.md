@@ -56,7 +56,7 @@ After the build:
 5. If the tag of `.devcontainer/devcontainer.json` is older than the version, move it on the branch `chore-image-tag`, and merge the PR when its checks pass.
    The PR names the run, the old tag and the new tag.
 
-digio-machines holds step 6 and digio-michelin holds step 8, each in its own AGENTS.md.
+digio-machines holds step 6 in its AGENTS.md; no other repo holds a step.
 The `org-versions` job of digio-maintenance moves `image/references/versions.tsv`, and these steps do not.
 
 ## Read

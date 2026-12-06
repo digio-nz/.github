@@ -25,7 +25,7 @@
       "openFiles": ["README.md"],
       "repositories": {
         "digio-nz/*": { "permissions": "read-all" },
-        // Write on the repos that configure the factory; workers in sandboxes take the product repos.
+        // Write on the repos that configure the factory.
         // This Codespace's own repo has write by default.
         "digio-nz/digio-os": { "permissions": { "contents": "read", "issues": "write", "pull_requests": "write" } },
         "digio-nz/digio-notes": { "permissions": { "contents": "write", "pull_requests": "write" } },

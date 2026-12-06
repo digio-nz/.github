@@ -1,19 +1,13 @@
-# The Build image workflow: the one workbench image, from image, for each worker sandbox, each Codespace,
-# each dev container at a desk and each local run. It builds each Monday and on demand, never on push, so a commit does
-# not change everyone's environment.
+# The Build image workflow: the one workbench image, from image, for each Codespace, each dev container at a desk and
+# each local run. It builds each Monday and on demand, never on push, so a commit does not change everyone's environment.
 #
-# The build job builds both architectures and pushes only the version tag, and it holds no
-# secret but GITHUB_TOKEN. The publish job holds the Vercel credentials, so it runs on GitHub's runner: it checks the
-# layers, copies the linux/amd64 build to Vercel's registry (VCR), waits for Ready, boots a sandbox from the tag, and only
-# then moves latest in both registries. A trial moves no latest, and a run from a ref other than main is a trial. So
-# latest always names a build of main that passed the check.
+# The build job builds both architectures and pushes only the version tag. The publish job runs the pushed linux/amd64
+# build with docker, checks its user, its home and its tools against the record that the build wrote into the image,
+# and only then moves latest. A trial moves no latest, and a run from a ref other than main is a trial. So latest
+# always names a build of main that passed the check.
 #
-# Credentials: GITHUB_TOKEN (contents: write for the git tag, packages: write for the image); id-token: write for the VCR
-# login, so the push stores no Vercel token. The Vercel team OIDC policy trusts this workflow
-# on main only, with the audience https://github.com/digio-nz, for the digio-sandbox project; so only a run of main
-# publishes, and a run of another branch builds and self-tests only; OP_RELEASE_SERVICE_ACCOUNT_TOKEN, an Actions secret, loads VERCEL_TOKEN
-# from the factory-ci-release Environment for the sandbox check only; DIGIO_SKILLS_READ_TOKEN, an organisation secret, checks out digio-skills. The
-# variables VERCEL_TEAM_ID and VERCEL_PROJECT_ID name the team and the digio-sandbox project; they are ids, not secrets.
+# Credentials: GITHUB_TOKEN (contents: write for the git tag, packages: write for the image); DIGIO_SKILLS_READ_TOKEN,
+# an organisation secret, checks out digio-skills.
 #
 # The run name holds the type, and each run that made a version uploads the artifact build-record. The weekly update of
 # the pins (AGENTS.md) reads the two, because the API returns neither the step summary nor the inputs of a run.
@@ -26,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       platforms:
-        # Each choice has linux/amd64: the publish job checks and copies that build, and VCR takes no other.
+        # Each choice has linux/amd64: the publish job checks that build.
         description: "Architectures to build"
         type: choice
         default: linux/amd64,linux/arm64
@@ -41,7 +35,7 @@ on:
           - release
           - trial
 
-# Runs wait in turn: a cancel between the two latest moves would leave the registries on different digests.
+# Runs wait in turn, so two runs never move latest at the same time.
 concurrency:
   group: build-image
   cancel-in-progress: false
@@ -52,8 +46,6 @@ permissions:
 
 env:
   IMAGE: ghcr.io/digio-nz/workbench
-  # VCR names an image by the team and project slugs; the login and the wait take the ids from the variables.
-  VCR_IMAGE: vcr.vercel.com/digbycampbells-projects/digio-sandbox/workbench
 
 jobs:
   skills:
@@ -149,8 +141,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # The devcontainer CLI bakes the features from devcontainer.json into the image; a plain docker build would not.
-      # Only the version tag is pushed here; the publish job moves latest after the sandbox check. The version is the
-      # build id that the image records with each tool, and the self-test and the sandbox check compare with it.
+      # Only the version tag is pushed here; the publish job moves latest after the image check. The version is the
+      # build id that the image records with each tool, and the self-test and the image check compare with it.
       - uses: devcontainers/ci@v0.3
         env:
           TOOLS_REFRESH: ${{ steps.tag.outputs.version }}
@@ -165,16 +157,12 @@ jobs:
 
   publish:
     name: Publish
-    needs: [skills, build]
-    # The OIDC policy trusts main only (header).
-    if: github.ref == 'refs/heads/main'
-    # It loads VERCEL_SANDBOX_TOKEN, so it runs on GitHub's runner.
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
-      id-token: write
     env:
       VERSION: ${{ needs.build.outputs.version }}
       TYPE: ${{ needs.build.outputs.type }}
@@ -185,88 +173,28 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # The commit that the build used, not a newer main.
-      - name: Check Out Skills
-        uses: actions/checkout@v7
-        with:
-          repository: digio-nz/digio-skills
-          ref: ${{ needs.skills.outputs.commit }}
-          token: ${{ secrets.DIGIO_SKILLS_READ_TOKEN }}
-          path: .digio-skills
-          persist-credentials: false
-      - name: Set the Skills Root
-        shell: bash
-        run: echo "DIGIO_SKILLS_ROOT=$GITHUB_WORKSPACE/.digio-skills" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # VCR refuses a compressed layer over 2 GB; this names the layer before a push that would fail.
-      - name: Check the Layers
-        shell: bash
-        run: |
-          out="$(bash image/scripts/workbench-image.sh layers --tag "$VERSION" 2>&1)" && status=0 || status=$?
-          echo "$out"
-          { echo '### Layers of the linux/amd64 build'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-      - name: Log In to VCR
-        uses: vercel/vcr-action/login@v1
-        with:
-          team: ${{ vars.VERCEL_TEAM_ID }}
-          audience: https://github.com/digio-nz
-      # A sandbox takes a custom image only from VCR, and only its linux/amd64 build.
-      - name: Push the linux/amd64 Build to VCR
-        shell: bash
-        run: |
-          docker pull --platform linux/amd64 "$IMAGE:$VERSION"
-          docker tag "$IMAGE:$VERSION" "$VCR_IMAGE:$VERSION"
-          docker push "$VCR_IMAGE:$VERSION"
-          echo "vcr: $VCR_IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"
-      # VCR serves an image to a sandbox only after it shows Ready.
-      - name: Wait for Ready
-        uses: vercel/vcr-action/wait-for-optimized-image@v1
-        with:
-          image: ${{ env.VCR_IMAGE }}:${{ env.VERSION }}
-          timeout-seconds: 1800
-          audience: https://github.com/digio-nz
-      - name: Install the Vercel CLI
-        shell: bash
-        run: npm install -g --no-audit --no-fund vercel@latest
-      - name: Install the 1Password CLI
-        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-      # The sandbox check: the user, the home, and tools.sh check against the record that this build wrote into the image.
+      # The user, the home, and tools.sh check against the record that this build wrote into the image.
       # A missing tool, or one that this build did not record at that version, fails; a release since the build does not.
-      - name: Boot a Sandbox and Check the Tools
+      - name: Run the linux/amd64 Build and Check It
         shell: bash
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_RELEASE_SERVICE_ACCOUNT_TOKEN }}
-          DIGIO_SANDBOX_TEAM: ${{ vars.VERCEL_TEAM_ID }}
-          DIGIO_SANDBOX_PROJECT: ${{ vars.VERCEL_PROJECT_ID }}
-          # The factory-ci-release Environment holds VERCEL_TOKEN.
-          FACTORY_ENVIRONMENT: 2pqov3ulytdkre5dx6su2zm3gm
         run: |
-          out="$(op run --environment "$FACTORY_ENVIRONMENT" -- bash image/scripts/workbench-image.sh check --tag "$VERSION" 2>&1)" && status=0 || status=$?
+          out="$(bash image/scripts/workbench-image.sh check --tag "$VERSION" 2>&1)" && status=0 || status=$?
           echo "$out"
-          { echo '### Sandbox check'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Image check'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
-      - name: Move latest in Both Registries
+      - name: Move latest
         if: env.TYPE != 'trial' && github.ref == 'refs/heads/main'
         id: latest
         shell: bash
         run: |
           docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$VERSION"
-          docker tag "$VCR_IMAGE:$VERSION" "$VCR_IMAGE:latest"
-          docker push "$VCR_IMAGE:latest"
-          echo "latest: $VERSION in both registries" >> "$GITHUB_STEP_SUMMARY"
-      - name: Wait for latest to Be Ready
-        if: env.TYPE != 'trial' && github.ref == 'refs/heads/main'
-        uses: vercel/vcr-action/wait-for-optimized-image@v1
-        with:
-          image: ${{ env.VCR_IMAGE }}:latest
-          timeout-seconds: 1800
-          audience: https://github.com/digio-nz
+          echo "latest: $VERSION" >> "$GITHUB_STEP_SUMMARY"
       - name: Record a Trial
         if: env.TYPE == 'trial' || github.ref != 'refs/heads/main'
         shell: bash

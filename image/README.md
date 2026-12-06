@@ -18,7 +18,8 @@ It fails a tool that is older than the version that it resolved from the channel
 The devcontainer CLI installs the features after the Dockerfile, and the image's last feature, `tools-record`, writes their lines.
 A feature keeps no note of the version that it resolved, so `tools-record` compares each with its channel at that time.
 
-The image self-test and the sandbox check of the Build image workflow run `tools.sh check --record`.
+The image self-test and the image check of the Build image workflow run `tools.sh check --record`.
+The image check runs the pushed `linux/amd64` build with docker, and checks its user and home before its tools. Only then does `latest` move.
 The check fails a tool that is missing, that another build recorded, or whose version is not the recorded one.
 A release after the build does not fail the check, because an image is a snapshot. digio-machines pins the image tag.
 The form of the tag is in the [versioning brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/versioning.md) of digio-michelin.

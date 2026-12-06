@@ -15,7 +15,7 @@ This repository runs the gate self-tests on a hosted runner through `check-disci
 The workbench image installs Node and Playwright from it, and digio-machines reads its Node row.
 The `org-versions` job of [digio-maintenance](https://github.com/digio-nz/digio-maintenance) moves the file to new releases and brings each product to it.
 
-`image/` holds the workbench image: every dev container and worker sandbox runs it, and `build-image.yml` builds it.
+`image/` holds the workbench image: every dev container and Codespace runs it, and `build-image.yml` builds it.
 Its tools are in `image/references/tools.tsv`. It checks against `main` of digio-skills, and the build record of each run names the commit.
 The image bakes in `hooks/`, the git hooks. `check-workspace.yml` tests `image/` and `hooks/`.
 
