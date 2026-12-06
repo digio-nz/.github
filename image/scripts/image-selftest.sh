@@ -28,10 +28,10 @@ skills-manager-cli --version >/dev/null \
   || fail "skills-manager-cli did not report a version"
 
 # The image's own copy, by its path: a home can hold another tailcat ahead of it on PATH.
-tailcat_version="$(sed -n 's/^ARG TAILCAT_VERSION=//p' "$DIR/../assets/image/Dockerfile")"
-[ -n "$tailcat_version" ] || fail "the Dockerfile names no TAILCAT_VERSION"
+tailcat_version="$(awk -F '\t' '$1 == "version" { print $2 }' "$DIR/../references/tailcat.tsv")"
+[ -n "$tailcat_version" ] || fail "image/references/tailcat.tsv has no version row"
 [ "$(/usr/local/bin/tailcat version)" = "v$tailcat_version" ] \
-  || fail "/usr/local/bin/tailcat is not v$tailcat_version, the version that the Dockerfile pins"
+  || fail "/usr/local/bin/tailcat is not v$tailcat_version, the version that image/references/tailcat.tsv pins"
 
 # This run has no start script, and the dev container tool of the build gives the user the uid of the runner.
 nix-setup.sh || fail "nix-setup.sh did not set up /nix for $(id -un)"
