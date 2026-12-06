@@ -56,14 +56,22 @@ grep -q '"TOOLS_REFRESH": "${localEnv:TOOLS_REFRESH}"' "$ROOT/image/assets/image
 # Each tool layer and the tools-record feature write the record with the build's id, and the build checks it.
 applies="$(grep -c 'tools\.sh apply' "$dockerfile")"
 record_args='--record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"'
-feature_dir="$ROOT/image/assets/image/tools-record"
+feature_dir="$ROOT/.devcontainer/tools-record"
 [ "$applies" -gt 0 ] && [ "$(grep -cF -- "$record_args" "$dockerfile")" = "$applies" ] \
-  && grep -qF '"./tools-record": { "build": "${localEnv:TOOLS_REFRESH}" }' "$ROOT/image/assets/image/devcontainer.json" \
+  && grep -qF '"../../../.devcontainer/tools-record": { "build": "${localEnv:TOOLS_REFRESH}" }' "$ROOT/image/assets/image/devcontainer.json" \
   && grep -qF -- 'apply --prefix /usr/local --sources feature --record /opt/digio/tools/installed.tsv --build "$BUILD"' "$feature_dir/install.sh" \
   && grep -qF 'runCmd: TOOLS_REFRESH="${{ steps.tag.outputs.version }}"' "$ROOT/.github/workflows/build-image.yml" \
   && grep -qF -- '--record /opt/digio/tools/installed.tsv --build "$TOOLS_REFRESH"' "$DIR/image-selftest.sh" \
   && pass "each tool layer and the tools-record feature record the build, and the build checks the image against it" \
   || fail "a tool layer, the tools-record feature or the build check does not use the record of the build"
+# The devcontainer CLI refuses a local feature outside the .devcontainer folder of the workspace, which is the repo root.
+local_bad=""
+for f in $(jq -r '.features | keys[] | select(startswith("./") or startswith("../"))' <(sed 's#^ *//.*##' "$ROOT/image/assets/image/devcontainer.json")); do
+  resolved="$(realpath -m "$ROOT/image/assets/image/$f")"
+  case "$resolved/" in "$ROOT/.devcontainer/"?*/) [ -r "$resolved/devcontainer-feature.json" ] || local_bad="$local_bad $f" ;; *) local_bad="$local_bad $f" ;; esac
+done
+[ -z "$local_bad" ] && pass "each local feature of devcontainer.json is in the .devcontainer folder of the repo" \
+  || fail "a local feature is not in $ROOT/.devcontainer, so the devcontainer CLI refuses it:$local_bad"
 # A feature that installs after tools-record has no row in the record, so tools-record installs after each feature.
 after="$(jq -r '.installsAfter[]' "$feature_dir/devcontainer-feature.json" | sort)"
 features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$ROOT/image/assets/image/devcontainer.json" | sed 's/^"//; s/"[[:space:]]*:$//; s/:[^:/]*$//' | sort)"

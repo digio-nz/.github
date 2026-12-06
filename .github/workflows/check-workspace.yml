@@ -1,7 +1,7 @@
 name: Check Workspace
 on:
   pull_request:
-    paths: ["image/**", "hooks/**", ".github/workflows/check-workspace.yml", ".github/workflows/build-image.yml"]
+    paths: ["image/**", "hooks/**", ".devcontainer/**", ".github/workflows/check-workspace.yml", ".github/workflows/build-image.yml"]
   workflow_dispatch:
 permissions:
   contents: read
