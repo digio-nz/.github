@@ -71,9 +71,17 @@ export HOME="$TEST_DIR/home"
 mkdir -p "$HOME"
 : > "$TAILSCALE_CALLS"; : > "$DAEMON_CALLS"
 
-missing_output="$(env -u TS_AUTH_KEY bash "$SCRIPT" 2>&1)" || fail "a missing key must not fail container startup"
+missing_output="$(env -u TS_AUTH_KEY -u CODESPACES bash "$SCRIPT" 2>&1)" || fail "a missing key must not fail container startup"
 grep -Fq "workbench is not on the tailnet: TS_AUTH_KEY is not set" <<< "$missing_output" || fail "a missing key was not reported"
 [ ! -s "$DAEMON_CALLS" ] || fail "a container with no key started a daemon"
+
+# A Codespace with no key fails the join and names the script that copies the key.
+if codespace_output="$(env -u TS_AUTH_KEY CODESPACES=true bash "$SCRIPT" 2>&1)"; then
+  fail "a Codespace with no key returned success"
+fi
+grep -Fq "tailnet join failed: this Codespace has no TS_AUTH_KEY; image/scripts/codespace-secrets.sh copies it from 1Password" <<< "$codespace_output" \
+  || fail "a Codespace with no key was not reported: $codespace_output"
+[ ! -s "$DAEMON_CALLS" ] || fail "a Codespace with no key started a daemon"
 
 echo NeedsLogin > "$BACKEND_STATE"
 if failure_output="$(TS_AUTH_KEY=selftest-auth-key TAILSCALE_UP_FAIL=1 bash "$SCRIPT" 2>&1)"; then
