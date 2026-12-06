@@ -11,19 +11,14 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # skills-manager-cli links the skills of a preset into each agent's skills folder. tools.tsv takes only latest, and this
-# version is pinned with the checksum of each architecture's release asset, so the install is here.
-RUN case "$(dpkg --print-architecture)" in \
-      amd64) asset=skills-manager-cli-Linux-x64 sum=3be08b67e1ca1b035e948848242412ed7ff5b592a3c82cfb9e3728eede8b2a6a ;; \
-      arm64) asset=skills-manager-cli-Linux-arm64 sum=02d89fffb94a0b5b9b55bfb7165d7c58bd45ae284e7ea579be01b144eca91c66 ;; \
-      *) echo "skills-manager-cli: no pinned release for $(dpkg --print-architecture)" >&2; exit 1 ;; \
-    esac \
- && curl -fsSL -o /usr/local/bin/skills-manager-cli "https://github.com/xingkongliang/skills-manager/releases/download/v1.44.0/$asset" \
- && echo "$sum  /usr/local/bin/skills-manager-cli" | sha256sum -c - \
+# version is pinned with the checksum of its release asset, so the install is here.
+RUN curl -fsSL -o /usr/local/bin/skills-manager-cli "https://github.com/xingkongliang/skills-manager/releases/download/v1.44.0/skills-manager-cli-Linux-x64" \
+ && echo "3be08b67e1ca1b035e948848242412ed7ff5b592a3c82cfb9e3728eede8b2a6a  /usr/local/bin/skills-manager-cli" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/skills-manager-cli
 
 # tailcat links two machines that share no tailnet, and the two ends of a link need the same version. tools.tsv takes
-# only latest, so references/tailcat.tsv pins the release and the checksum of each architecture's archive, and the
-# install is here. digio-nz/digio-machines base/pkgs/tailcat.nix gives each machine the same release.
+# only latest, so references/tailcat.tsv pins the release and the checksum of its archive, and the install is here.
+# digio-nz/digio-machines base/pkgs/tailcat.nix gives each machine the same release.
 COPY references/tailcat.tsv /opt/digio/tools/tailcat.tsv
 RUN arch="$(dpkg --print-architecture)" \
  && version="$(awk -F '\t' '$1 == "version" { print $2 }' /opt/digio/tools/tailcat.tsv)" \
@@ -36,16 +31,11 @@ RUN arch="$(dpkg --print-architecture)" \
  && test "$(tailcat version)" = "v$version"
 
 # nix checks a flake, such as the machines of digio-nz/digio-machines. tools.tsv takes only latest, and this release is
-# pinned with the checksum of each architecture's tarball, so the install is here. The tarball stays in the image:
-# nix-setup.sh installs it for the user below, and again at a start into a volume at /nix that does not hold it.
-RUN case "$(dpkg --print-architecture)" in \
-      amd64) system=x86_64-linux sum=c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb ;; \
-      arm64) system=aarch64-linux sum=ee696971de946d311699f6dd639cccc8c6734aec9a061b8e205de0ce6515e5ae ;; \
-      *) echo "nix: no pinned release for $(dpkg --print-architecture)" >&2; exit 1 ;; \
-    esac \
- && mkdir -p /opt/digio/nix \
- && curl -fsSL -o /opt/digio/nix/nix.tar.xz "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-$system.tar.xz" \
- && echo "$sum  /opt/digio/nix/nix.tar.xz" | sha256sum -c - \
+# pinned with the checksum of its tarball, so the install is here. The tarball stays in the image: nix-setup.sh installs
+# it for the user below, and again at a start into a volume at /nix that does not hold it.
+RUN mkdir -p /opt/digio/nix \
+ && curl -fsSL -o /opt/digio/nix/nix.tar.xz "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz" \
+ && echo "c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb  /opt/digio/nix/nix.tar.xz" | sha256sum -c - \
  && tar -xJOf /opt/digio/nix/nix.tar.xz --wildcards '*/install' | sed -n 's/^nix="\(.*\)"$/\1/p' > /opt/digio/nix/store-path \
  && test -s /opt/digio/nix/store-path \
  && install -d -o "$USERNAME" -g "$USERNAME" /nix \

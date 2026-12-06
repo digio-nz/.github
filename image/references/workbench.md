@@ -3,7 +3,7 @@
 From the workbench image code: where the workbench runs, where a repo goes, and the facts of a Codespace.
 
 The workbench is the dev container that runs the workbench image, and it is the same machine wherever it runs.
-The image is `ghcr.io/digio-nz/workbench`, published for amd64 and arm64.
+The image is `ghcr.io/digio-nz/workbench`, published for amd64 only.
 GitHub Codespaces, VS Code, Cursor, T3 Code and the devcontainer CLI all read the same `.devcontainer/devcontainer.json` at the root of digio-nz/.github.
 The image build reads `image/assets/image/devcontainer.json`.
 
@@ -12,11 +12,9 @@ The image build reads `image/assets/image/devcontainer.json`.
 | Host | Engine | When |
 | --- | --- | --- |
 | NixOS (msi) | Docker Engine, from a systemd unit of digio-nz/digio-machines | always on: the T3 workbench |
-| Mac | OrbStack or Docker Desktop | by hand only; the Macs are not agent environments |
 | GitHub Codespaces | GitHub's VM | away from the desk, or for a clean instance |
 
 The config does not change between hosts. Inside, the container is Linux on each host.
-The Mac never builds the image; it pulls the arm64 build.
 
 From a terminal at a desk:
 
