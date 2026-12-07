@@ -8,8 +8,8 @@
 # long-running session current. once sweeps one Claude Code logs directory, <claude config dir> else
 # ${CLAUDE_CONFIG_DIR:-~/.claude}, with digio-skills at ${DIGIO_SKILLS_ROOT:-~/.digio/skills}. It writes the sweep's
 # output to SESSION_SWEEP_LOG (default ~/.local/state/session-export/sweep.log), between a start line and an exit line:
-#   2026-10-12T05:30:00Z sweep: start /home/digby/.claude
-#   2026-10-12T05:30:04Z sweep: exit 0
+#   2026-10-12T18:30:00+1300 sweep: start /home/digby/.claude
+#   2026-10-12T18:30:04+1300 sweep: exit 0
 # and keeps the log to its last 2000 lines. A reader takes the result from the last exit line.
 # post-start.sh runs start, a nohup loop that runs once, with a pid file and its log in
 # ${XDG_STATE_HOME:-~/.local/state}/digio-workbench/. The store URL is DIGIO_HISTORY_DATABASE_URL, else the file
