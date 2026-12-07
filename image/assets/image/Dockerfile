@@ -5,6 +5,10 @@ FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
 ARG USERNAME=vscode
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Each date and time in the estate is New Zealand time. TZ alone does not reach a process with a clean environment.
+ENV TZ=Pacific/Auckland
+RUN test -f "/usr/share/zoneinfo/$TZ" && ln -sf "/usr/share/zoneinfo/$TZ" /etc/localtime && echo "$TZ" > /etc/timezone
+
 # The base packages that no person runs; tools.sh holds this list as BASE_PACKAGES, and tools.sh lint holds this line to it.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates build-essential gnupg libegl1 python3-pip python3-venv python3-yaml \

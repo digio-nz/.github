@@ -16,6 +16,12 @@ out="$(/opt/digio/tools/tools.sh check --record /opt/digio/tools/installed.tsv -
   || { echo "$out" >&2; fail "tools.sh check found a missing tool, or one that build $TOOLS_REFRESH did not record"; }
 echo "$out"
 
+# A summer and a winter offset together name New Zealand time. -u TZ reads /etc/localtime.
+for clock in "date" "env -u TZ date"; do
+  offsets="$($clock -d 2026-01-01T00:00:00Z +%z) $($clock -d 2026-07-01T00:00:00Z +%z)"
+  [ "$offsets" = "+1300 +1200" ] || fail "'$clock' gives the offsets $offsets, not those of Pacific/Auckland"
+done
+
 OP_BIN="$(command -v op)" || fail "op is not on PATH"
 "$OP_BIN" --version >/dev/null \
   || fail "op did not report a version"

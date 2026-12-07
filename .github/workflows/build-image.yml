@@ -1,5 +1,5 @@
 # The Build image workflow: the one workbench image, from image, for each Codespace, each dev container at a desk and
-# each local run. It builds each Monday and on demand, never on push, so a commit does not change everyone's environment.
+# each local run. It builds each Tuesday morning, New Zealand time, and on demand, never on push, so a commit does not change everyone's environment.
 #
 # The build job builds linux/amd64, the one architecture of the image, and pushes only the version tag. The publish job
 # runs the pushed build with docker, checks its user, its home and its tools against the record that the build wrote into the image,
@@ -16,7 +16,8 @@ run-name: Build image ${{ github.ref != 'refs/heads/main' && 'trial' || inputs.t
 
 on:
   schedule:
-    - cron: "0 16 * * 1"
+    - cron: "0 5 * * 2"
+      timezone: "Pacific/Auckland"
   workflow_dispatch:
     inputs:
       type:
@@ -117,7 +118,7 @@ jobs:
             echo "type: $TYPE from $GITHUB_REF is a trial; only main moves latest" | tee -a "$GITHUB_STEP_SUMMARY"
             TYPE=trial
           fi
-          day="$(date -u +%Y.%m.%d)"
+          day="$(TZ=Pacific/Auckland date +%Y.%m.%d)"
           n=$(( $(git tag --list "$day-*" | wc -l) + 1 ))
           version="$day-$n-$TYPE"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$version" -f "sha=$GITHUB_SHA" >/dev/null
