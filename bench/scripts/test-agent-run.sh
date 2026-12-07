@@ -4,7 +4,7 @@
 #   test-agent-run.sh <product> <address> <hours> [<feature to skip>]
 #
 # Run it on the host of the bench, with docker and jq. Each run is one Claude Code session in test-agent.
-# RESULTS is the folder of the records, by default ~/test-bench/results/<product>-<UTC time>.
+# RESULTS is the folder of the records, by default ~/test-bench/results/<product>-<local time>.
 # ROUNDS stops the runs after that many rounds, before the hours end.
 # Each run records its video <run>.webm in test-browser, and the runner copies it next to the report.
 # Exit 0 when each run gave a report and a video, 1 when a run failed, 2 on bad usage.
@@ -21,7 +21,7 @@ rounds="${ROUNDS:-0}"
 agent="${TEST_AGENT_CONTAINER:-test-bench-test-agent-1}"
 browser="${TEST_BROWSER_CONTAINER:-test-bench-test-browser-1}"
 skill="/home/vscode/.claude/skills/browser-test/scripts/browser-test.sh"
-results="${RESULTS:-$HOME/test-bench/results/$product-$(date -u +%Y%m%dT%H%MZ)}"
+results="${RESULTS:-$HOME/test-bench/results/$product-$(date +%Y%m%dT%H%M)}"
 # A failed run is often a usage limit of the model, so the next run waits.
 pause="${TEST_AGENT_RUN_PAUSE:-300}"
 
@@ -35,7 +35,7 @@ people="$(in_agent bash "$skill" people "$product")" || fail "browser-test.sh pe
 mkdir -p "$results" || fail "cannot make $results"
 index="$results/index.md"
 printf '# %s at %s\n\nStarted %s, for %s hours.%s\n\n| Round | Person | Started | Exit | Video | First line of the report |\n| --- | --- | --- | --- | --- | --- |\n' \
-  "$product" "$address" "$(date -u +%FT%TZ)" "$hours" "${skip:+ Skips: $skip.}" > "$index"
+  "$product" "$address" "$(date +%FT%T%z)" "$hours" "${skip:+ Skips: $skip.}" > "$index"
 echo "test-agent-run: records in $results"
 
 end=$(( $(date +%s) + hours * 3600 ))
@@ -46,7 +46,7 @@ while [ "$(date +%s)" -lt "$end" ] && { [ "$rounds" -eq 0 ] || [ "$round" -le "$
     name="$(printf 'r%02d-%s' "$round" "${person%%@*}")"
     task="Use the browser-test skill. Do a full run of $product at $address for the person $person, round $round. The run name is $name."
     [ -z "$skip" ] || task="$task Skip the feature: $skip."
-    started="$(date -u +%FT%TZ)"
+    started="$(date +%FT%T%z)"
     echo "test-agent-run: $started $name"
     in_agent claude -p --output-format stream-json --verbose "$task" < /dev/null > "$results/$name.jsonl" 2> "$results/$name.err"
     code=$?

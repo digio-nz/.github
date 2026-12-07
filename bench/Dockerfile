@@ -4,6 +4,7 @@ FROM node:26-bookworm-slim
 
 ARG MCP_VERSION=0.0.86
 ENV DEBIAN_FRONTEND=noninteractive \
+    TZ=Pacific/Auckland \
     PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     PATH=/opt/test-browser/node_modules/.bin:$PATH
 

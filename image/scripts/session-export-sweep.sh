@@ -45,14 +45,14 @@ sweep_once() {
     tail -n 2000 "$log" >"$log.tmp" && mv "$log.tmp" "$log"
   fi
   {
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) sweep: start $logs"
+    echo "$(date +%Y-%m-%dT%H:%M:%S%z) sweep: start $logs"
     if [ -n "${SESSION_SWEEP_CMD:-}" ]; then
       $SESSION_SWEEP_CMD
     else
       node --experimental-strip-types "$skills/skills/session-export/scripts/session-export.ts" sweep
     fi
     rc=$?
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) sweep: exit $rc"
+    echo "$(date +%Y-%m-%dT%H:%M:%S%z) sweep: exit $rc"
   } >>"$log" 2>&1
   exit "$rc"
 }
