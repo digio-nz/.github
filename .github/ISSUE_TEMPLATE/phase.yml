@@ -10,6 +10,7 @@ body:
         These are targets, not limits. Use one short sentence or bullet per line.
         A design owns its scope and its checks. Name it; do not copy it.
         The line of this part in the Plan says what it waits for.
+        The lines of the parts that wait for this part say the state that it must reach.
   - type: input
     id: plan
     attributes:

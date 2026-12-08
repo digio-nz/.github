@@ -49,14 +49,14 @@ body:
       label: Parts
       description: >
         Target: about 6 lines.
-        One numbered line per part of the work, each in one repo.
+        One bullet per part of the work, each in one repo. Write the number of the part in words, as in "Part 2".
         Split the work of one repo into two parts only when a part of another repo comes between them.
         On each line, say which parts it waits for and the state that it needs of each: merged, released or live.
         A part keeps its number, and a new part takes the next number.
         File a Phase sub-issue for each part that another agent picks up. Write the state of a part with no Phase issue on its line.
       placeholder: |
-        1. <repo>: <part>
-        2. <repo>: <part>, waits for 1 released
+        - Part 1, <repo>: <part>
+        - Part 2, <repo>: <part>, waits for Part 1 released
     validations:
       required: true
   - type: textarea
