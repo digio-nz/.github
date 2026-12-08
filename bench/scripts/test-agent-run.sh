@@ -35,7 +35,7 @@ people="$(in_agent bash "$skill" people "$product")" || fail "browser-test.sh pe
 mkdir -p "$results" || fail "cannot make $results"
 index="$results/index.md"
 printf '# %s at %s\n\nStarted %s, for %s hours.%s\n\n| Round | Person | Started | Exit | Video | First line of the report |\n| --- | --- | --- | --- | --- | --- |\n' \
-  "$product" "$address" "$(date -u +%FT%TZ)" "$hours" "${skip:+ Skips: $skip.}" > "$index"
+  "$product" "$address" "$(TZ=Pacific/Auckland date +%FT%T%z)" "$hours" "${skip:+ Skips: $skip.}" > "$index"
 echo "test-agent-run: records in $results"
 
 end=$(( $(date +%s) + hours * 3600 ))
@@ -46,7 +46,7 @@ while [ "$(date +%s)" -lt "$end" ] && { [ "$rounds" -eq 0 ] || [ "$round" -le "$
     name="$(printf 'r%02d-%s' "$round" "${person%%@*}")"
     task="Use the browser-test skill. Do a full run of $product at $address for the person $person, round $round. The run name is $name."
     [ -z "$skip" ] || task="$task Skip the feature: $skip."
-    started="$(date -u +%FT%TZ)"
+    started="$(TZ=Pacific/Auckland date +%FT%T%z)"
     echo "test-agent-run: $started $name"
     in_agent claude -p --output-format stream-json --verbose "$task" < /dev/null > "$results/$name.jsonl" 2> "$results/$name.err"
     code=$?
