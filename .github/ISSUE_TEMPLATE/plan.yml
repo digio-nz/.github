@@ -1,5 +1,5 @@
 name: Plan
-description: An initiative that covers more than one repo. Its phases become sub-issues, in build order.
+description: An initiative that covers more than one repo, with its Phase issues as sub-issues.
 title: "P<n>: <title>"
 type: Plan
 body:
@@ -8,7 +8,7 @@ body:
       value: >
         Target: about 20 content lines, excluding headings and blank lines.
         These are targets, not limits. Use one short sentence or bullet per line.
-        File a Plan in digio-os. If one product clearly owns the change, file it in the repo of that product.
+        File a Plan in the repo that clearly owns the change. If no repo does, file it in digio-os.
         A design document in a repo owns the solution and the options not taken. Link it; do not copy it.
   - type: input
     id: origin
@@ -35,8 +35,8 @@ body:
       label: Between repos
       description: >
         Target: about 6 lines.
-        Which repo owns which part, and what one repo promises another.
-        Link each promise to the contract or the design section that states it, in the repo that provides it.
+        Which repo owns which part, and what one repo promises another. This is the one place that states a promise.
+        When a contract or a design states the promise, link it. Add the link when the document exists.
         An open question blocks the plan until answered; it does not belong here.
       placeholder: |
         - <repo A> owns ...
@@ -49,11 +49,11 @@ body:
       label: Phases
       description: >
         Target: about 6 lines.
-        One line per phase, in build order. Each is one chunk of work in one repo, and one repo can have more than one.
-        Each becomes a Phase sub-issue. Name its design, or "no design" for a chunk that is one small PR.
+        One line per part of the work, each in one repo. One repo can have more than one.
+        Say what each part waits for. File a Phase sub-issue for each part that another agent picks up.
       placeholder: |
-        1. <repo>: <chunk>, design <link>
-        2. <repo>: <chunk>, no design
+        1. <repo>: <part>
+        2. <repo>: <part>, waits for 1
     validations:
       required: true
   - type: textarea
@@ -62,11 +62,11 @@ body:
       label: Done means
       description: >
         Target: about 5 lines.
-        The observable end state across the repos: what Digby sees working when every phase has landed.
+        The observable end state across the repos: what Digby sees working when every part is live.
         Statements a test could assert.
     validations:
       required: true
   - type: markdown
     attributes:
       value: >
-        The Plan closes when its last Phase closes. The order of the sub-issues is the build order.
+        The agent that runs the initiative closes the Plan when each statement of Done means holds on the live products.

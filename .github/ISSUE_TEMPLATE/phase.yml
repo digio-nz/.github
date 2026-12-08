@@ -1,14 +1,14 @@
 name: Phase
-description: One chunk of an approved Plan, in one repo, filed as its sub-issue.
+description: One part of a Plan, in one repo, filed as its sub-issue.
 title: "P<n>.<i>: <title>"
 type: Phase
 body:
   - type: markdown
     attributes:
       value: >
-        Target: about 10 content lines, excluding headings and blank lines.
+        Target: about 8 content lines, excluding headings and blank lines.
         These are targets, not limits. Use one short sentence or bullet per line.
-        When the phase has a design, the design owns the scope and the checks. Link it; do not copy it.
+        A design owns its scope and its checks. Name it; do not copy it.
   - type: input
     id: plan
     attributes:
@@ -16,17 +16,19 @@ body:
       description: >
         Target: about 1 line.
         The parent Plan. File this issue in the repo that does the work, as a sub-issue of that Plan.
-      placeholder: "<owner>/<repo>#<plan issue number>, phase <i>"
+      placeholder: "<owner>/<repo>#<plan issue number>"
     validations:
       required: true
-  - type: input
-    id: design
+  - type: textarea
+    id: work
     attributes:
-      label: Design
+      label: Work
       description: >
-        Target: about 1 line.
-        The design document of this repo that the phase builds, or "none" for a chunk that is one small PR.
-      placeholder: "docs/designs/<feature>.md / none"
+        Target: about 5 lines.
+        For work with a design: the path of that design, also before the file exists, and the part that this issue covers.
+        For work with no design: what the PR changes, and "Done means..." as statements a test can assert.
+      placeholder: |
+        docs/designs/<feature>.md, <the part>
     validations:
       required: true
   - type: textarea
@@ -35,35 +37,13 @@ body:
       label: Needs
       description: >
         Target: about 2 lines.
-        What must exist before this phase starts: an earlier phase, or a promise from another repo.
-        Also mark each earlier phase as blocking this issue. Write "nothing" for the first phase.
+        Each Phase that this one waits for, and what it needs from it. Write "nothing" if it waits for none.
+        The Plan states the promise; do not copy it.
       placeholder: |
-        - <owner>/<repo>#<n>: <what it provides>
+        - <owner>/<repo>#<n>: <what must be merged, released or live>
     validations:
       required: true
-  - type: textarea
-    id: delivers
-    attributes:
-      label: Delivers
-      description: >
-        Target: about 2 lines.
-        What a later phase or another repo relies on when this phase lands.
-      placeholder: |
-        - <interface, data or behaviour>, used by <owner>/<repo>#<n>
-    validations:
-      required: true
-  - type: textarea
-    id: acceptance
-    attributes:
-      label: Acceptance criteria
-      description: >
-        Target: about 5 lines.
-        Fill this only when Design is "none". "Done means...": observable statements, each one a test can assert.
-        With a design, its build plan holds the checks.
-      placeholder: |
-        - When ..., the app ...
   - type: markdown
     attributes:
       value: >
-        A Phase with a design closes when the design has the status Implemented.
-        A Phase with no design is one PR, and that PR closes it.
+        The last PR of a Phase closes it. An earlier PR names the issue and does not close it.

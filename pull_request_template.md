@@ -16,8 +16,8 @@
 ## Closes
 
 <!-- Target: about 1 line. The issue this PR delivers, with a closing keyword so it closes on merge.
-     The last PR of a Phase closes it; the Plan closes when its last Phase closes.
      For an issue branch, replace the placeholder with Closes #n from its issue-n segment.
+     Only the last PR of a Phase closes it. An earlier PR of the Phase writes Refs #n.
      Preserve that closing line when refreshing the PR body, including a pipeline rerun.
      For a p<n>, bug, task or chore branch with no issue, replace the placeholder with None. -->
 
