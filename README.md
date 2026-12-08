@@ -1,7 +1,7 @@
 # digio-nz/.github
 
 This public repository holds the org issue forms, PR template, and shared workflows.
-GitHub uses `.github/ISSUE_TEMPLATE/` and `pull_request_template.md` when a repo has no local templates.
+GitHub uses `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md` when a repo has no local templates.
 
 The org Discipline ruleset runs `.github/workflows/discipline.yml` on product repositories.
 Its gates run on GitHub's hosted runners, and it pins every action to a commit.
