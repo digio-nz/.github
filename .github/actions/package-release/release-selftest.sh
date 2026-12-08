@@ -314,6 +314,50 @@ wf="$here/../../workflows/package-release.yml"
 check "package-release.yml has the jobs plan and publish, named so" 'grep -qx "  plan:" "$wf" && grep -qx "    name: plan" "$wf" && grep -qx "  publish:" "$wf" && grep -qx "    name: publish" "$wf"'
 check "package-release.yml: a pull request plans against its own base branch" 'grep -qF "format('"'"'origin/{0}'"'"', github.base_ref)" "$wf"'
 check "package-release.yml: plan reads no registry, so it asks for no packages permission" '[ "$(grep -cE "^ +packages:" "$wf")" = 1 ] && grep -qx "      packages: write" "$wf"'
+check "package-release.yml: the publish concurrency group includes the path" 'grep -qF "group: package-release-\${{ github.repository }}-\${{ inputs.path }}" "$wf"'
+
+# run_workflow <job> [path]: run each package-release step of the job in package-release.yml in order, as a push to
+# main runs it, with the input path set or left out. Each step runs the action's script with the verb and path that
+# the workflow passes it. rc, out and err hold the result of the last step that ran.
+run_workflow() {
+  local job="$1" input="${2-}" verb value pkg script steps=0
+  if [ "$#" -lt 2 ]; then
+    input="$(awk '/^    inputs:/ { i = 1 } i && /^      path:/ { p = 1 } p && /default:/ { gsub(/.*default: *|"/, ""); print; exit }' "$wf")"
+  fi
+  script="$(awk '/^      run: \|/ { f = 1; next } f { sub(/^        /, ""); print }' "$here/action.yml")"
+  while IFS=$'\t' read -r verb value; do
+    case "$value" in
+      '${{ inputs.path }}') pkg="$input" ;;
+      '') pkg=. ;;
+      *) pkg="$value" ;;
+    esac
+    rc=0
+    (cd "$w" && PATH="$tmp/bin:$PATH" VERB="$verb" PKG="$pkg" TITLE='' BASE='' GITHUB_ACTION_PATH="$here" \
+      RUNNER_TEMP="$tmp" GITHUB_STEP_SUMMARY="$tmp/summary" bash -c "$script") >"$tmp/out" 2>"$tmp/err" || rc=$?
+    out="$(cat "$tmp/out")"; err="$(cat "$tmp/err")"
+    steps=$((steps + 1))
+    [ "$rc" = 0 ] || return 0
+  done < <(awk -v job="  $job:" '
+    function flush() { if (rel) printf "%s\t%s\n", verb, path; rel = 0; verb = ""; path = "" }
+    /^  [a-z_-]+:$/ { flush(); in_job = ($0 == job); next }
+    !in_job { next }
+    /^      - / { flush() }
+    /uses: .*\/actions\/package-release@/ { rel = 1 }
+    /^          verb:/ { sub(/^ *verb: */, ""); verb = $0 }
+    /^          path:/ { sub(/^ *path: */, ""); path = $0 }
+    END { flush() }' "$wf")
+  if [ "$steps" = 0 ]; then rc=1; err="the job $job has no package-release step"; fi
+}
+
+fresh_subfolder; run_workflow plan packages/pkg
+check "the workflow with path packages/pkg: plan checks the package and plans 0.1.0" '[ "$rc" = 0 ] && [ "$(first)" = 0.1.0 ]'
+run_workflow publish packages/pkg
+check "the workflow with path packages/pkg: publish releases the package as pkg-v0.1.0" '[ "$rc" = 0 ] && grep -q "^@digio-nz/pkg@0.1.0 " "$STUB/published" && [ "$(origin_tags)" = "pkg-v0.1.0 v9.0.0" ]'
+
+fresh; merge "feat: first"; run_workflow plan
+check "the workflow with no path: plan plans 0.1.0 from the root" '[ "$rc" = 0 ] && [ "$(first)" = 0.1.0 ]'
+run_workflow publish
+check "the workflow with no path: publish releases from the root as v0.1.0" '[ "$rc" = 0 ] && grep -q "^@digio-nz/pkg@0.1.0 " "$STUB/published" && [ "$(origin_tags)" = v0.1.0 ]'
 
 run usage-verb
 check "an unknown verb: exit 2" '[ "$rc" = 2 ]'

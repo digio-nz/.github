@@ -9,9 +9,11 @@
 # It is the required check `release / plan` of each shared repo's `Required Checks` ruleset, so its job id and name stay
 # plan (release-selftest.sh holds both).
 # publish runs only on a push to main, after plan. It tags HEAD v<version>, publishes the package to GitHub Packages and
-# writes the GitHub Release (release.sh publish). Its concurrency group keeps one publish at a time for each repo:
+# writes the GitHub Release (release.sh publish). Its concurrency group keeps one publish at a time for each package:
 # GitHub keeps one pending run and cancels an older pending one, which is safe, because the next run reads every title
 # since the last tag.
+#
+# path names the package folder inside the repo, for a repo whose package is in a subfolder. The default is the root.
 #
 # Both jobs run on GitHub-hosted runners, because publish holds a token that can write. Both check out the whole history
 # and every tag, so next sees the last tag and each first-parent title. publish keeps the checkout credentials, because it
@@ -20,6 +22,12 @@ name: Package Release
 
 on:
   workflow_call:
+    inputs:
+      path:
+        description: The package folder inside the repo (default the root)
+        type: string
+        required: false
+        default: "."
 
 permissions: {}
 
@@ -44,10 +52,12 @@ jobs:
         uses: digio-nz/.github/.github/actions/package-release@main
         with:
           verb: check
+          path: ${{ inputs.path }}
       - name: Plan the Next Version
         uses: digio-nz/.github/.github/actions/package-release@main
         with:
           verb: next
+          path: ${{ inputs.path }}
           # A pull request counts its own title, and reads the merge-commit titles up to its base branch, not its
           # synthetic merge. A stacked pull request's base is a lower phase's branch.
           title: ${{ github.event_name == 'pull_request' && github.event.pull_request.title || '' }}
@@ -63,7 +73,7 @@ jobs:
       contents: write
       packages: write
     concurrency:
-      group: package-release-${{ github.repository }}
+      group: package-release-${{ github.repository }}-${{ inputs.path }}
       cancel-in-progress: false
     steps:
       - name: Check Out the Package
@@ -80,6 +90,7 @@ jobs:
         uses: digio-nz/.github/.github/actions/package-release@main
         with:
           verb: publish
+          path: ${{ inputs.path }}
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
