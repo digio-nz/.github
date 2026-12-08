@@ -1,5 +1,5 @@
 name: Plan
-description: An initiative that covers more than one repo. A Phase issue is a part of it that another agent picks up.
+description: An initiative that covers more than one repo. A Phase is the issue of a part of it that another agent picks up.
 title: "P<n>: <title>"
 type: Plan
 body:
@@ -36,8 +36,8 @@ body:
       description: >
         Target: about 6 lines.
         Which repo owns which part, and what one repo promises another. This is the one place that states a promise.
-        When a contract or a design states the promise, link it. Add the link when the document exists.
-        An open question blocks the plan until answered; it does not belong here.
+        When a contract or a design holds the detail, link it. Add the link when the document exists.
+        A question that stops agreement on a promise blocks the plan until answered; it does not belong here.
       placeholder: |
         - <repo A> owns ...
         - <repo A> provides ... to <repo B>  (contract: <link>)
@@ -49,12 +49,14 @@ body:
       label: Parts
       description: >
         Target: about 6 lines.
-        One numbered line per part of the work, each in one repo. One repo can have more than one.
-        Say what each part waits for. This list gives the order.
-        File a Phase sub-issue for each part that another agent picks up.
+        One numbered line per part of the work, each in one repo.
+        Split the work of one repo into two parts only when a part of another repo comes between them.
+        On each line, say which parts it waits for and the state that it needs of each: merged, released or live.
+        A part keeps its number, and a new part takes the next number.
+        File a Phase sub-issue for each part that another agent picks up. Write the state of a part with no Phase issue on its line.
       placeholder: |
         1. <repo>: <part>
-        2. <repo>: <part>, waits for 1
+        2. <repo>: <part>, waits for 1 released
     validations:
       required: true
   - type: textarea

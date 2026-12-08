@@ -15,7 +15,6 @@ body:
       description: >
         Target: about 1 line.
         What started this: Digby's instruction, a Slack thread, or the task that surfaced it.
-        A part of a Plan files as a Phase, never as a Task.
       placeholder: "Digby instruction, <date> / Slack thread <link>"
     validations:
       required: true
