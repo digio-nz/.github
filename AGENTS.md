@@ -28,7 +28,7 @@ This public repo holds the org issue forms, the PR template, the shared workflow
 
 ## Weekly update of the pins
 
-Two scheduled T3 Code tasks do the steps of `.github` in the digio-os process `processes/factory/move-the-pins.md`.
+Two scheduled tasks of T3 Code start the steps of `.github` in the digio-os process `processes/factory/move-the-pins.md`.
 The run is the newest `Build image` run of `main` that is not a trial: its name ends in its type, and a trial's type is `trial`.
 Each run that made a version uploads the artifact `build-record` ([image README](image/README.md)).
 
@@ -57,7 +57,7 @@ After the build:
    The PR names the run, the old tag and the new tag.
 
 digio-machines holds step 6 in its AGENTS.md; no other repo holds a step.
-The `org-versions` job of digio-maintenance moves `image/references/versions.tsv`, and these steps do not.
+The `org-versions` maintenance job of digio-maintenance moves `image/references/versions.tsv`, and these steps do not.
 
 ## Read
 
