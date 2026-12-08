@@ -1,69 +1,69 @@
 name: Phase
-description: One phase of an approved Plan, verifiable on its own, filed as its sub-issue and shipped as one stacked PR.
+description: One chunk of an approved Plan, in one repo, filed as its sub-issue.
 title: "P<n>.<i>: <title>"
 type: Phase
 body:
   - type: markdown
     attributes:
       value: >
-        Target: about 25 content lines, excluding headings and blank lines.
+        Target: about 10 content lines, excluding headings and blank lines.
         These are targets, not limits. Use one short sentence or bullet per line.
-        Keep the detail needed to build and test the work.
+        When the phase has a design, the design owns the scope and the checks. Link it; do not copy it.
   - type: input
     id: plan
     attributes:
       label: Plan
       description: >
         Target: about 1 line.
-        The parent Plan this phase comes from. File this issue as a sub-issue of that plan.
-      placeholder: "#<plan issue number>, phase <i>"
+        The parent Plan. File this issue in the repo that does the work, as a sub-issue of that Plan.
+      placeholder: "<owner>/<repo>#<plan issue number>, phase <i>"
     validations:
       required: true
   - type: input
-    id: base
+    id: design
     attributes:
-      label: Base
+      label: Design
       description: >
         Target: about 1 line.
-        The branch this phase's PR stacks on: the previous phase's branch, or the default branch for phase 1.
-      placeholder: "<builder>-issue-<previous phase issue> / main"
+        The design document of this repo that the phase builds, or "none" for a chunk that is one small PR.
+      placeholder: "docs/designs/<feature>.md / none"
     validations:
       required: true
   - type: textarea
-    id: scope
+    id: needs
     attributes:
-      label: Scope
+      label: Needs
       description: >
-        Target: about 12 lines.
-        What this phase builds, concretely: the components, files or surfaces it touches.
-        The decisions were made in the plan; quote only the ones this phase executes, so the issue stands alone.
-    validations:
-      required: true
-  - type: textarea
-    id: out_of_scope
-    attributes:
-      label: Out of scope
-      description: >
-        Target: about 3 lines.
-        What a worker might reasonably reach for but must not: later phases, neighbouring cleanups,
-        decisions the plan left to another phase. One line each, with where that work lives instead.
+        Target: about 2 lines.
+        What must exist before this phase starts: an earlier phase, or a promise from another repo.
+        Also mark each earlier phase as blocking this issue. Write "nothing" for the first phase.
       placeholder: |
-        - <tempting adjacent work>, phase <i> / issue #<n>
+        - <owner>/<repo>#<n>: <what it provides>
+    validations:
+      required: true
+  - type: textarea
+    id: delivers
+    attributes:
+      label: Delivers
+      description: >
+        Target: about 2 lines.
+        What a later phase or another repo relies on when this phase lands.
+      placeholder: |
+        - <interface, data or behaviour>, used by <owner>/<repo>#<n>
+    validations:
+      required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance criteria
       description: >
-        Target: about 8 lines.
-        "Done means...": observable statements, each one a test can assert.
-        This phase's slice of the plan's "Done means", not a copy of it.
+        Target: about 5 lines.
+        Fill this only when Design is "none". "Done means...": observable statements, each one a test can assert.
+        With a design, its build plan holds the checks.
       placeholder: |
-        - A planner can ...
         - When ..., the app ...
-    validations:
-      required: true
   - type: markdown
     attributes:
       value: >
-        One phase, one PR, stacked on the base above and reviewed once. A worker creates the PR
-        and never restacks; the orchestrator syncs the stack when a lower PR lands.
+        A Phase with a design closes when the design has the status Implemented.
+        A Phase with no design is one PR, and that PR closes it.

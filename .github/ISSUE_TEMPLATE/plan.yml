@@ -1,14 +1,15 @@
 name: Plan
-description: A piece of work large enough to need decisions before anyone builds. Its phases become sub-issues.
+description: An initiative that covers more than one repo. Its phases become sub-issues, in build order.
 title: "P<n>: <title>"
 type: Plan
 body:
   - type: markdown
     attributes:
       value: >
-        Target: about 35 content lines, excluding headings and blank lines.
+        Target: about 20 content lines, excluding headings and blank lines.
         These are targets, not limits. Use one short sentence or bullet per line.
-        Keep the detail needed to build and test the work.
+        File a Plan in digio-os. If one product clearly owns the change, file it in the repo of that product.
+        A design document in a repo owns the solution and the options not taken. Link it; do not copy it.
   - type: input
     id: origin
     attributes:
@@ -16,7 +17,6 @@ body:
       description: >
         Target: about 1 line.
         What started this: Digby's instruction, a Slack thread, or the finding that surfaced it.
-        A plan never starts from nothing, so name the capture.
       placeholder: "Digby instruction, <date> / Slack thread <link>"
     validations:
       required: true
@@ -25,23 +25,22 @@ body:
     attributes:
       label: Problem
       description: >
-        Target: about 5 lines.
-        The situation being changed, in plain language, with the surfaces or files where it lives.
-        A cold reader learns here why the plan exists.
+        Target: about 3 lines.
+        The situation being changed, in plain language, and why one repo cannot change it alone.
     validations:
       required: true
   - type: textarea
-    id: decisions
+    id: between_repos
     attributes:
-      label: Decisions
+      label: Between repos
       description: >
-        Target: about 15 lines.
-        What was decided and why, one declarative sentence each.
-        Open questions do not belong here; they block the plan until answered.
-        Link the mockup or doc that settled each contested decision.
+        Target: about 6 lines.
+        Which repo owns which part, and what one repo promises another.
+        Link each promise to the contract or the design section that states it, in the repo that provides it.
+        An open question blocks the plan until answered; it does not belong here.
       placeholder: |
-        - The map shows ... because ...  (mockup: ...)
-        - Errors stay persistent because ...
+        - <repo A> owns ...
+        - <repo A> provides ... to <repo B>  (contract: <link>)
     validations:
       required: true
   - type: textarea
@@ -50,11 +49,11 @@ body:
       label: Phases
       description: >
         Target: about 6 lines.
-        One line per phase, in build order, each shippable and verifiable on its own.
-        Each becomes a Phase sub-issue and one PR in the stack.
+        One line per phase, in build order. Each is one chunk of work in one repo, and one repo can have more than one.
+        Each becomes a Phase sub-issue. Name its design, or "no design" for a chunk that is one small PR.
       placeholder: |
-        1. <phase>, done means <observable end state>
-        2. <phase>, done means <observable end state>
+        1. <repo>: <chunk>, design <link>
+        2. <repo>: <chunk>, no design
     validations:
       required: true
   - type: textarea
@@ -62,13 +61,12 @@ body:
     attributes:
       label: Done means
       description: >
-        Target: about 8 lines.
-        The observable end state of the whole plan: what Digby sees working when every phase has landed.
+        Target: about 5 lines.
+        The observable end state across the repos: what Digby sees working when every phase has landed.
         Statements a test could assert.
     validations:
       required: true
   - type: markdown
     attributes:
       value: >
-        A plan is days of work, not weeks. Each phase ships as a PR stacked on the previous one;
-        the plan closes when the last PR lands.
+        The Plan closes when its last Phase closes. The order of the sub-issues is the build order.
