@@ -22,6 +22,7 @@ The image bakes in `hooks/`, the git hooks. `check-workspace.yml` tests `image/`
 `bench/` holds the test bench: the container `test-browser`, with one browser that a person watches, and the container `test-agent`, which drives that browser. Its [README](bench/README.md) states its parts and limits, and `check-bench.yml` builds and tests it.
 
 The shared packages call `digio-nz/.github/.github/workflows/package-release.yml@main`.
+A repo whose package is in a subfolder sets the input `path` to that folder.
 The workflow calls the package release action from this repository.
 
 `DIGIO_SKILLS_READ_TOKEN` supplies Contents read access to `digio-skills` for checkout only.
