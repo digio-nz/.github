@@ -107,7 +107,7 @@ bash bench/scripts/test-agent-run.sh <product> <address> <hours> [<feature to sk
 
 Each run is one Claude Code session in `test-agent`, so a long test does not fill one context.
 The round sets the focus of the run; the method of the `browser-test` skill gives each focus.
-The runner keeps these records in `~/test-bench/results/<product>-<local time>`, or in the folder that `RESULTS` names:
+The runner keeps these records in `~/test-bench/results/<product>-<New Zealand time>`, or in the folder that `RESULTS` names:
 
 | File | Holds |
 | --- | --- |
