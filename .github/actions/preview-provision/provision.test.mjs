@@ -525,9 +525,11 @@ for (const config of CONFIGS) {
       }
 
       it("deploys a docs-only PR when the product names no skipPaths", async () => {
-        const f = fixture(config);
+        const plain = structuredClone(config);
+        delete plain.skipPaths;
+        const f = fixture(plain);
         f.state.files = [{ filename: "docs/a.md" }];
-        const result = await provisionPreview(f.api, config, "apply", CI_RUN);
+        const result = await provisionPreview(f.api, plain, "apply", CI_RUN);
         assert.equal(result.deploymentId, "dpl_TEST");
         assert.ok(!f.calls.some((call) => call.path.includes("/files?")));
       });
