@@ -1,5 +1,5 @@
 name: Phase
-description: The issue of one part of a Plan that another agent picks up, filed as a sub-issue of the Plan.
+description: The issue of one chunk of a Plan that another agent picks up, filed as a sub-issue of the Plan.
 title: "P<n>.<i>: <title>"
 type: Phase
 body:
@@ -9,16 +9,16 @@ body:
         Target: about 6 content lines, excluding headings and blank lines.
         These are targets, not limits. Use one short sentence or bullet per line.
         A design owns its scope and its checks. Name it; do not copy it.
-        The line of this part in the Plan says what it waits for.
-        The lines of the parts that wait for this part say the state that it must reach.
+        The line of this chunk in the Plan says what it waits for.
+        The lines of the chunks that wait for this chunk say the state that it must reach.
   - type: input
     id: plan
     attributes:
       label: Plan
       description: >
         Target: about 1 line.
-        The parent Plan and the number of this part in it. File this issue in the repo that does the work, as a sub-issue of that Plan.
-      placeholder: "<owner>/<repo>#<plan issue number>, part <i>"
+        The parent Plan and the number of this chunk in it. File this issue in the repo that does the work, as a sub-issue of that Plan.
+      placeholder: "<owner>/<repo>#<plan issue number>, chunk <i>"
     validations:
       required: true
   - type: textarea

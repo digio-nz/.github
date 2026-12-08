@@ -1,5 +1,5 @@
 name: Plan
-description: An initiative that covers more than one repo. A Phase is the issue of a part of it that another agent picks up.
+description: An initiative that covers more than one repo. A Phase is the issue of a chunk of it that another agent picks up.
 title: "P<n>: <title>"
 type: Plan
 body:
@@ -35,7 +35,7 @@ body:
       label: Between repos
       description: >
         Target: about 6 lines.
-        Which repo owns which part, and what one repo promises another. This is the one place that states a promise.
+        Which repo owns which part of the change, and what one repo promises another. This is the one place that states a promise.
         When a contract or a design holds the detail, link it. Add the link when the document exists.
         A question that stops agreement on a promise blocks the plan until answered; it does not belong here.
       placeholder: |
@@ -44,19 +44,19 @@ body:
     validations:
       required: true
   - type: textarea
-    id: parts
+    id: chunks
     attributes:
-      label: Parts
+      label: Chunks
       description: >
         Target: about 6 lines.
-        One bullet per part of the work, each in one repo. Write the number of the part in words, as in "Part 2".
-        Split the work of one repo into two parts only when a part of another repo comes between them.
-        On each line, say which parts it waits for and the state that it needs of each: merged, released or live.
-        A part keeps its number, and a new part takes the next number.
-        File a Phase sub-issue for each part that another agent picks up. Write the state of a part with no Phase issue on its line.
+        One bullet per chunk of the work, each in one repo. Write the number of the chunk in words, as in "Chunk 2".
+        Split the work of one repo into two chunks only when a chunk of another repo comes between them.
+        On each line, say which chunks it waits for and the state that it needs of each: merged, released or live.
+        A chunk keeps its number, and a new chunk takes the next number.
+        File a Phase sub-issue for each chunk that another agent picks up. Write the state of a chunk with no Phase issue on its line.
       placeholder: |
-        - Part 1, <repo>: <part>
-        - Part 2, <repo>: <part>, waits for Part 1 released
+        - Chunk 1, <repo>: <chunk>
+        - Chunk 2, <repo>: <chunk>, waits for Chunk 1 released
     validations:
       required: true
   - type: textarea
@@ -65,7 +65,7 @@ body:
       label: Done means
       description: >
         Target: about 5 lines.
-        The observable end state across the repos: what Digby sees working when every part is in use.
+        The observable end state across the repos: what Digby sees working when every chunk is in use.
         Statements a test could assert.
     validations:
       required: true

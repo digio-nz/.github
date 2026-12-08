@@ -18,7 +18,7 @@
 <!-- Target: about 1 line. The issue this PR delivers, with a closing keyword so it closes on merge.
      For an issue branch, replace the placeholder with Closes #n from its issue-n segment.
      The one exception: a PR whose merge does not complete the work of its issue writes Refs #n in place of Closes #n.
-     No PR closes a Plan. A PR of a part of a Plan that has no Phase issue writes Refs to the Plan.
+     No PR closes a Plan. A PR of a chunk of a Plan that has no Phase issue writes Refs to the Plan.
      Preserve that closing line when refreshing the PR body, including a pipeline rerun.
      For a p<n>, bug, task or chore branch with no issue, replace the placeholder with None. -->
 
