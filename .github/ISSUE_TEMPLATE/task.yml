@@ -1,5 +1,5 @@
 name: Task
-description: A standalone piece of work small enough to need no Plan.
+description: A standalone piece of work in one repo.
 type: Task
 body:
   - type: markdown
@@ -15,7 +15,6 @@ body:
       description: >
         Target: about 1 line.
         What started this: Digby's instruction, a Slack thread, or the task that surfaced it.
-        Work decomposed from a Plan files as a Phase, never as a Task.
       placeholder: "Digby instruction, <date> / Slack thread <link>"
     validations:
       required: true

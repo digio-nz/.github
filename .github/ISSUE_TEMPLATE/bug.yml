@@ -66,5 +66,5 @@ body:
   - type: markdown
     attributes:
       value: >
-        One Bug, one PR, and the PR closes this issue. A bug whose fix needs design work
-        or several PRs is promoted to a Plan instead.
+        A bug whose fix needs a decision gets a design first.
+        The PR whose merge completes the fix closes this issue.

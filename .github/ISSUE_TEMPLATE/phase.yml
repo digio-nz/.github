@@ -1,69 +1,40 @@
 name: Phase
-description: One phase of an approved Plan, verifiable on its own, filed as its sub-issue and shipped as one stacked PR.
+description: The issue of one chunk of a Plan that another agent picks up, filed as a sub-issue of the Plan.
 title: "P<n>.<i>: <title>"
 type: Phase
 body:
   - type: markdown
     attributes:
       value: >
-        Target: about 25 content lines, excluding headings and blank lines.
+        Target: about 6 content lines, excluding headings and blank lines.
         These are targets, not limits. Use one short sentence or bullet per line.
-        Keep the detail needed to build and test the work.
+        A design owns its scope and its checks. Name it; do not copy it.
+        The line of this chunk in the Plan says what it waits for.
+        The lines of the chunks that wait for this chunk say the state that it must reach.
   - type: input
     id: plan
     attributes:
       label: Plan
       description: >
         Target: about 1 line.
-        The parent Plan this phase comes from. File this issue as a sub-issue of that plan.
-      placeholder: "#<plan issue number>, phase <i>"
-    validations:
-      required: true
-  - type: input
-    id: base
-    attributes:
-      label: Base
-      description: >
-        Target: about 1 line.
-        The branch this phase's PR stacks on: the previous phase's branch, or the default branch for phase 1.
-      placeholder: "<builder>-issue-<previous phase issue> / main"
+        The parent Plan and the number of this chunk in it. File this issue in the repo that does the work, as a sub-issue of that Plan.
+      placeholder: "<owner>/<repo>#<plan issue number>, chunk <i>"
     validations:
       required: true
   - type: textarea
-    id: scope
+    id: work
     attributes:
-      label: Scope
+      label: Work
       description: >
-        Target: about 12 lines.
-        What this phase builds, concretely: the components, files or surfaces it touches.
-        The decisions were made in the plan; quote only the ones this phase executes, so the issue stands alone.
-    validations:
-      required: true
-  - type: textarea
-    id: out_of_scope
-    attributes:
-      label: Out of scope
-      description: >
-        Target: about 3 lines.
-        What a worker might reasonably reach for but must not: later phases, neighbouring cleanups,
-        decisions the plan left to another phase. One line each, with where that work lives instead.
+        Target: about 5 lines.
+        For work with a design: the path of that design, also before the file exists.
+        For work with no design: what the work delivers, and "Done means..." as statements a test can assert.
       placeholder: |
-        - <tempting adjacent work>, phase <i> / issue #<n>
-  - type: textarea
-    id: acceptance
-    attributes:
-      label: Acceptance criteria
-      description: >
-        Target: about 8 lines.
-        "Done means...": observable statements, each one a test can assert.
-        This phase's slice of the plan's "Done means", not a copy of it.
-      placeholder: |
-        - A planner can ...
-        - When ..., the app ...
+        docs/designs/<feature>.md
     validations:
       required: true
   - type: markdown
     attributes:
       value: >
-        One phase, one PR, stacked on the base above and reviewed once. A worker creates the PR
-        and never restacks; the orchestrator syncs the stack when a lower PR lands.
+        A PR whose merge completes the work writes Closes. Any other PR writes Refs,
+        and the agent that completes the work closes the issue with its evidence.
