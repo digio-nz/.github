@@ -72,7 +72,7 @@ SCHEDULER_PID="$(cat "$HOME/.local/state/digio-workbench/session-export-sweep.pi
 
 log="$HOME/.local/state/digio-workbench/session-export-sweep.log"
 [ -s "$log" ] || fail "the scheduler did not create its log"
-grep -Eq '^[0-9T:+-]+ sweep: exit 0$' "$log" || fail "the loop's sweep did not log its exit line"
+grep -Eq '^[0-9TZ:-]+ sweep: exit 0$' "$log" || fail "the loop's sweep did not log its exit line"
 if grep -Fq "$DIGIO_HISTORY_DATABASE_URL" "$log"; then
   fail "the scheduler wrote the database URL to its log"
 fi
@@ -84,8 +84,8 @@ once() { SESSION_SWEEP_LOG="$once_log" DIGIO_SKILLS_ROOT="$HOME/.digio/skills" b
 once "$TEST_DIR/logs" || fail "once failed"
 grep -Fxq -- "--experimental-strip-types $HOME/.digio/skills/skills/session-export/scripts/session-export.ts sweep" "$SWEEP_CALLS" \
   || fail "once used the wrong session-export command"
-grep -Eq "^[0-9T:+-]+ sweep: start $TEST_DIR/logs\$" "$once_log" || fail "once did not log its start line"
-grep -Eq '^[0-9T:+-]+ sweep: exit 0$' "$once_log" || fail "once did not log its exit line"
+grep -Eq "^[0-9TZ:-]+ sweep: start $TEST_DIR/logs\$" "$once_log" || fail "once did not log its start line"
+grep -Eq '^[0-9TZ:-]+ sweep: exit 0$' "$once_log" || fail "once did not log its exit line"
 SESSION_SWEEP_CMD="printenv CLAUDE_CONFIG_DIR" once "$TEST_DIR/logs" || fail "once failed with a logs directory"
 grep -Fxq "$TEST_DIR/logs" "$once_log" || fail "the logs directory did not reach the sweep as CLAUDE_CONFIG_DIR"
 if SESSION_SWEEP_CMD=false once; then fail "a failed sweep exited 0"; fi
