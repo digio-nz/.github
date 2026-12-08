@@ -173,6 +173,75 @@ commit_head "add a nested migration and journal entry"
 run 0 "append-only: a new nested migration and journal entry is legal" -- append-only "$base" "$head"
 reset_to_base
 
+# ── append-only: a migration folder that moves ───────────────────────
+# names <label> <file>: the append-only output names the file.
+names() {
+  local out
+  out="$(bash "$gates" append-only "$base" "$head" 2>&1)"
+  if printf '%s\n' "$out" | grep -qF "$2"; then
+    echo "ok   $1"; pass=$((pass + 1))
+  else
+    echo "FAIL $1"; fail=$((fail + 1))
+  fi
+}
+moved=lib/finance-schema/drizzle
+move_folder() { mkdir -p "$(dirname "$moved")" && git mv "$nested" "$moved"; }
+
+move_folder; commit_head "move a migration folder unchanged"
+run 0 "append-only: a folder of an .sql file, a snapshot and the journal moved unchanged" -- append-only "$base" "$head"
+run 0 "migrations: a folder moved unchanged" -- migrations "$base" "$head"
+reset_to_base
+
+move_folder; echo "ALTER TABLE n ADD c int;" >> "$moved/0000_nested.sql"; commit_head "move a folder and edit a migration"
+run 1 "append-only: a migration edited in a folder move" -- append-only "$base" "$head"
+names "append-only: names the migration edited in a folder move" "$nested/0000_nested.sql"
+reset_to_base
+
+move_folder; echo '{"id":"snap-n-edited"}' > "$moved/meta/0000_snapshot.json"; commit_head "move a folder and edit a snapshot"
+run 1 "append-only: a snapshot edited in a folder move" -- append-only "$base" "$head"
+names "append-only: names the snapshot edited in a folder move" "$nested/meta/0000_snapshot.json"
+reset_to_base
+
+move_folder; git rm -qf "$moved/0000_nested.sql"; commit_head "move a folder and delete a migration"
+run 1 "append-only: a migration deleted in a folder move" -- append-only "$base" "$head"
+names "append-only: names the migration deleted in a folder move" "$nested/0000_nested.sql"
+reset_to_base
+
+move_folder; git mv "$moved/0000_nested.sql" "$moved/0000_renamed.sql"; commit_head "move a folder and rename a migration"
+run 1 "append-only: a migration moved under a new name" -- append-only "$base" "$head"
+names "append-only: names the migration moved under a new name" "$nested/0000_nested.sql"
+reset_to_base
+
+move_folder; mkdir -p archive; git mv "$moved/0000_nested.sql" archive/0000_nested.sql; commit_head "move a migration out of drizzle/"
+run 1 "append-only: a migration moved out of a drizzle/ folder" -- append-only "$base" "$head"
+names "append-only: names the migration moved out of a drizzle/ folder" "$nested/0000_nested.sql"
+reset_to_base
+
+move_folder; jq '.entries = []' "$moved/meta/_journal.json" > "$moved/meta/_journal.json.tmp" && mv "$moved/meta/_journal.json.tmp" "$moved/meta/_journal.json"
+commit_head "move a folder and remove a journal entry"
+run 1 "append-only: a journal that loses an entry in a folder move" -- append-only "$base" "$head"
+names "append-only: names the journal that loses an entry in a folder move" "$nested/meta/_journal.json"
+reset_to_base
+
+move_folder; sedi 's/"when": 1000/"when": 1500/' "$moved/meta/_journal.json" || exit 1; commit_head "move a folder and change a journal entry"
+run 1 "append-only: a journal that changes an entry in a folder move" -- append-only "$base" "$head"
+names "append-only: names the journal that changes an entry in a folder move" "$nested/meta/_journal.json"
+reset_to_base
+
+mkdir -p "$moved/meta"
+git mv "$nested/0000_nested.sql" "$moved/0000_nested.sql"
+git mv "$nested/meta/0000_snapshot.json" "$moved/meta/0000_snapshot.json"
+commit_head "move the migrations and leave the journal"
+run 1 "append-only: a partial move that leaves the journal behind" -- append-only "$base" "$head"
+names "append-only: names the journal left behind" "$nested/meta/_journal.json"
+run 0 "append-only: a partial move under the licensed waiver" -- append-only "$base" "$head" "$work/body-licensed.txt"
+reset_to_base
+
+mkdir -p "$moved/meta"; git mv "$nested/meta/_journal.json" "$moved/meta/_journal.json"; commit_head "move the journal and leave the migrations"
+run 1 "append-only: a journal moved without its migrations" -- append-only "$base" "$head"
+names "append-only: names the migration left behind" "$nested/0000_nested.sql"
+reset_to_base
+
 # ── pr-sections ──────
 sections="$(mktemp -d)"
 printf '## What\n\nx\n\n## Why\n\nBecause.\n\n## Decisions\n\nNone\n' > "$sections/good.md"
