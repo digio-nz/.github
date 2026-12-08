@@ -20,9 +20,13 @@
 #     deleted or renamed, and `drizzle/meta/_journal.json` may only gain
 #     entries at the end (every base entry unchanged, same order). The same
 #     holds for a `drizzle/` tree below the root (digio-invoices keeps one at
-#     `lib/db/drizzle/`). A renumbered or reissued migration once left a
-#     database ledger the tree no longer matched. New migrations, snapshots
-#     and entries stay legal; a repo with no `drizzle/` is unaffected.
+#     `lib/finance-schema/drizzle/`). A renumbered or reissued migration once
+#     left a database ledger the tree no longer matched. New migrations,
+#     snapshots and entries stay legal; a repo with no `drizzle/` is unaffected.
+#     A folder of migrations may move unchanged, as a whole, to another
+#     `drizzle/` folder: each record keeps its path inside the folder. A move
+#     of part of the folder fails and names each record that stays behind,
+#     because drizzle reads one folder.
 #
 #     The waiver: a PR body line `append-only: licensed — <reason>` (a plain
 #     hyphen works too; the rule is the reason, not the typography) permits
@@ -87,60 +91,98 @@ case "$cmd" in
       && grep -qE '^[[:space:]]*append-only:[[:space:]]*licensed[[:space:]]*[—-][[:space:]]*\S' "$BODY"; then
       licensed=true
     fi
-    # --no-renames deliberately: a renamed migration must appear under its OLD
-    # path, or "renamed away" becomes the way to edit one.
-    status="$(git diff --name-status --no-renames "$BASE...$HEAD" 2>/dev/null)" \
+    # 100% so that only an unchanged file pairs as a rename; an edited file
+    # shows as a deletion and an addition.
+    status="$(git diff --name-status --find-renames=100% "$BASE...$HEAD" 2>/dev/null)" \
       || die3 "could not diff $BASE...$HEAD — failing closed rather than passing"
+    merge_base="$(git merge-base "$BASE" "$HEAD" 2>/dev/null)" \
+      || die3 "could not find the merge base of $BASE and $HEAD — failing closed rather than passing"
 
     violations=""
     note() { violations="$violations
   - $1"; }
+    refuse() {   # refuse <file> <reason>
+      if [ "$licensed" = true ]; then
+        echo "::warning::$1 — $2 (under the PR's declared append-only license)"
+      else
+        note "$1 — $2"
+      fi
+    }
+    rule="an applied migration is never rewritten; add a new migration instead."
+    is_record() {
+      case "$1" in
+        drizzle/*.sql|*/drizzle/*.sql) return 0 ;;
+        drizzle/meta/*_snapshot.json|*/drizzle/meta/*_snapshot.json) return 0 ;;
+        drizzle/meta/_journal.json|*/drizzle/meta/_journal.json) return 0 ;;
+      esac
+      return 1
+    }
+    # The folder of a record, up to and including its last drizzle/ segment.
+    folder_of() {
+      case "$1" in
+        */drizzle/*) printf '%s/drizzle/' "${1%/drizzle/*}" ;;
+        *) printf 'drizzle/' ;;
+      esac
+    }
 
-    while IFS=$'\t' read -r st f rest; do
+    # One line "<from folder> TAB <to folder> TAB <path in the folder>" for
+    # each record that moves unchanged to the same place in another folder.
+    tab=$'\t'
+    moves=""
+    while IFS=$'\t' read -r st f to; do
       [ -n "${f:-}" ] || continue
       case "$st" in
         A*) continue ;;   # ADDING a record is always legal — that is how the log grows
       esac
+      is_record "$f" || continue
+
+      case "$st" in
+        R*)
+          from="$(folder_of "$f")"
+          dest="$(folder_of "$to")"
+          if is_record "$to" && [ "${f#"$from"}" = "${to#"$dest"}" ]; then
+            moves="$moves$from$tab$dest$tab${f#"$from"}
+"
+            continue
+          fi
+          refuse "$f" "moved to $to, under a new name or out of a drizzle/ folder: $rule"
+          continue
+          ;;
+        D*)
+          refuse "$f" "deleted, or moved with an edit: $rule"
+          continue
+          ;;
+      esac
 
       case "$f" in
-        # Applied drizzle migrations: a migration file or snapshot that exists
-        # at the base may be applied somewhere, so it is never modified,
-        # deleted or renamed (--no-renames shows a rename as delete + add).
-        drizzle/*.sql|*/drizzle/*.sql|drizzle/meta/*_snapshot.json|*/drizzle/meta/*_snapshot.json)
-          if [ "$licensed" = true ]; then
-            echo "::warning::$f — applied migration changed under the PR's declared append-only license."
-            continue
-          fi
-          note "$f — an applied migration is never rewritten; add a new migration instead."
-          ;;
-
         # The journal may only grow: every entry at the base must be unchanged
-        # at the head, in the same order.
-        drizzle/meta/_journal.json|*/drizzle/meta/_journal.json)
-          why=""
-          case "$st" in
-            D*) why="DELETED" ;;
-            *)
-              # `-e` so a false comparison, a jq error and unreadable JSON all
-              # read as a violation rather than a pass.
-              if ! jq -e -n --slurpfile b <(git show "$BASE:$f" 2>/dev/null) \
-                            --slurpfile h <(git show "$HEAD:$f" 2>/dev/null) \
-                   '($b[0].entries) as $x | ($h[0].entries[:($x | length)]) == $x' >/dev/null 2>&1; then
-                why="an applied entry was changed, removed or reordered"
-              fi
-              ;;
-          esac
-          [ -n "$why" ] || continue
-          if [ "$licensed" = true ]; then
-            echo "::warning::$f — journal changed ($why) under the PR's declared append-only license."
-            continue
+        # at the head, in the same order. `-e` so a false comparison, a jq
+        # error and unreadable JSON all read as a violation rather than a pass.
+        */_journal.json)
+          if ! jq -e -n --slurpfile b <(git show "$BASE:$f" 2>/dev/null) \
+                        --slurpfile h <(git show "$HEAD:$f" 2>/dev/null) \
+               '($b[0].entries) as $x | ($h[0].entries[:($x | length)]) == $x' >/dev/null 2>&1; then
+            refuse "$f" "an applied entry was changed, removed or reordered: $rule"
           fi
-          note "$f — $why. An applied migration is never rewritten; add a new migration instead."
           ;;
+        *) refuse "$f" "edited: $rule" ;;
       esac
     done <<EOF
 $status
 EOF
+
+    # A folder moves only as a whole: drizzle reads one folder, and a split set
+    # leaves a journal that names migrations its folder does not hold.
+    while IFS=$'\t' read -r from dest; do
+      [ -n "${from:-}" ] || continue
+      files="$(git ls-tree -r --name-only "$merge_base" -- "$from" 2>/dev/null)" \
+        || die3 "could not list $from at $merge_base — failing closed rather than passing"
+      while IFS= read -r b; do
+        is_record "$b" && [ "$(folder_of "$b")" = "$from" ] || continue
+        grep -qxF "$from$tab$dest$tab${b#"$from"}" <<<"$moves" && continue
+        refuse "$b" "does not move to $dest with the rest of its folder; a drizzle/ folder moves only as a whole."
+      done <<<"$files"
+    done < <(printf '%s' "$moves" | cut -f1,2 | sort -u)
 
     if [ -z "$violations" ]; then
       echo "append-only: no append-only record was modified. OK."
