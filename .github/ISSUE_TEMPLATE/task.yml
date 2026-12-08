@@ -1,5 +1,5 @@
 name: Task
-description: A standalone piece of work small enough to need no design.
+description: A standalone piece of work in one repo.
 type: Task
 body:
   - type: markdown

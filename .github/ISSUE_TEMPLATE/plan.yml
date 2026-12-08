@@ -1,5 +1,5 @@
 name: Plan
-description: An initiative that covers more than one repo, with its Phase issues as sub-issues.
+description: An initiative that covers more than one repo. A Phase issue is a part of it that another agent picks up.
 title: "P<n>: <title>"
 type: Plan
 body:
@@ -44,13 +44,14 @@ body:
     validations:
       required: true
   - type: textarea
-    id: phases
+    id: parts
     attributes:
-      label: Phases
+      label: Parts
       description: >
         Target: about 6 lines.
-        One line per part of the work, each in one repo. One repo can have more than one.
-        Say what each part waits for. File a Phase sub-issue for each part that another agent picks up.
+        One numbered line per part of the work, each in one repo. One repo can have more than one.
+        Say what each part waits for. This list gives the order.
+        File a Phase sub-issue for each part that another agent picks up.
       placeholder: |
         1. <repo>: <part>
         2. <repo>: <part>, waits for 1
@@ -62,11 +63,11 @@ body:
       label: Done means
       description: >
         Target: about 5 lines.
-        The observable end state across the repos: what Digby sees working when every part is live.
+        The observable end state across the repos: what Digby sees working when every part is in use.
         Statements a test could assert.
     validations:
       required: true
   - type: markdown
     attributes:
       value: >
-        The agent that runs the initiative closes the Plan when each statement of Done means holds on the live products.
+        The agent that runs the initiative closes the Plan when each statement of Done means holds on what runs.

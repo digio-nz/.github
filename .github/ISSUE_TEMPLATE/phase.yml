@@ -15,8 +15,8 @@ body:
       label: Plan
       description: >
         Target: about 1 line.
-        The parent Plan. File this issue in the repo that does the work, as a sub-issue of that Plan.
-      placeholder: "<owner>/<repo>#<plan issue number>"
+        The parent Plan and the number of this part's line in it. File this issue in the repo that does the work, as a sub-issue of that Plan.
+      placeholder: "<owner>/<repo>#<plan issue number>, part <i>"
     validations:
       required: true
   - type: textarea
@@ -26,7 +26,7 @@ body:
       description: >
         Target: about 5 lines.
         For work with a design: the path of that design, also before the file exists, and the part that this issue covers.
-        For work with no design: what the PR changes, and "Done means..." as statements a test can assert.
+        For work with no design: what the work delivers, and "Done means..." as statements a test can assert.
       placeholder: |
         docs/designs/<feature>.md, <the part>
     validations:
@@ -37,13 +37,15 @@ body:
       label: Needs
       description: >
         Target: about 2 lines.
-        Each Phase that this one waits for, and what it needs from it. Write "nothing" if it waits for none.
-        The Plan states the promise; do not copy it.
+        Each part of the Plan that this one waits for, and the state that it needs: merged, released or live.
+        Name a part by its Phase issue, or by its line in the Plan when it has no issue. Write "nothing" if it waits for none.
+        The Plan gives the order and states the promise; do not copy them.
       placeholder: |
-        - <owner>/<repo>#<n>: <what must be merged, released or live>
+        - <owner>/<repo>#<n>, or part <i> of the Plan: merged / released / live
     validations:
       required: true
   - type: markdown
     attributes:
       value: >
         The last PR of a Phase closes it. An earlier PR names the issue and does not close it.
+        The agent that does a Phase with no PR closes it with the evidence that its Done means holds.
