@@ -4,7 +4,7 @@
 #   test-agent-run.sh <product> <address> <hours> [<feature to skip>]
 #
 # Run it on the host of the bench, with docker and jq. Each run is one Claude Code session in test-agent.
-# RESULTS is the folder of the records, by default ~/test-bench/results/<product>-<UTC time>.
+# RESULTS is the folder of the records, by default ~/test-bench/results/<product>-<New Zealand time>.
 # ROUNDS stops the runs after that many rounds, before the hours end.
 # Each run records its video <run>.webm in test-browser, and the runner copies it next to the report.
 # Exit 0 when each run gave a report and a video, 1 when a run failed, 2 on bad usage.
@@ -21,7 +21,7 @@ rounds="${ROUNDS:-0}"
 agent="${TEST_AGENT_CONTAINER:-test-bench-test-agent-1}"
 browser="${TEST_BROWSER_CONTAINER:-test-bench-test-browser-1}"
 skill="/home/vscode/.claude/skills/browser-test/scripts/browser-test.sh"
-results="${RESULTS:-$HOME/test-bench/results/$product-$(date -u +%Y%m%dT%H%MZ)}"
+results="${RESULTS:-$HOME/test-bench/results/$product-$(TZ=Pacific/Auckland date +%Y%m%dT%H%M)}"
 # A failed run is often a usage limit of the model, so the next run waits.
 pause="${TEST_AGENT_RUN_PAUSE:-300}"
 
