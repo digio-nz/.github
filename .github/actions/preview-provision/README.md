@@ -8,11 +8,11 @@ The action creates or reuses `preview/<git branch>` under a product's synthetic 
 
 | File | Contents |
 | --- | --- |
-| `scripts/preview/provision.json` | Product identifiers: repository, Vercel project, Neon project, root branch and endpoint, host class, database, role and variable names. |
+| `scripts/preview/provision.json` | Product identifiers: repository, Vercel project, Neon project, root branch and endpoint, host class, database, role and variable names. An optional `skipPaths` lists globs of files that do not change the deployed app. |
 | `scripts/preview/database-guard.mjs` | A byte-identical copy of `guard.mjs`. The Vercel build runs it before migration. |
 | `.github/workflows/preview-provision.yml` | A copy of `trusted-workflow.yml`. Only the action pin can differ. |
 | `scripts/secrets/environments.json` | The id of the 1Password Environment `<repo>-ci-preview`, under `environments`. The repository name is the `<repo>`. |
-| `.github/workflows/ci.yml` | The workflow named `CI`. Its successful runs prove a commit. |
+| `.github/workflows/ci.yml` | The workflow named `CI`. Its successful runs prove a commit. It runs on the `ready_for_review` event, so that a PR gets its Preview when it leaves draft. |
 | `.github/workflows/standing-preview.yml` | The workflow named `Standing Preview`, for a product with a standing Preview. |
 | `vercel.json` | `git.deploymentEnabled` has `"**": false`, `main` as `true` or `false`, and no other enabled branch. |
 
@@ -29,6 +29,8 @@ Successful CI wakes the workflow. A failed, cancelled or fork CI run deploys not
 | A `CI` run completes after a `pull_request` event | `ci-run:<run id>` | A `pull_request` run for the current PR head |
 | A `Standing Preview` run completes after a push to `main` | `standing-preview` | A `merge_group` or `push` run for the current `main` |
 | A manual dispatch | `pr:<number>` or `standing-preview` | The same proof as the automatic wake-up |
+
+A `ci-run` wake-up deploys nothing for a draft PR, or for a PR that changes only files that match `skipPaths`. The provisioner reads the PR's file list, with the old path of each renamed file. An empty list or a list of 3,000 files, the GitHub limit, deploys. The result has `skipped: "draft"` or `skipped: "skip-paths"` and the run makes no write. A manual `pr:<number>` dispatch deploys in both cases.
 
 The workflow name only starts the workflow. The provisioner reads the runs for the exact SHA through the GitHub API before any write. A qualifying run has the path `.github/workflows/ci.yml`, the conclusion `success`, the selected event, and this repository as its head repository. If no run qualifies, the provisioner stops with a finding.
 

@@ -156,6 +156,7 @@ function fixture(config) {
     ciRun: ciRun(),
     runs: [ciRun(), ciRun({ id: 556, event: "merge_group", head_branch: "gh-readonly-queue/x" })],
     openPulls: [{ number: 7 }],
+    files: [{ filename: "src/app.ts" }],
     deployments: [],
   };
   const detail = (id) => ({
@@ -184,6 +185,11 @@ function fixture(config) {
       state.prReads += 1;
       result =
         state.stale && state.prReads > 1 ? { ...pr, head: { ...pr.head, sha: OTHER_SHA } } : pr;
+    } else if (service === "github" && path.startsWith(`/repos/${repo}/pulls/7/files?`)) {
+      const query = new URLSearchParams(path.split("?")[1]);
+      const size = Number(query.get("per_page"));
+      const start = (Number(query.get("page")) - 1) * size;
+      result = state.files.slice(start, start + size);
     } else if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
       const sha = new URLSearchParams(path.split("?")[1]).get("head_sha");
       result = { workflow_runs: state.runs.filter((run) => run.head_sha === sha) };
@@ -464,6 +470,69 @@ for (const config of CONFIGS) {
       );
     });
 
+    describe("automatic skips", () => {
+      const skipping = { ...config, skipPaths: ["docs/**", "*.md"] };
+      const ciProofRead = (f) => f.calls.some((call) => call.path.includes("/actions/runs?"));
+
+      it("skips a draft PR that a CI run names, with no CI proof read and no write", async () => {
+        const f = fixture(config);
+        f.state.pr.draft = true;
+        const result = await provisionPreview(f.api, config, "apply", CI_RUN);
+        assert.deepEqual(result, { branch: FEATURE, sha: SHA, skipped: "draft" });
+        assert.ok(!ciProofRead(f));
+        assert.deepEqual(f.writes(), []);
+      });
+
+      it("deploys a draft PR on a manual dispatch", async () => {
+        const f = fixture(config);
+        f.state.pr.draft = true;
+        const result = await provisionPreview(f.api, config, "apply", PR);
+        assert.equal(result.deploymentId, "dpl_TEST");
+      });
+
+      it("skips a PR that changes only skipPaths", async () => {
+        const f = fixture(skipping);
+        f.state.files = [{ filename: "docs/a/b.md" }, { filename: "README.md" }];
+        const result = await provisionPreview(f.api, skipping, "apply", CI_RUN);
+        assert.equal(result.skipped, "skip-paths");
+        assert.deepEqual(f.writes(), []);
+      });
+
+      it("reads every page of the file list", async () => {
+        const f = fixture(skipping);
+        f.state.files = Array.from({ length: 250 }, (_, i) => ({ filename: `docs/${i}.md` }));
+        f.state.files.push({ filename: "src/app.ts" });
+        const result = await provisionPreview(f.api, skipping, "apply", CI_RUN);
+        assert.equal(result.deploymentId, "dpl_TEST");
+      });
+
+      const deploys = {
+        "a file outside skipPaths": [{ filename: "docs/a.md" }, { filename: "src/app.ts" }],
+        "a nested markdown file outside the root": [{ filename: "src/help/a.md" }],
+        "a rename out of skipPaths": [{ filename: "docs/a.ts", previous_filename: "src/a.ts" }],
+        "an empty file list": [],
+        "a file list at GitHub's cap": Array.from({ length: 3000 }, (_, i) => ({
+          filename: `docs/${i}.md`,
+        })),
+      };
+      for (const [kind, files] of Object.entries(deploys)) {
+        it(`deploys a PR with ${kind}`, async () => {
+          const f = fixture(skipping);
+          f.state.files = files;
+          const result = await provisionPreview(f.api, skipping, "apply", CI_RUN);
+          assert.equal(result.deploymentId, "dpl_TEST");
+        });
+      }
+
+      it("deploys a docs-only PR when the product names no skipPaths", async () => {
+        const f = fixture(config);
+        f.state.files = [{ filename: "docs/a.md" }];
+        const result = await provisionPreview(f.api, config, "apply", CI_RUN);
+        assert.equal(result.deploymentId, "dpl_TEST");
+        assert.ok(!f.calls.some((call) => call.path.includes("/files?")));
+      });
+    });
+
     const wakeRefusals = {
       "failed CI run": (s) => (s.ciRun.conclusion = "failure"),
       "cancelled CI run": (s) => (s.ciRun.conclusion = "cancelled"),
@@ -707,6 +776,10 @@ describe("configuration", () => {
     "no direct variable": (c) => (c.variables.direct = []),
     "suffix outside Neon": (c) => (c.neon.hostSuffix = ".example.com"),
     "missing root endpoint": (c) => Reflect.deleteProperty(c.neon.root, "endpoint"),
+    "empty skipPaths": (c) => (c.skipPaths = []),
+    "absolute skipPath": (c) => (c.skipPaths = ["/docs/**"]),
+    "negated skipPath": (c) => (c.skipPaths = ["!src/**"]),
+    "non-string skipPath": (c) => (c.skipPaths = [7]),
   };
   for (const [kind, arrange] of Object.entries(breaks)) {
     it(`refuses ${kind} as invalid input`, () => {
