@@ -43,19 +43,9 @@ Closes #
      Write "no issue" in place of #<n> when no issue tracks it. Another repo's finding names that repo.
      Delete this section when empty. -->
 
-## AGENTS.md change needed
-
-<!-- Target: about 3 lines.
-     A worker never edits AGENTS.md or CLAUDE.md: name the file, the exact text to change and why, for the orchestrator.
-     Delete this section when empty. -->
-
 ## Declarations
 
 <!-- Target: about 2 lines. Only when they apply; delete the rest.
      - Touches schema, auth or secrets: say what any migration does and when it runs.
      - Deferred something: say what, and why deferring is safe.
      - Reaches live only after a manual step (a pin bump, an image rebuild, a clone pull, a deploy): name the step and who runs it. -->
-
-<!-- The builder that made this PR: t3code, humanlayer, codex, grokbot or claude. -->
-
-built-by:
