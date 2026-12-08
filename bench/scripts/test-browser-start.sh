@@ -50,6 +50,9 @@ mkdir -p "$data/profile" "$data/output"
 vnc_port=$((5900 + ${display#:}))
 declare -A names
 
+# A stop with no clean exit, such as a reboot of the host, leaves the lock and the socket in the container, and Xvnc then refuses the display.
+rm -f "/tmp/.X${display#:}-lock" "/tmp/.X11-unix/X${display#:}"
+
 # The viewer has no password. Only the tailnet serve and the network of the bench reach these ports.
 Xvnc "$display" -geometry "$geometry" -depth 24 -SecurityTypes None -localhost -AlwaysShared &
 names[$!]="Xvnc"
