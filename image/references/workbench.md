@@ -124,10 +124,11 @@ It writes its log to `${XDG_STATE_HOME:-$HOME/.local/state}/digio-workbench/sess
 `DIGIO_SKILLS_ROOT` selects an installed clone other than `~/.digio/skills`.
 
 Claude Code reads its managed settings from `/etc/claude-code/managed-settings.json` in the image.
-The file turns on two plugins, each at a pinned commit, and a person cannot turn one off in a session:
+The file turns on three plugins, each at a pinned commit, and a person cannot turn one off in a session:
 
 - The [Elephant Goldfish Model](https://github.com/google/elephant-goldfish-model), the design method of the factory.
 - [pstack](https://github.com/cursor/plugins/tree/main/pstack), the engineering workflow and principle skills of Lauren Tan.
+- [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance), the web platform guides of the Chrome team. Its skill runs `npx modern-web-guidance@latest`, so the pin does not pin that tool.
 
 `assets/image/claude-managed-settings.json` is its source, with the same pins as each machine has from digio-nz/digio-machines.
 
