@@ -47,7 +47,7 @@ nix-setup.sh || fail "nix-setup.sh did not set up /nix for $(id -un)"
 
 [ -r /etc/claude-code/managed-settings.json ] \
   || fail "$(id -un) cannot read /etc/claude-code/managed-settings.json, so Claude Code gets no managed settings"
-for plugin in egm@egm pstack@cursor-plugins; do
+for plugin in egm@egm pstack@cursor-plugins modern-web-guidance@googlechrome; do
   jq -e --arg p "$plugin" '.enabledPlugins[$p] == true and (.extraKnownMarketplaces[$p | sub(".*@"; "")].source.ref | length == 40)' \
     /etc/claude-code/managed-settings.json >/dev/null \
     || fail "the managed settings of Claude Code do not turn on the plugin $plugin at a pinned commit"

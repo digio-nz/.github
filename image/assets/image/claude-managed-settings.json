@@ -13,11 +13,19 @@
         "repo": "cursor/plugins",
         "ref": "dc596cc050ee187d0a3d67360e764e4c8238f543"
       }
+    },
+    "googlechrome": {
+      "source": {
+        "source": "github",
+        "repo": "GoogleChrome/modern-web-guidance",
+        "ref": "583b65a74d801452949eee62242c1e432b804b1e"
+      }
     }
   },
   "enabledPlugins": {
     "egm@egm": true,
-    "pstack@cursor-plugins": true
+    "pstack@cursor-plugins": true,
+    "modern-web-guidance@googlechrome": true
   },
   "hooks": {
     "PostToolUse": [
