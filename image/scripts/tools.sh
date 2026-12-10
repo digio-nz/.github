@@ -608,8 +608,6 @@ install_actionlint() {
   fi
 }
 
-# xAI publishes no checksum for the binary, so the HTTPS download and the version probe are the only checks.
-# uv's release names each archive by its Rust target and publishes a .sha256 file beside it.
 # The t3 package on npm downloads this archive on first run, into a home that a rebuild clears, so the row installs the archive.
 install_t3() {
   local version="$1" repo="$2" tag have os arch asset tmp want got
@@ -639,6 +637,7 @@ install_t3() {
   fi
 }
 
+# uv's release names each archive by its Rust target and publishes a .sha256 file beside it.
 install_uv() {
   local version="$1" repo="$2" tag have os arch asset tmp want got bin
   have="$("$PREFIX/bin/uv" --version 2>/dev/null | version_in)"
