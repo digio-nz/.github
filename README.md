@@ -27,7 +27,7 @@ The workflow calls the package release action from this repository.
 
 `DIGIO_SKILLS_READ_TOKEN` supplies Contents read access to `digio-skills` for checkout only.
 
-Gated products pin `.github/actions/preview-provision`, which owns Preview provisioning. Its [README](.github/actions/preview-provision/README.md) states the contract. Product identifiers stay in the products.
+Gated products pin `.github/actions/preview-provision`, which owns Preview provisioning and cleanup. Its [README](.github/actions/preview-provision/README.md) states the contract. Product identifiers stay in the products.
 
 Gated products also pin one action for each step of a manual release:
 

@@ -1,5 +1,6 @@
-// Provision only synthetic Preview branches for a Gated product, from trusted main code.
-// No request writes a Production variable, deletes a branch or promotes a deployment.
+// Provision only synthetic Preview branches for a Gated product, from trusted main code,
+// and delete them when the git branch has no open PR. No request writes or deletes a
+// Production resource or promotes a deployment.
 // README.md owns the contract. Run with Node 24 and no installed dependencies.
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
@@ -11,7 +12,9 @@ import { assertDatabaseUrl, MARKER } from "./guard.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STANDING = "standing-preview";
-const SELECTOR = new RegExp(`^(pr:[1-9][0-9]*|ci-run:[1-9][0-9]*|${STANDING})$`);
+const PREVIEW = new RegExp(`^(pr:[1-9][0-9]*|ci-run:[1-9][0-9]*|${STANDING})$`);
+const BRANCH = "branch:";
+const SELECTOR = new RegExp(`${PREVIEW.source}|^${BRANCH}\\S+$`);
 const CI_PATH = ".github/workflows/ci.yml";
 const PROVISIONER = "v1";
 const BUILD_STATES = ["QUEUED", "INITIALIZING", "BUILDING"];
@@ -190,6 +193,21 @@ async function pullFromCiRun(api, repo, runId) {
   return { number: numbers[0], sha: run.head_sha };
 }
 
+/** Refuses main, the standing branch, a merge-queue branch and a ref alias before any request. */
+function assertEligibleRef(ref) {
+  requireThat(
+    typeof ref === "string" &&
+      ref !== "main" &&
+      ref !== STANDING &&
+      !/^(gh-readonly-queue|refs|heads)\//i.test(ref),
+    "Ref is not an eligible PR branch",
+  );
+  requireThat(
+    ref.length > 0 && ref.length <= 180 && !/[\x00-\x20\x7f]/.test(ref),
+    "Invalid Preview ref",
+  );
+}
+
 export async function selectPreview(api, config, selector) {
   const { repo } = config;
   if (selector === STANDING) {
@@ -201,7 +219,7 @@ export async function selectPreview(api, config, selector) {
     await requireCiProof(api, repo, standing.object.sha, ["merge_group", "push"]);
     return { branch: selector, sha: standing.object.sha, repoId: repository.id };
   }
-  requireThat(SELECTOR.test(selector), `Expected pr:<number>, ci-run:<id> or ${STANDING}`);
+  requireThat(PREVIEW.test(selector), `Expected pr:<number>, ci-run:<id> or ${STANDING}`);
   const wake = selector.startsWith("ci-run:")
     ? await pullFromCiRun(api, repo, selector.slice(7))
     : { number: selector.slice(3) };
@@ -215,19 +233,8 @@ export async function selectPreview(api, config, selector) {
     "Fork previews are not provisioned",
   );
   const { ref, sha } = pr.head;
-  requireThat(
-    ref !== "main" &&
-      ref !== STANDING &&
-      !/^(gh-readonly-queue|refs|heads)\//i.test(ref),
-    "Ref is not an eligible PR branch",
-  );
-  requireThat(
-    ref.length > 0 &&
-      ref.length <= 180 &&
-      !/[\x00-\x20\x7f]/.test(ref) &&
-      /^[a-f0-9]{40}$/.test(sha),
-    "Invalid Preview ref or SHA",
-  );
+  assertEligibleRef(ref);
+  requireThat(/^[a-f0-9]{40}$/.test(sha), "Invalid Preview SHA");
   requireThat(
     !wake.sha || wake.sha === sha,
     "The CI run proves an older PR head; the current head waits for its own CI",
@@ -553,6 +560,9 @@ async function deployExactHead(api, config, selection, branch, endpoint, before)
 
 export async function provisionPreview(api, config, mode, selector) {
   requireThat(mode === "check" || mode === "apply", "Expected check or apply");
+  if (selector.startsWith(BRANCH)) {
+    return cleanupPreview(api, config, mode, selector.slice(BRANCH.length));
+  }
   const selection = await selectPreview(api, config, selector);
   if (selection.skipped) return selection;
   const before = await snapshot(api, config);
@@ -578,6 +588,150 @@ export async function provisionPreview(api, config, mode, selector) {
   return { ...result, ...deployed };
 }
 
+async function listDeployments(api, config, branch) {
+  const { project, team } = config.vercel;
+  const result = [];
+  const cursors = new Set();
+  let until = "";
+  do {
+    const query = new URLSearchParams({ projectId: project, teamId: team, branch, limit: "100" });
+    if (until) query.set("until", until);
+    const { deployments, pagination } = await api("vercel", `/v7/deployments?${query}`);
+    requireThat(Array.isArray(deployments), "Vercel deployment inventory is missing");
+    result.push(...deployments);
+    until = String(pagination?.next ?? "");
+    requireThat(!until || !cursors.has(until), "Vercel deployment pagination repeated a cursor");
+    cursors.add(until);
+  } while (until);
+  return result;
+}
+
+// The list filter also matches meta refs, so each deployment is read back and kept only for its own git branch.
+async function cleanupInventory(api, config, branch, snap) {
+  const { project, team } = config.vercel;
+  const neon = (await listBranches(api, config)).filter((b) => b.name === `preview/${branch}`);
+  const envs = snap.envs.filter((env) => env.gitBranch === branch);
+  const deployments = [];
+  for (const listed of await listDeployments(api, config, branch)) {
+    const built = await api("vercel", `/v13/deployments/${listed.uid}?teamId=${team}&withGitRepoInfo=true`);
+    if (
+      built.id === listed.uid &&
+      built.projectId === project &&
+      built.gitSource?.ref === branch &&
+      Number(built.gitSource.repoId) === Number(snap.project.link.repoId)
+    ) {
+      deployments.push(built);
+    }
+  }
+  return { neon, envs, deployments };
+}
+
+/** Refuses the whole cleanup before any delete request if one planned deletion is not this branch's Preview resource. */
+export function assertDeletable(plan, config, branch, productionTarget) {
+  const { project, root } = config.neon;
+  for (const b of plan.neon) {
+    requireThat(
+      b.id !== root.branch &&
+        b.project_id === project &&
+        b.parent_id === root.branch &&
+        b.name === `preview/${branch}` &&
+        b.name !== `preview/${STANDING}`,
+      `Cleanup refuses Neon branch ${b.id} (${b.name}): not a Preview child of this branch`,
+    );
+  }
+  for (const env of plan.envs) {
+    requireThat(
+      typeof env.gitBranch === "string" &&
+        env.gitBranch === branch &&
+        env.gitBranch !== STANDING &&
+        JSON.stringify(targets(env)) === '["preview"]' &&
+        !env.configurationId,
+      `Cleanup refuses Vercel variable ${env.key} (${env.id}): not a Preview variable scoped to this branch`,
+    );
+  }
+  for (const d of plan.deployments) {
+    requireThat(
+      /^dpl_[a-zA-Z0-9]+$/.test(d.id) &&
+        [undefined, null, "preview"].includes(d.target) &&
+        d.id !== productionTarget &&
+        d.gitSource?.ref === branch &&
+        branch !== STANDING,
+      `Cleanup refuses Vercel deployment ${d.id}: not a Preview deployment of this branch`,
+    );
+  }
+}
+
+const deletions = (config, plan) => {
+  const { project, team } = config.vercel;
+  return [
+    ...plan.deployments.map((d) => ({
+      label: `Vercel deployment ${d.id}`,
+      id: d.id,
+      service: "vercel",
+      path: `/v13/deployments/${d.id}?teamId=${team}`,
+    })),
+    ...plan.envs.map((env) => ({
+      label: `Vercel variable ${env.key} (${env.id})`,
+      id: env.id,
+      service: "vercel",
+      path: `/v9/projects/${project}/env/${env.id}?teamId=${team}`,
+    })),
+    ...plan.neon.map((b) => ({
+      label: `Neon branch ${b.id} (${b.name})`,
+      id: b.id,
+      service: "neon",
+      path: `/projects/${config.neon.project}/branches/${b.id}`,
+    })),
+  ];
+};
+
+/** Deletes the Preview resources of a git branch that has no open PR into main. */
+async function cleanupPreview(api, config, mode, branch) {
+  assertEligibleRef(branch);
+  const owner = config.repo.split("/")[0];
+  const query = new URLSearchParams({ state: "open", base: "main", head: `${owner}:${branch}` });
+  const pulls = await api("github", `/repos/${config.repo}/pulls?${query}`);
+  requireThat(Array.isArray(pulls), "GitHub PR inventory is missing");
+  requireThat(
+    pulls.length === 0,
+    `${branch} has open PR #${pulls.map((pr) => pr.number).join(", #")} into main; its Preview stays`,
+  );
+  const before = await snapshot(api, config);
+  const productionTarget = before.project.targets.production.id;
+  const plan = await cleanupInventory(api, config, branch, before);
+  assertDeletable(plan, config, branch, productionTarget);
+  const planned = deletions(config, plan);
+  if (mode === "check") {
+    requireThat(
+      planned.length === 0,
+      `Preview resources remain for ${branch}: ${planned.map((d) => d.label).join("; ")}`,
+    );
+    return { branch, remaining: [] };
+  }
+  const failed = [];
+  for (const deletion of planned) {
+    try {
+      await api(deletion.service, deletion.path, undefined, "DELETE");
+    } catch {
+      failed.push(deletion);
+    }
+  }
+  const after = await snapshot(api, config);
+  assertProductionUnchanged(before, after, "during cleanup");
+  // A failed request for a resource that is gone on a fresh read is a success, so a rerun is safe.
+  if (failed.length) {
+    const present = new Set(
+      deletions(config, await cleanupInventory(api, config, branch, after)).map((d) => d.id),
+    );
+    const remaining = failed.filter((d) => present.has(d.id));
+    requireThat(
+      remaining.length === 0,
+      `Could not delete for ${branch}: ${remaining.map((d) => d.label).join("; ")}`,
+    );
+  }
+  return { branch, deleted: planned.map((d) => d.label) };
+}
+
 export function apiClient(cli) {
   const origins = {
     github: "https://api.github.com",
@@ -594,8 +748,7 @@ export function apiClient(cli) {
       requireThat(tokens[service], `Missing ${service} provisioning credential`);
     }
   }
-  return async (service, path, body) => {
-    const method = body === undefined ? "GET" : "POST";
+  return async (service, path, body, method = body === undefined ? "GET" : "POST") => {
     if (cli) {
       const command = service === "github" ? "gh" : service;
       const args = ["api", path, "-X", method];
@@ -660,7 +813,7 @@ function runTests(root) {
   requireThat(result.status === 0, "Preview provisioning self-test failed");
 }
 
-const USAGE = `Usage: provision.mjs <apply|check|export> <pr:number|ci-run:id|${STANDING}> [--root dir] [--cli-auth], list [--root dir] [--cli-auth], or test [--root dir]`;
+const USAGE = `Usage: provision.mjs <apply|check|export> <pr:number|ci-run:id|${STANDING}|${BRANCH}name> [--root dir] [--cli-auth], list [--root dir] [--cli-auth], or test [--root dir]`;
 
 export function parseArgs(argv) {
   const options = { root: ".", cli: false, positional: [] };

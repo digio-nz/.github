@@ -1,14 +1,14 @@
-# The Gated Preview provisioner as a composite action. README.md owns the contract.
+# The Gated Preview provisioner and cleanup as a composite action. README.md owns the contract.
 # The step that uses this action sets GITHUB_TOKEN and OP_SERVICE_ACCOUNT_TOKEN for apply and check.
 # Inputs go in through env, never into the script text.
 name: Preview Provision
-description: Provision a synthetic Preview database branch and an exact-SHA Preview deployment for a Gated product.
+description: Provision a synthetic Preview database branch and an exact-SHA Preview deployment for a Gated product, and delete them when the branch has no open PR.
 inputs:
   mode:
     description: apply, check, export, list or test
     required: true
   selector:
-    description: pr:<number> or standing-preview, for apply, check and export
+    description: pr:<number>, ci-run:<id>, standing-preview or branch:<name>, for apply, check and export
     required: false
     default: ""
   root:
