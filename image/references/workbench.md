@@ -131,6 +131,9 @@ The file turns on three plugins, each at a pinned commit, and a person cannot tu
 
 `assets/image/claude-managed-settings.json` is its source, with the same pins as each machine has from digio-nz/digio-machines.
 
+The EGM agents set no model, so each one runs on the model of the session that starts it.
+At each start, `post-start.sh` runs `egm-design.sh apply` of digio-skills. It adds a hook to `~/.claude/settings.json` that gives an EGM agent Opus in place of Fable.
+
 Codex has no setting that installs a plugin.
 At each start, `post-start.sh` runs `scripts/codex-plugins.sh`, which installs each plugin of that file for Codex in the home, at its pin.
 The script then reads what a new Codex session gives the model, and the start fails when a plugin has no skill in it.
