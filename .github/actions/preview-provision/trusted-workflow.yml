@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: preview-provision-${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref) || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('branch:{0}', github.event.workflow_run.head_branch) || 'standing-preview' }}
+  group: preview-provision-${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('branch:{0}', github.event.pull_request.head.ref) || format('skip:{0}', github.run_id)) || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('branch:{0}', github.event.workflow_run.head_branch) || 'standing-preview' }}
   cancel-in-progress: false
 
 jobs:

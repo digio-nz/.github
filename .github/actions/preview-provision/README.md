@@ -55,15 +55,15 @@ The cleanup runs these steps in order:
 1. It refuses `main`, `standing-preview`, a merge-queue branch, a ref alias and an invalid name before any API request.
 2. It stops with a finding if the branch has an open PR into `main`, because that PR's Preview is in use.
 3. It reads the Neon branches named `preview/<git branch>`, the Vercel variables scoped to the git branch and the Vercel deployments of the branch. It reads each deployment back and keeps only one whose `gitSource` names the branch.
-4. The guard checks every planned deletion before the first delete request. It refuses the whole run if one Neon branch is the root, is `preview/standing-preview`, or is not a child of the root in the Preview project. It also refuses a variable that has no branch scope, another branch, a target other than Preview or an integration owner. It refuses a deployment of another branch, a Production deployment and the current Production target.
+4. The guard checks every planned deletion before the first delete request. It refuses the whole run if one Neon branch is the root, is `preview/standing-preview`, or is not a child of the root in the Preview project. It also refuses a variable that has no branch scope, another branch, a target other than Preview or an integration owner. It refuses a deployment of another branch, project or repository, a Production deployment and the current Production target.
 5. It deletes the deployments, then the variables, then the Neon branch. It tries each deletion when another fails.
 6. It compares Production before and after. Then it reads the inventory again for each failed deletion. A resource that is gone counts as deleted, so a rerun of a finished cleanup succeeds with no write.
 
-If a resource stays, the run exits 1 and names each one. Rerun the failed job, or dispatch the workflow with `branch:<git branch>`.
+If a resource stays, the run exits 1 and names each one with the error of its delete request. Rerun the failed job, or dispatch the workflow with `branch:<git branch>`.
 
 `check branch:<git branch>` makes no write. It exits 1 and names each resource that remains.
 
-The cleanup shares the provisioner's concurrency group for the branch, so it never runs beside a provisioning run of the same branch. GitHub keeps only one pending run in a group. A later pending run for the branch can therefore cancel a pending cleanup. That later run refuses the closed PR and fails, so a person sees it. Rerun the cancelled cleanup.
+A run that the job skips, such as the close of a fork PR, gets a concurrency group of its own. The cleanup shares the provisioner's concurrency group for the branch, so it never runs beside a provisioning run of the same branch. GitHub keeps only one pending run in a group. A later pending run for the branch can therefore cancel a pending cleanup. That later run refuses the closed PR and fails, so a person sees it. Rerun the cancelled cleanup.
 
 ## Security boundaries
 

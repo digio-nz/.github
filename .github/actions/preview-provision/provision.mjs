@@ -608,7 +608,7 @@ async function listDeployments(api, config, branch) {
 
 // The list filter also matches meta refs, so each deployment is read back and kept only for its own git branch.
 async function cleanupInventory(api, config, branch, snap) {
-  const { project, team } = config.vercel;
+  const { team } = config.vercel;
   const neon = (await listBranches(api, config)).filter((b) => b.name === `preview/${branch}`);
   const envs = snap.envs.filter((env) => env.gitBranch === branch);
   const deployments = [];
@@ -616,9 +616,7 @@ async function cleanupInventory(api, config, branch, snap) {
     const built = await api("vercel", `/v13/deployments/${listed.uid}?teamId=${team}&withGitRepoInfo=true`);
     if (
       built.id === listed.uid &&
-      built.projectId === project &&
-      built.gitSource?.ref === branch &&
-      Number(built.gitSource.repoId) === Number(snap.project.link.repoId)
+      built.gitSource?.ref === branch
     ) {
       deployments.push(built);
     }
@@ -627,7 +625,7 @@ async function cleanupInventory(api, config, branch, snap) {
 }
 
 /** Refuses the whole cleanup before any delete request if one planned deletion is not this branch's Preview resource. */
-export function assertDeletable(plan, config, branch, productionTarget) {
+export function assertDeletable(plan, config, branch, production) {
   const { project, root } = config.neon;
   for (const b of plan.neon) {
     requireThat(
@@ -653,7 +651,9 @@ export function assertDeletable(plan, config, branch, productionTarget) {
     requireThat(
       /^dpl_[a-zA-Z0-9]+$/.test(d.id) &&
         [undefined, null, "preview"].includes(d.target) &&
-        d.id !== productionTarget &&
+        d.id !== production.target &&
+        d.projectId === config.vercel.project &&
+        Number(d.gitSource?.repoId) === Number(production.repoId) &&
         d.gitSource?.ref === branch &&
         branch !== STANDING,
       `Cleanup refuses Vercel deployment ${d.id}: not a Preview deployment of this branch`,
@@ -697,9 +697,9 @@ async function cleanupPreview(api, config, mode, branch) {
     `${branch} has open PR #${pulls.map((pr) => pr.number).join(", #")} into main; its Preview stays`,
   );
   const before = await snapshot(api, config);
-  const productionTarget = before.project.targets.production.id;
+  const production = { target: before.project.targets.production.id, repoId: before.project.link.repoId };
   const plan = await cleanupInventory(api, config, branch, before);
-  assertDeletable(plan, config, branch, productionTarget);
+  assertDeletable(plan, config, branch, production);
   const planned = deletions(config, plan);
   if (mode === "check") {
     requireThat(
@@ -712,8 +712,8 @@ async function cleanupPreview(api, config, mode, branch) {
   for (const deletion of planned) {
     try {
       await api(deletion.service, deletion.path, undefined, "DELETE");
-    } catch {
-      failed.push(deletion);
+    } catch (error) {
+      failed.push({ ...deletion, cause: error instanceof Error ? error.message : "request failed" });
     }
   }
   const after = await snapshot(api, config);
@@ -726,7 +726,7 @@ async function cleanupPreview(api, config, mode, branch) {
     const remaining = failed.filter((d) => present.has(d.id));
     requireThat(
       remaining.length === 0,
-      `Could not delete for ${branch}: ${remaining.map((d) => d.label).join("; ")}`,
+      `Could not delete for ${branch}: ${remaining.map((d) => `${d.label} (${d.cause})`).join("; ")}`,
     );
   }
   return { branch, deleted: planned.map((d) => d.label) };

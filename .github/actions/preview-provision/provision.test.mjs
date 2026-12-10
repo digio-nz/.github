@@ -839,7 +839,10 @@ for (const config of CONFIGS) {
       f.state.failDelete = ["dpl_MINE", "br-fixture"];
       await assert.rejects(provisionPreview(f.api, config, "apply", CLEANUP), (error) => {
         assert.equal(error.exitCode, 1);
-        assert.match(error.message, /Vercel deployment dpl_MINE; Neon branch br-fixture/);
+        assert.match(
+          error.message,
+          /Vercel deployment dpl_MINE \(Refused delete\); Neon branch br-fixture \(preview\/feature\/example\) \(Refused delete\)/,
+        );
         return true;
       });
       assert.deepEqual(mine(f), []);
@@ -856,6 +859,28 @@ for (const config of CONFIGS) {
       };
       const result = await provisionPreview(api, config, "apply", CLEANUP);
       assert.ok(result.deleted.includes("Vercel deployment dpl_MINE"));
+    });
+
+    it("reads every page of the branch's deployments", async () => {
+      const f = closed();
+      const api = async (service, path, body, method) => {
+        if (path.startsWith("/v7/deployments?") && method === undefined) {
+          const until = new URLSearchParams(path.split("?")[1]).get("until");
+          f.calls.push({ service, path, method: "GET" });
+          if (!until) return { deployments: [], pagination: { next: 1700 } };
+        }
+        return f.api(service, path, body, method);
+      };
+      const result = await provisionPreview(api, config, "apply", CLEANUP);
+      assert.ok(result.deleted.includes("Vercel deployment dpl_MINE"));
+      assert.ok(f.calls.some((call) => call.path.includes("until=1700")));
+    });
+
+    it("refuses the whole cleanup when a deployment of the branch belongs to another repository", async () => {
+      const f = closed();
+      f.state.deployments[0].detail = { gitSource: { type: "github", repoId: 43, ref: FEATURE, sha: SHA } };
+      await assert.rejects(provisionPreview(f.api, config, "apply", CLEANUP), /dpl_MINE/);
+      assert.deepEqual(f.writes(), []);
     });
 
     it("fails when Production changes during cleanup", async () => {
@@ -882,13 +907,17 @@ for (const config of CONFIGS) {
     const plan = () => ({
       neon: [{ id: "br-fixture", project_id: neon.project, parent_id: neon.root.branch, name: `preview/${FEATURE}` }],
       envs: [scoped("mine", "DATABASE_URL", FEATURE)],
-      deployments: [{ id: "dpl_MINE", target: null, gitSource: { ref: FEATURE } }],
+      deployments: [
+        { id: "dpl_MINE", target: null, projectId: vercel.project, gitSource: { ref: FEATURE, repoId: 42 } },
+      ],
     });
+    const production = { target: "dpl_PROD", repoId: 42 };
     it("passes a plan of this branch's Preview resources", () => {
-      assert.doesNotThrow(() => assertDeletable(plan(), config, FEATURE, "dpl_PROD"));
+      assert.doesNotThrow(() => assertDeletable(plan(), config, FEATURE, production));
     });
     const guarded = {
       "the root branch": (p) => (p.neon[0] = { ...p.neon[0], id: neon.root.branch, parent_id: undefined }),
+      "the root branch ID": (p) => (p.neon[0].id = neon.root.branch),
       "the root branch by name": (p) => (p.neon[0].name = "preview"),
       "the standing Neon branch": (p) => (p.neon[0].name = "preview/standing-preview"),
       "a branch from another parent": (p) => (p.neon[0].parent_id = "br-production"),
@@ -901,12 +930,14 @@ for (const config of CONFIGS) {
       "a Production deployment": (p) => (p.deployments[0].target = "production"),
       "the Production target": (p) => (p.deployments[0].id = "dpl_PROD"),
       "a deployment of another branch": (p) => (p.deployments[0].gitSource.ref = "other"),
+      "a deployment of another project": (p) => (p.deployments[0].projectId = "prj_other"),
+      "a deployment of another repository": (p) => (p.deployments[0].gitSource.repoId = 43),
     };
     for (const [kind, arrange] of Object.entries(guarded)) {
       it(`guard refuses ${kind}`, () => {
         const p = plan();
         arrange(p);
-        assert.throws(() => assertDeletable(p, config, FEATURE, "dpl_PROD"), finding);
+        assert.throws(() => assertDeletable(p, config, FEATURE, production), finding);
       });
     }
 
@@ -1190,7 +1221,13 @@ describe("trusted workflow text", () => {
     );
     const branch = "github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref)";
     assert.ok(text.match(/^ {10}selector: (.+)$/m)[1].includes(branch));
-    assert.ok(text.match(/^ {2}group: (.+)$/m)[1].includes(branch));
+    assert.ok(
+      text
+        .match(/^ {2}group: (.+)$/m)[1]
+        .includes(
+          "github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('branch:{0}', github.event.pull_request.head.ref) || format('skip:{0}', github.run_id))",
+        ),
+    );
     assert.ok(text.includes("format('branch:{0}', github.event.workflow_run.head_branch)"));
   });
 
