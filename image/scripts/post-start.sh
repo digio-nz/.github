@@ -174,6 +174,7 @@ if [ "$skills_ready" -eq 1 ]; then
     failed=1
   fi
   bash "$SKILL_REPO/skills/session-close/scripts/session-close.sh" apply >/dev/null || { echo "FAIL: session-close: the SessionEnd hook is not installed" >&2; failed=1; }
+  bash "$SKILL_REPO/skills/egm-design/scripts/egm-design.sh" apply >/dev/null || { echo "FAIL: egm-design: the hook that keeps EGM agents off Fable is not installed" >&2; failed=1; }
   history_env="${DIGIO_HISTORY_ENV:-$HOME/devs/digio-history/.env.local}"
   [ -n "${DIGIO_HISTORY_DATABASE_URL:-}" ] || [ -s "$history_env" ] \
     || echo "WARN: session export: no DIGIO_HISTORY_DATABASE_URL secret and no $history_env, so each session export fails" >&2

@@ -29,7 +29,8 @@ printf '#!/usr/bin/env bash\necho "agy-plugins.sh" >> "$CALLS"\n[ -z "${FAIL_agy
   > "$TEST_DIR/devcontainer/agy-plugins.sh"
 
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/skills-template/skills/fixture-skill/scripts" \
-  "$TEST_DIR/skills-template/skills/session-close/scripts" "$TEST_DIR/skills-template/scripts"
+  "$TEST_DIR/skills-template/skills/session-close/scripts" "$TEST_DIR/skills-template/skills/egm-design/scripts" \
+  "$TEST_DIR/skills-template/scripts"
 for tool in node pnpm gh npm agy; do
   printf '#!/usr/bin/env bash\n[ "${1:-}" = auth ] && exit 1\necho stub-%s\n' "$tool" > "$TEST_DIR/bin/$tool"
   chmod +x "$TEST_DIR/bin/$tool"
@@ -97,7 +98,7 @@ fi
 [ "$1 $2 $3" = "inject --force --out-file" ] || exit 2
 sed 's|{{ op://workbench/DIGIO_HISTORY_DATABASE_URL/credential }}|postgres://fixture-history|' > "$4"
 STUB
-for script in fixture-skill session-close; do
+for script in fixture-skill session-close egm-design; do
   printf '#!/usr/bin/env bash\necho "%s.sh $*" >> "$CALLS"\n' "$script" \
     > "$TEST_DIR/skills-template/skills/$script/scripts/$script.sh"
 done
@@ -178,7 +179,7 @@ if [ "$(grep -c '^install-briefs.sh ' "$CALLS")" != 1 ] || ! grep -Fxq 'install-
   fail "post-start must apply briefs once without extra flags: $(cat "$CALLS")"
 fi
 ! grep -q '^npm ' "$CALLS" || fail "post-start installs packages outside install-skills.sh"
-for script in fixture-skill session-close; do
+for script in fixture-skill session-close egm-design; do
   [ "$(readlink "$home/.claude/skills/$script")" = "$home/.digio/skills/skills/$script" ] \
     && [ "$(readlink "$home/.codex/skills/$script")" = "$home/.digio/skills/skills/$script" ] \
     || fail "post-start did not link $script from ~/.digio/skills"
@@ -188,6 +189,7 @@ grep -Fxq "install-skills $home/.digio/skills apply factory" "$CALLS" \
 [ -d "$home/.claude/skills" ] && [ -d "$home/.codex/skills" ] || fail "post-start did not make the skills folders that the deploy needs"
 grep -Fxq "session-export-sweep.sh start $home/.digio/skills" "$CALLS" \
   || fail "post-start did not schedule session exports from the skills checkout"
+grep -Fxq "egm-design.sh apply" "$CALLS" || fail "post-start did not apply the egm-design hook: $(cat "$CALLS")"
 ! grep -q "humanlayer-daemon.sh" "$CALLS" || fail "post-start started the HumanLayer daemon: $(cat "$CALLS")"
 [ "$(grep -c '^install-skills ' "$CALLS")" = 1 ] || fail "post-start must install skills once: $(cat "$CALLS")"
 if ! { grep -Fxq "git config --global user.name digbycampbell" "$CALLS" \
@@ -326,7 +328,7 @@ for clone in michelin skills; do
       ! grep -q '^install-briefs.sh ' "$CALLS" || fail "post-start installed briefs from $state Michelin"
       grep -Fq "install-skills $home/.digio/skills apply factory" "$CALLS" || fail "post-start skipped clean skills"
     else
-      ! grep -Eq '^(install-skills|session-close.sh|session-export-sweep.sh) ' "$CALLS" \
+      ! grep -Eq '^(install-skills|session-close.sh|egm-design.sh|session-export-sweep.sh) ' "$CALLS" \
         || fail "post-start ran skills steps from a $state checkout"
       grep -Fxq 'install-briefs.sh apply --quiet' "$CALLS" || fail "post-start skipped clean briefs"
     fi
