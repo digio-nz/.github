@@ -332,33 +332,6 @@ out="$(INSTALLED_DEB_VERSION="$pin.5.0-1nodesource1" PATH="$tmp/node-bin:$tmp/la
 out="$(node_apply "$((pin + 1)).1.0")"; code=$?
 [ "$code" = 1 ] && grep -qx "nodesource: needs root to install nodejs Node $pin" <<<"$out" \
   && pass "apply nodesource: Node $((pin + 1)) is replaced by the pinned major" || fail "node other major: exit $code $out"
-# apply --sources installer for grok: a stub curl serves the stable pointer and a gzipped binary from the fixture dir.
-mkdir -p "$tmp/grok-bin" "$tmp/grok-dl"
-printf '#!/bin/sh\necho "grok ${GROK_FAKE_VERSION:-1.3.0}"\n' > "$tmp/grok-dl/grok"
-gzip -c "$tmp/grok-dl/grok" > "$tmp/grok-dl/grok.gz"
-cat > "$tmp/grok-bin/curl" <<SH
-#!/bin/bash
-out=""; while [ \$# -gt 1 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
-case "\$1" in
-  https://grok.example/cli/stable) [ -z "\${FAIL_STABLE:-}" ] || exit 22; echo 1.3.0 ;;
-  https://grok.example/cli/grok-1.3.0-*.gz) cp "$tmp/grok-dl/grok.gz" "\$out" ;;
-  *) exit 22 ;;
-esac
-SH
-chmod +x "$tmp/grok-bin/curl"
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\ngrok\tgrok\tinstaller\thttps://grok.example/cli\tlatest\t--version\n' > "$tmp/fx/grok.tsv"
-grok_apply() { PATH="$tmp/grok-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/grok.tsv" apply --prefix "$1" --sources installer 2>&1; }
-out="$(grok_apply "$tmp/grok-prefix")"; code=$?
-[ "$code" = 0 ] && grep -qx 'installed grok 1.3.0' <<<"$out" && [ "$("$tmp/grok-prefix/bin/grok" --version)" = "grok 1.3.0" ] \
-  && pass "install_grok installs the stable version that the channel names" || fail "grok install: exit $code $out"
-out="$(grok_apply "$tmp/grok-prefix")"; code=$?
-[ "$code" = 0 ] && grep -qx 'grok current 1.3.0' <<<"$out" && pass "install_grok keeps a current binary" || fail "grok current: exit $code $out"
-out="$(GROK_FAKE_VERSION=9.9.9 grok_apply "$tmp/grok-wrong")"; code=$?
-[ "$code" = 1 ] && grep -q "grok: the downloaded binary reports '9.9.9', not 1.3.0" <<<"$out" && [ ! -e "$tmp/grok-wrong/bin/grok" ] \
-  && pass "install_grok refuses a binary that reports another version, and installs nothing" || fail "grok wrong version: exit $code $out"
-out="$(FAIL_STABLE=1 grok_apply "$tmp/grok-none")"; code=$?
-[ "$code" = 3 ] && grep -q 'grok: cannot read https://grok.example/cli/stable' <<<"$out" \
-  && pass "install_grok exits 3 when the stable channel cannot be read" || fail "grok stable unreadable: exit $code $out"
 
 # apply --sources installer for postgresql, as root: a stub curl serves the key, and a stub gpg names its fingerprint.
 # Each case stops before the first write to the system, and a stub apt-get records any call.

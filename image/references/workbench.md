@@ -85,7 +85,7 @@ The image's `CMD` runs them from a digio-nz/.github checkout at `~/.digio/github
 
   It calls `lib/install-skills.sh apply factory` from the installed skills clone.
   It calls `scripts/install-briefs.sh apply --quiet` from the Michelin clone.
-  Claude Code and Grok read `~/.claude/CLAUDE.md`.
+  That script writes the agent brief to the global file of each agent, and `install-briefs.sh list` names those files.
   The skills installer also installs the packages of the skills.
 
   The start installs the session export hook and starts the session export sweep.

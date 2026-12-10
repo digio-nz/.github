@@ -159,13 +159,6 @@ latest_tag() {
   url="$(curl -fsSLI --max-time 10 -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest" 2>/dev/null)" || return 3
   case "$url" in */releases/tag/*) url="${url##*/releases/tag/}"; printf '%s' "${url%%[?#/]*}" ;; *) return 3 ;; esac
 }
-# grok_latest <base>: the version that xAI's stable channel names; it publishes no GitHub release.
-grok_latest() {
-  local v
-  v="$(curl -fsSL --max-time 10 "$1/stable" 2>/dev/null | tr -d '[:space:]')" || return 3
-  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 3
-  printf '%s' "$v"
-}
 # tailscale_latest: the version of the stable channel that the Tailscale feature downloads from.
 tailscale_latest() {
   local v
@@ -705,38 +698,6 @@ install_agy() {
     rm -rf "$tmp"; echo "installed agy $tag${have:+ (was $have)}"
   else
     rm -rf "$tmp"; echo "install failed: agy" >&2; return 1
-  fi
-}
-
-install_grok() {
-  local version="$1" base="$2" have want os arch tmp got
-  have="$("$PREFIX/bin/grok" --version </dev/null 2>/dev/null | version_in)"
-  if [ "$version" = latest ]; then
-    if ! want="$(grok_latest "$base")"; then
-      [ -n "$have" ] && { echo "grok kept $have: cannot read $base/stable"; return 0; }
-      echo "grok: cannot read $base/stable" >&2; return 3
-    fi
-  else
-    want="$version"
-  fi
-  RESOLVED="$want"
-  if [ -n "$have" ] && ! ver_lt "$have" "$want"; then echo "grok current $have"; return 0; fi
-  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=macos ;; *) echo "grok: no build for $(uname -s)" >&2; return 1 ;; esac
-  case "$(uname -m)" in x86_64 | amd64) arch=x86_64 ;; aarch64 | arm64) arch=aarch64 ;; *) echo "grok: no build for $(uname -m)" >&2; return 1 ;; esac
-  tmp="$(mktemp -d)"
-  if ! curl -fsSL -o "$tmp/grok.gz" "$base/grok-$want-$os-$arch.gz" || ! gzip -dc "$tmp/grok.gz" > "$tmp/grok"; then
-    rm -rf "$tmp"; echo "grok: cannot download $want for $os-$arch" >&2; [ -n "$have" ] && return 1; return 3
-  fi
-  chmod 0755 "$tmp/grok"
-  got="$("$tmp/grok" --version </dev/null 2>/dev/null | version_in)"
-  if [ "$got" != "$want" ]; then
-    rm -rf "$tmp"; echo "grok: the downloaded binary reports '${got:-no version}', not $want" >&2; return 1
-  fi
-  mkdir -p "$PREFIX/bin"
-  if cp "$tmp/grok" "$PREFIX/bin/grok"; then
-    rm -rf "$tmp"; echo "installed grok $want${have:+ (was $have)}"
-  else
-    rm -rf "$tmp"; echo "install failed: grok" >&2; return 1
   fi
 }
 
