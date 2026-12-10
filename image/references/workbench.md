@@ -85,7 +85,6 @@ The image's `CMD` runs them from a digio-nz/.github checkout at `~/.digio/github
 
   It calls `lib/install-skills.sh apply factory` from the installed skills clone.
   It calls `scripts/install-briefs.sh apply --quiet` from the Michelin clone.
-  That script writes the agent brief to each file that `install-briefs.sh list` names.
   The skills installer also installs the packages of the skills.
 
   The start installs the session export hook and starts the session export sweep.
