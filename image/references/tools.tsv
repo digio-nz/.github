@@ -29,7 +29,6 @@ quota-axi	quota-axi	npm	quota-axi	latest	--version
 tasks-axi	tasks-axi	npm	tasks-axi	latest	--version
 op	op	installer	1password-cli	latest	--version
 postgresql	psql	installer	postgresql-18	latest	--version
-grok	grok	installer	https://x.ai/cli	latest	--version
 no-mistakes	no-mistakes	installer	https://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh	latest	--version
 actionlint	actionlint	gh-release	rhysd/actionlint	latest	--version
 uv	uv	gh-release	astral-sh/uv	latest	--version
