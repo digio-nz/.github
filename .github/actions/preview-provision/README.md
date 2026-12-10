@@ -2,7 +2,7 @@
 
 This action provisions Previews for Gated products only. The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#deployment-paths) assigns the paths. Direct products do not use it.
 
-The action creates or reuses `preview/<git branch>` under a product's synthetic root, writes branch-scoped Preview database variables and requests a Preview deployment of the exact SHA. It never writes a Production variable, resets or deletes a branch, or promotes a deployment.
+The action creates or reuses `preview/<git branch>` under a product's synthetic root, writes branch-scoped Preview database variables and requests a Preview deployment of the exact SHA. When the PR closes, it deletes that branch's Neon branch, branch-scoped Preview variables and Preview deployments. It never writes or deletes a Production resource, resets a branch or promotes a deployment.
 
 ## What a product holds
 
@@ -10,7 +10,7 @@ The action creates or reuses `preview/<git branch>` under a product's synthetic 
 | --- | --- |
 | `scripts/preview/provision.json` | Product identifiers: repository, Vercel project, Neon project, root branch and endpoint, host class, database, role and variable names. An optional `skipPaths` lists globs of files that do not change the deployed app. |
 | `scripts/preview/database-guard.mjs` | A byte-identical copy of `guard.mjs`. The Vercel build runs it before migration. |
-| `.github/workflows/preview-provision.yml` | A copy of `trusted-workflow.yml`. Only the action pin can differ. |
+| `.github/workflows/preview-provision.yml` | A copy of `trusted-workflow.yml`. Only the action pin can differ. The same workflow provisions and cleans up. |
 | `scripts/secrets/environments.json` | The id of the 1Password Environment `<repo>-ci-preview`, under `environments`. The repository name is the `<repo>`. |
 | `.github/workflows/ci.yml` | The workflow named `CI`. Its successful runs prove a commit. It runs on the `ready_for_review` event, so that a PR gets its Preview when it leaves draft. |
 | `.github/workflows/standing-preview.yml` | The workflow named `Standing Preview`, for a product with a standing Preview. |
@@ -46,9 +46,29 @@ Before a deployment request, the provisioner looks for a deployment that it made
 
 A deployment in `ERROR` or `CANCELED`, or with other values, is not reused, so a retry requests a new deployment. The provisioner does not cancel a deployment.
 
+## When a Preview goes
+
+The trusted workflow also wakes when a same-repository PR into `main` closes, merged or not. GitHub closes an open PR when its head branch is deleted, so the close also covers a deleted branch. The workflow passes the selector `branch:<git branch>` to `apply`.
+
+The cleanup runs these steps in order:
+
+1. It refuses `main`, `standing-preview`, a merge-queue branch, a ref alias and an invalid name before any API request.
+2. It stops with a finding if the branch has an open PR into `main`, because that PR's Preview is in use.
+3. It reads the Neon branches named `preview/<git branch>`, the Vercel variables scoped to the git branch and the Vercel deployments of the branch. It reads each deployment back and keeps only one whose `gitSource` names the branch.
+4. The guard checks every planned deletion before the first delete request. It refuses the whole run if one Neon branch is the root, is `preview/standing-preview`, or is not a child of the root in the Preview project. It also refuses a variable that has no branch scope, another branch, a target other than Preview or an integration owner. It refuses a deployment of another branch, project or repository, a Production deployment and the current Production target.
+5. It deletes the deployments, then the variables, then the Neon branch. It tries each deletion when another fails.
+6. It compares Production before and after. Then it reads the inventory again for each failed deletion. A resource that is gone counts as deleted, so a rerun of a finished cleanup succeeds with no write.
+
+If a resource stays, the run exits 1 and names each one with the error of its delete request. Rerun the failed job, or dispatch the workflow with `branch:<git branch>`.
+
+`check branch:<git branch>` makes no write. It exits 1 and names each resource that remains.
+
+A run that the job skips, such as the close of a fork PR, gets a concurrency group of its own. The cleanup shares the provisioner's concurrency group for the branch, so it never runs beside a provisioning run of the same branch. GitHub keeps only one pending run in a group. A later pending run for the branch can therefore cancel a pending cleanup. That later run refuses the closed PR and fails, so a person sees it. Rerun the cancelled cleanup.
+
 ## Security boundaries
 
-- The workflow runs reviewed `main` code on a GitHub-hosted runner. It checks out no PR code and installs no dependencies. It installs the 1Password CLI, and exposes its credentials only to this action.
+- The workflow runs reviewed `main` code on a GitHub-hosted runner. It checks out no PR code and installs no dependencies.
+- The cleanup wakes on `pull_request_target`, which runs the workflow file of the default branch with the default branch as its ref, so the main-only environment admits it. A `pull_request` run would use the PR's own workflow file. The cleanup reads only the branch name from the event, and it skips a fork PR and a PR into another base. It installs the 1Password CLI, and exposes its credentials only to this action.
 - The GitHub environment `preview-provision` allows only `main`. It holds one secret, `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`, the token of a 1Password service account that reads only the Environment `<repo>-ci-preview`.
 - That Environment holds `NEON_PREVIEW_API_KEY`, scoped to the product's Preview project, and `VERCEL_PREVIEW_TOKEN`, scoped to the product's Vercel project. `run.sh` reads both with `op run` for the one process of the provisioner, which does not get the 1Password token.
 - A Vercel project token can affect Production. Trusted code and Preview-only requests enforce the boundary, not the token. Do not put either credential in application build variables.
@@ -65,11 +85,12 @@ From a reviewed product checkout, with this repository beside it:
 node ../.github/.github/actions/preview-provision/provision.mjs check pr:<number> --cli-auth
 node ../.github/.github/actions/preview-provision/provision.mjs check ci-run:<run id> --cli-auth
 node ../.github/.github/actions/preview-provision/provision.mjs check standing-preview --cli-auth
+node ../.github/.github/actions/preview-provision/provision.mjs check branch:<git branch> --cli-auth
 node ../.github/.github/actions/preview-provision/provision.mjs list --cli-auth
 node ../.github/.github/actions/preview-provision/provision.mjs test
 ```
 
-`check` and `export` print the same metadata and make no writes. Their output says `metadata-only`: they check ancestry, variable scopes and the endpoint marker, not sensitive URL values, rows or deployed connections. `apply` creates missing Preview infrastructure and requests a deployment; use it only in the trusted workflow.
+`check` and `export` make no writes. For a PR or the standing Preview, they print the same metadata, and their output says `metadata-only`: they check ancestry, variable scopes and the endpoint marker, not sensitive URL values, rows or deployed connections. `apply` creates missing Preview infrastructure and requests a deployment. With `branch:<git branch>`, `apply` deletes that branch's Preview resources. Use `apply` only in the trusted workflow.
 
 `test` compares the product's files with this commit, then runs the offline fixtures with the product's configuration.
 
@@ -80,6 +101,7 @@ Exit codes: 0 success, 1 a finding, 2 invalid usage or configuration, 3 an exter
 1. Prove the root's content without printing row values. An independent project and a branch name are not content proof. Record the comparison's coverage and negative control.
 2. Review the product's change, and pin this action to a commit on this repository's `main`.
 3. Create a Neon API key restricted to the Preview project and a Vercel token restricted to the product's project. Do not reuse a Production release token.
+   Besides its reads and writes, the cleanup needs the Neon key to delete a branch, and the Vercel token to delete a project variable and a deployment.
 4. Store both in the 1Password Environment `<repo>-ci-preview`, under the names `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`. Make a service account that reads only that Environment. Set its token as the secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` of the GitHub environment `preview-provision`, through stdin, never through arguments, files or logs.
 5. Keep `PREVIEW_LOGIN_ENABLED` absent until database, signing-key and integration-credential separation are proven.
 

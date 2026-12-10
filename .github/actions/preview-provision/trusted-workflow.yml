@@ -1,4 +1,4 @@
-# Trusted Preview provisioning: no PR checkout, dependency install or Production write.
+# Trusted Preview provisioning and cleanup: no PR checkout, dependency install or Production write.
 # The shared action refuses a copy of this file that differs from its own, apart from the action pin.
 name: Preview provision
 
@@ -6,10 +6,12 @@ on:
   workflow_run:
     workflows: [CI, Standing Preview]
     types: [completed]
+  pull_request_target:
+    types: [closed]
   workflow_dispatch:
     inputs:
       selector:
-        description: "pr:<number> or standing-preview"
+        description: "pr:<number>, standing-preview or branch:<name>"
         required: true
         default: standing-preview
 
@@ -17,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: preview-provision-${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('branch:{0}', github.event.workflow_run.head_branch) || 'standing-preview' }}
+  group: preview-provision-${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('branch:{0}', github.event.pull_request.head.ref) || format('skip:{0}', github.run_id)) || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('branch:{0}', github.event.workflow_run.head_branch) || 'standing-preview' }}
   cancel-in-progress: false
 
 jobs:
@@ -26,6 +28,9 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       ((github.event.workflow_run.path == '.github/workflows/standing-preview.yml' &&
@@ -50,11 +55,11 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-      - name: Provision and deploy Preview
+      - name: Provision or clean up Preview
         uses: digio-nz/.github/.github/actions/preview-provision@0000000000000000000000000000000000000000
         env:
           GITHUB_TOKEN: ${{ github.token }}
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
         with:
           mode: apply
-          selector: ${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('ci-run:{0}', github.event.workflow_run.id) || github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview' || 'no-selector' }}
+          selector: ${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref) || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('ci-run:{0}', github.event.workflow_run.id) || github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview' || 'no-selector' }}
