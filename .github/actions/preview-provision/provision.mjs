@@ -4,7 +4,7 @@
 // README.md owns the contract. Run with Node 24 and no installed dependencies.
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { dirname, join, matchesGlob, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -12,16 +12,13 @@ import { assertDatabaseUrl, MARKER } from "./guard.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STANDING = "standing-preview";
-const PREVIEW = new RegExp(`^(pr:[1-9][0-9]*|ci-run:[1-9][0-9]*|${STANDING})$`);
+const PREVIEW = new RegExp(`^(pr:[1-9][0-9]*|${STANDING})$`);
 const BRANCH = "branch:";
 const SELECTOR = new RegExp(`${PREVIEW.source}|^${BRANCH}\\S+$`);
 const CI_PATH = ".github/workflows/ci.yml";
 const PROVISIONER = "v1";
 const BUILD_STATES = ["QUEUED", "INITIALIZING", "BUILDING"];
 const BUILD_DEADLINE_MS = 20 * 60 * 1000;
-// GitHub lists at most 3,000 files of a PR, so a longer list cannot prove a skip.
-const FILE_PAGE = 100;
-const FILE_PAGES = 30;
 
 export const SOURCES = {
   config: "scripts/preview/provision.json",
@@ -56,8 +53,7 @@ export function parseConfig(config) {
   const check = (condition, label) =>
     requireThat(condition, `Invalid provisioning config: ${label}`, 2);
   const text = (value, pattern) => typeof value === "string" && pattern.test(value);
-  const optional = "skipPaths" in config ? ["skipPaths"] : [];
-  exactKeys(config, ["schema", "repo", "vercel", "neon", "variables", ...optional], "the root");
+  exactKeys(config, ["schema", "repo", "vercel", "neon", "variables"], "the root");
   exactKeys(config.vercel, ["project", "team", "name"], "vercel");
   exactKeys(config.neon, ["project", "root", "hostSuffix", "database", "role"], "neon");
   exactKeys(config.neon.root, ["branch", "endpoint"], "neon.root");
@@ -82,15 +78,6 @@ export function parseConfig(config) {
     keys.every((key) => text(key, /^DATABASE_URL(_[A-Z]+)*$/)),
     "variables must be database URL names",
   );
-  if (optional.length) {
-    const globs = config.skipPaths;
-    check(
-      Array.isArray(globs) &&
-        globs.length > 0 &&
-        globs.every((glob) => text(glob, /^[A-Za-z0-9._*/{},-]+$/) && !glob.startsWith("/")),
-      "skipPaths must be repository-relative globs",
-    );
-  }
   return config;
 }
 
@@ -141,58 +128,6 @@ async function requireCiProof(api, repo, sha, events) {
   );
 }
 
-async function changedFiles(api, repo, number) {
-  const files = [];
-  for (let page = 1; page <= FILE_PAGES; page += 1) {
-    const query = new URLSearchParams({ per_page: String(FILE_PAGE), page: String(page) });
-    const batch = await api("github", `/repos/${repo}/pulls/${number}/files?${query}`);
-    requireThat(Array.isArray(batch), "GitHub PR file inventory is missing");
-    for (const file of batch) {
-      files.push(file.filename);
-      if (file.previous_filename) files.push(file.previous_filename);
-    }
-    if (batch.length < FILE_PAGE) return files;
-  }
-  return null;
-}
-
-// An automatic wake-up skips a draft, and a PR that changes only the product's skipPaths.
-async function skipReason(api, config, pr, number) {
-  if (pr.draft === true) return "draft";
-  if (!config.skipPaths) return null;
-  const files = await changedFiles(api, config.repo, number);
-  const skippable =
-    files?.length > 0 &&
-    files.every((file) => config.skipPaths.some((glob) => matchesGlob(file, glob)));
-  return skippable ? "skip-paths" : null;
-}
-
-async function pullFromCiRun(api, repo, runId) {
-  const run = await api("github", `/repos/${repo}/actions/runs/${runId}`);
-  requireThat(
-    run.id === Number(runId) && isCiProof(run, repo, run.head_sha, ["pull_request"]),
-    `CI run ${runId} is not a successful same-repository pull_request run of ${CI_PATH}`,
-  );
-  let numbers = (run.pull_requests ?? [])
-    .filter((pr) => pr.base?.repo?.full_name === repo && pr.base.ref === "main")
-    .map((pr) => pr.number);
-  if (numbers.length === 0) {
-    const query = new URLSearchParams({
-      state: "open",
-      base: "main",
-      head: `${repo.split("/")[0]}:${run.head_branch}`,
-    });
-    const pulls = await api("github", `/repos/${repo}/pulls?${query}`);
-    requireThat(Array.isArray(pulls), "GitHub PR inventory is missing");
-    numbers = pulls.map((pr) => pr.number);
-  }
-  requireThat(
-    numbers.length === 1,
-    `CI run ${runId} maps to ${numbers.length} open PRs into main; dispatch pr:<number> instead`,
-  );
-  return { number: numbers[0], sha: run.head_sha };
-}
-
 /** Refuses main, the standing branch, a merge-queue branch and a ref alias before any request. */
 function assertEligibleRef(ref) {
   requireThat(
@@ -219,11 +154,8 @@ export async function selectPreview(api, config, selector) {
     await requireCiProof(api, repo, standing.object.sha, ["merge_group", "push"]);
     return { branch: selector, sha: standing.object.sha, repoId: repository.id };
   }
-  requireThat(PREVIEW.test(selector), `Expected pr:<number>, ci-run:<id> or ${STANDING}`);
-  const wake = selector.startsWith("ci-run:")
-    ? await pullFromCiRun(api, repo, selector.slice(7))
-    : { number: selector.slice(3) };
-  const pr = await api("github", `/repos/${repo}/pulls/${wake.number}`);
+  requireThat(PREVIEW.test(selector), `Expected pr:<number> or ${STANDING}`, 2);
+  const pr = await api("github", `/repos/${repo}/pulls/${selector.slice(3)}`);
   requireThat(
     pr.state === "open" && pr.base.ref === "main" && pr.base.repo.full_name === repo,
     "Preview requires an open PR into this repository's main",
@@ -235,12 +167,6 @@ export async function selectPreview(api, config, selector) {
   const { ref, sha } = pr.head;
   assertEligibleRef(ref);
   requireThat(/^[a-f0-9]{40}$/.test(sha), "Invalid Preview SHA");
-  requireThat(
-    !wake.sha || wake.sha === sha,
-    "The CI run proves an older PR head; the current head waits for its own CI",
-  );
-  const skipped = wake.sha ? await skipReason(api, config, pr, wake.number) : null;
-  if (skipped) return { branch: ref, sha, skipped };
   await requireCiProof(api, repo, sha, ["pull_request"]);
   return { branch: ref, sha, repoId: pr.head.repo.id };
 }
@@ -564,7 +490,6 @@ export async function provisionPreview(api, config, mode, selector) {
     return cleanupPreview(api, config, mode, selector.slice(BRANCH.length));
   }
   const selection = await selectPreview(api, config, selector);
-  if (selection.skipped) return selection;
   const before = await snapshot(api, config);
   requireThat(
     Number(before.project.link.repoId) === selection.repoId,
@@ -813,7 +738,7 @@ function runTests(root) {
   requireThat(result.status === 0, "Preview provisioning self-test failed");
 }
 
-const USAGE = `Usage: provision.mjs <apply|check|export> <pr:number|ci-run:id|${STANDING}|${BRANCH}name> [--root dir] [--cli-auth], list [--root dir] [--cli-auth], or test [--root dir]`;
+const USAGE = `Usage: provision.mjs <apply|check|export> <pr:number|${STANDING}|${BRANCH}name> [--root dir] [--cli-auth], list [--root dir] [--cli-auth], or test [--root dir]`;
 
 export function parseArgs(argv) {
   const options = { root: ".", cli: false, positional: [] };

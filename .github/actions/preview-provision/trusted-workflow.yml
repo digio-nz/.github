@@ -4,7 +4,7 @@ name: Preview provision
 
 on:
   workflow_run:
-    workflows: [CI, Standing Preview]
+    workflows: [Standing Preview]
     types: [completed]
   pull_request_target:
     types: [closed]
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: preview-provision-${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('branch:{0}', github.event.pull_request.head.ref) || format('skip:{0}', github.run_id)) || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('branch:{0}', github.event.workflow_run.head_branch) || 'standing-preview' }}
+  group: preview-provision-${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('pr:{0}', github.event.pull_request.number) || format('skip:{0}', github.run_id)) || 'standing-preview' }}
   cancel-in-progress: false
 
 jobs:
@@ -33,11 +33,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      ((github.event.workflow_run.path == '.github/workflows/standing-preview.yml' &&
+      github.event.workflow_run.path == '.github/workflows/standing-preview.yml' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main') ||
-      (github.event.workflow_run.path == '.github/workflows/ci.yml' &&
-      github.event.workflow_run.event == 'pull_request'))))
+      github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: preview-provision
@@ -62,4 +60,4 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
         with:
           mode: apply
-          selector: ${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref) || github.event.workflow_run.path == '.github/workflows/ci.yml' && format('ci-run:{0}', github.event.workflow_run.id) || github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview' || 'no-selector' }}
+          selector: ${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref) || github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview' || 'no-selector' }}
