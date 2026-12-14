@@ -2,7 +2,7 @@
 # session-export-sweep: the workbench's entrypoint of digio-skills' session-export sweep.
 #
 #   session-export-sweep.sh once [<claude config dir>]   run one sweep and append it to the log; exit with the sweep's code
-#   session-export-sweep.sh start <skills-dir>           start the workbench's 15-minute loop for this user, once
+#   session-export-sweep.sh start <skills-dir>           start the workbench's 60-minute loop for this user, once
 #
 # The sweep saves each Claude Code session the SessionEnd hook missed (a crash, a closed pane, a reboot) and keeps a
 # long-running session current. once sweeps one Claude Code logs directory, <claude config dir> else
@@ -22,7 +22,7 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/digio-workbench"
 PID_FILE="$STATE_DIR/session-export-sweep.pid"
 LOG_FILE="$STATE_DIR/session-export-sweep.log"
 LOCK_FILE="$STATE_DIR/session-export-sweep.start.lock"
-INTERVAL_SECONDS="${SESSION_EXPORT_SWEEP_INTERVAL_SECONDS:-900}"
+INTERVAL_SECONDS="${SESSION_EXPORT_SWEEP_INTERVAL_SECONDS:-3600}"
 PROC_ROOT="${SESSION_EXPORT_SWEEP_PROC_ROOT:-/proc}"
 
 fail() {
@@ -58,7 +58,8 @@ sweep_once() {
 }
 
 process_is_scheduler() {
-  local pid="$1" command_line
+  local pid="$1" command_line script_name
+  script_name="$(basename "$SCRIPT_PATH")"
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
   if [ -r "$PROC_ROOT/$pid/cmdline" ]; then
@@ -67,7 +68,7 @@ process_is_scheduler() {
     # No /proc on macOS: ps prints the same argument list, space-separated.
     command_line="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
   fi
-  [[ "$command_line" == *"$SCRIPT_PATH run "* ]]
+  [[ "$command_line" == *"/$script_name run "* || "$command_line" == "$script_name run "* ]]
 }
 
 run_loop() {
