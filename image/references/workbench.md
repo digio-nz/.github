@@ -117,7 +117,7 @@ The script first removes each link into the installed clone, so a skill that lef
 When the script fails, `post-start.sh` prints `FAIL: install-skills: preset factory failed`, and the start fails.
 
 The session export needs the `DIGIO_HISTORY_DATABASE_URL` secret or `~/devs/digio-history/.env.local`; `post-start.sh` prints a `WARN:` line when it has neither.
-The sweep loop runs `session-export-sweep.sh once` every 15 minutes.
+The sweep loop runs `session-export-sweep.sh once` every 60 minutes.
 It writes its log to `${XDG_STATE_HOME:-$HOME/.local/state}/digio-workbench/session-export-sweep.log`.
 
 `DIGIO_SKILLS_ROOT` selects an installed clone other than `~/.digio/skills`.

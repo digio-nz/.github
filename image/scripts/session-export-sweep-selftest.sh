@@ -22,9 +22,13 @@ fail() {
   exit 1
 }
 
-mkdir -p "$TEST_DIR/bin" "$TEST_DIR/home/.digio/skills/skills/session-export/scripts"
+mkdir -p "$TEST_DIR/bin" "$TEST_DIR/other-checkout" "$TEST_DIR/home/.digio/skills/skills/session-export/scripts"
 cp "$DIR/session-export-sweep.sh" "$TEST_DIR/session-export-sweep.sh"
-chmod +x "$TEST_DIR/session-export-sweep.sh"
+cp "$DIR/session-export-sweep.sh" "$TEST_DIR/other-checkout/session-export-sweep.sh"
+chmod +x "$TEST_DIR/session-export-sweep.sh" "$TEST_DIR/other-checkout/session-export-sweep.sh"
+# shellcheck disable=SC2016 # Match the literal default assignment in the script source.
+grep -Fq 'INTERVAL_SECONDS="${SESSION_EXPORT_SWEEP_INTERVAL_SECONDS:-3600}"' "$TEST_DIR/session-export-sweep.sh" \
+  || fail "the default sweep interval is not 3600 seconds"
 touch "$TEST_DIR/home/.digio/skills/skills/session-export/scripts/session-export.ts"
 # shellcheck disable=SC2016 # The node fixture expands these variables when it runs.
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$SWEEP_CALLS"\n' > "$TEST_DIR/bin/node"
@@ -57,6 +61,13 @@ second_output="$(bash "$TEST_DIR/session-export-sweep.sh" start "$HOME/.digio/sk
   || fail "the repeated start replaced the scheduler"
 [[ "$second_output" == *"session-export scheduler: already running"* ]] \
   || fail "the repeated start did not report the existing scheduler"
+
+other_output="$(bash "$TEST_DIR/other-checkout/session-export-sweep.sh" start "$HOME/.digio/skills")" \
+  || fail "the start from another checkout failed"
+[ "$(cat "$HOME/.local/state/digio-workbench/session-export-sweep.pid")" = "$SCHEDULER_PID" ] \
+  || fail "the start from another checkout replaced the scheduler"
+[[ "$other_output" == *"session-export scheduler: already running"* ]] \
+  || fail "the start from another checkout did not report the existing scheduler"
 
 kill "$SCHEDULER_PID"
 for _ in 1 2 3 4 5; do
