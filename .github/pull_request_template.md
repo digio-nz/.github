@@ -48,4 +48,5 @@ Closes #
 <!-- Target: about 2 lines. Only when they apply; delete the rest.
      - Touches schema, auth or secrets: say what any migration does and when it runs.
      - Deferred something: say what, and why deferring is safe.
+     - Deletes a feature flag: say whether the feature goes live or is dropped. The title says the same.
      - Reaches live only after a manual step (a pin bump, an image rebuild, a clone pull, a deploy): name the step and who runs it. -->
