@@ -33,7 +33,6 @@ const SHA = "a".repeat(40);
 const OTHER_SHA = "b".repeat(40);
 const PR = "pr:7";
 const FEATURE = "feature/example";
-const CI_RUN = "ci-run:555";
 
 const threeVariables = {
   schema: 1,
@@ -472,117 +471,21 @@ for (const config of CONFIGS) {
       });
     }
 
-    it("deploys the PR that a successful CI run names", async () => {
+    it("deploys a draft PR on a manual dispatch", async () => {
       const f = fixture(config);
-      const result = await provisionPreview(f.api, config, "apply", CI_RUN);
-      assert.equal(result.sha, SHA);
-      assert.equal(result.branch, FEATURE);
-      assert.ok(!f.calls.some((call) => call.path.includes("/pulls?")));
+      f.state.pr.draft = true;
+      const result = await provisionPreview(f.api, config, "apply", PR);
+      assert.equal(result.deploymentId, "dpl_TEST");
     });
 
-    it("resolves a CI run with no listed PR through the open PRs of its branch", async () => {
+    it("refuses a ci-run selector as invalid input before any API request", async () => {
       const f = fixture(config);
-      f.state.ciRun.pull_requests = [];
-      await provisionPreview(f.api, config, "apply", CI_RUN);
-      const lookup = f.calls.find((call) => call.path.includes("/pulls?"));
-      assert.equal(
-        new URLSearchParams(lookup.path.split("?")[1]).get("head"),
-        `${config.repo.split("/")[0]}:${FEATURE}`,
+      await assert.rejects(
+        provisionPreview(f.api, config, "apply", "ci-run:555"),
+        (error) => error.exitCode === 2,
       );
+      assert.deepEqual(f.calls, []);
     });
-
-    describe("automatic skips", () => {
-      const skipping = { ...config, skipPaths: ["docs/**", "*.md"] };
-      const ciProofRead = (f) => f.calls.some((call) => call.path.includes("/actions/runs?"));
-
-      it("skips a draft PR that a CI run names, with no CI proof read and no write", async () => {
-        const f = fixture(config);
-        f.state.pr.draft = true;
-        const result = await provisionPreview(f.api, config, "apply", CI_RUN);
-        assert.deepEqual(result, { branch: FEATURE, sha: SHA, skipped: "draft" });
-        assert.ok(!ciProofRead(f));
-        assert.deepEqual(f.writes(), []);
-      });
-
-      it("deploys a draft PR on a manual dispatch", async () => {
-        const f = fixture(config);
-        f.state.pr.draft = true;
-        const result = await provisionPreview(f.api, config, "apply", PR);
-        assert.equal(result.deploymentId, "dpl_TEST");
-      });
-
-      it("skips a PR that changes only skipPaths", async () => {
-        const f = fixture(skipping);
-        f.state.files = [{ filename: "docs/a/b.md" }, { filename: "README.md" }];
-        const result = await provisionPreview(f.api, skipping, "apply", CI_RUN);
-        assert.equal(result.skipped, "skip-paths");
-        assert.deepEqual(f.writes(), []);
-      });
-
-      it("reads every page of the file list", async () => {
-        const f = fixture(skipping);
-        f.state.files = Array.from({ length: 250 }, (_, i) => ({ filename: `docs/${i}.md` }));
-        f.state.files.push({ filename: "src/app.ts" });
-        const result = await provisionPreview(f.api, skipping, "apply", CI_RUN);
-        assert.equal(result.deploymentId, "dpl_TEST");
-      });
-
-      const deploys = {
-        "a file outside skipPaths": [{ filename: "docs/a.md" }, { filename: "src/app.ts" }],
-        "a nested markdown file outside the root": [{ filename: "src/help/a.md" }],
-        "a rename out of skipPaths": [{ filename: "docs/a.ts", previous_filename: "src/a.ts" }],
-        "an empty file list": [],
-        "a file list at GitHub's cap": Array.from({ length: 3000 }, (_, i) => ({
-          filename: `docs/${i}.md`,
-        })),
-      };
-      for (const [kind, files] of Object.entries(deploys)) {
-        it(`deploys a PR with ${kind}`, async () => {
-          const f = fixture(skipping);
-          f.state.files = files;
-          const result = await provisionPreview(f.api, skipping, "apply", CI_RUN);
-          assert.equal(result.deploymentId, "dpl_TEST");
-        });
-      }
-
-      it("deploys a docs-only PR when the product names no skipPaths", async () => {
-        const plain = structuredClone(config);
-        delete plain.skipPaths;
-        const f = fixture(plain);
-        f.state.files = [{ filename: "docs/a.md" }];
-        const result = await provisionPreview(f.api, plain, "apply", CI_RUN);
-        assert.equal(result.deploymentId, "dpl_TEST");
-        assert.ok(!f.calls.some((call) => call.path.includes("/files?")));
-      });
-    });
-
-    const wakeRefusals = {
-      "failed CI run": (s) => (s.ciRun.conclusion = "failure"),
-      "cancelled CI run": (s) => (s.ciRun.conclusion = "cancelled"),
-      "CI run at another path": (s) => (s.ciRun.path = ".github/workflows/ci-copy.yml"),
-      "CI run from a fork": (s) => (s.ciRun.head_repository = { full_name: "outside/x" }),
-      "CI run for a push": (s) => (s.ciRun.event = "push"),
-      "CI run for an older head": (s) => {
-        s.ciRun.head_sha = OTHER_SHA;
-        s.runs.push({ ...s.ciRun });
-      },
-      "CI run with no PR and no open PR": (s) => {
-        s.ciRun.pull_requests = [];
-        s.openPulls = [];
-      },
-      "CI run with no PR and two open PRs": (s) => {
-        s.ciRun.pull_requests = [];
-        s.openPulls = [{ number: 7 }, { number: 8 }];
-      },
-    };
-    for (const [kind, arrange] of Object.entries(wakeRefusals)) {
-      it(`refuses a wake-up from a ${kind} before any write`, async () => {
-        const f = fixture(config);
-        arrange(f.state);
-        await assert.rejects(provisionPreview(f.api, config, "apply", CI_RUN), finding);
-        assert.deepEqual(f.writes(), []);
-      });
-    }
 
     const existing = (uid, readyState, detail = {}) => ({
       uid,
@@ -1025,10 +928,7 @@ describe("configuration", () => {
     "no direct variable": (c) => (c.variables.direct = []),
     "suffix outside Neon": (c) => (c.neon.hostSuffix = ".example.com"),
     "missing root endpoint": (c) => Reflect.deleteProperty(c.neon.root, "endpoint"),
-    "empty skipPaths": (c) => (c.skipPaths = []),
-    "absolute skipPath": (c) => (c.skipPaths = ["/docs/**"]),
-    "negated skipPath": (c) => (c.skipPaths = ["!src/**"]),
-    "non-string skipPath": (c) => (c.skipPaths = [7]),
+    "retired skipPaths": (c) => (c.skipPaths = ["docs/**"]),
   };
   for (const [kind, arrange] of Object.entries(breaks)) {
     it(`refuses ${kind} as invalid input`, () => {
@@ -1225,10 +1125,13 @@ describe("trusted workflow text", () => {
       text
         .match(/^ {2}group: (.+)$/m)[1]
         .includes(
-          "github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('branch:{0}', github.event.pull_request.head.ref) || format('skip:{0}', github.run_id))",
+          "github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('pr:{0}', github.event.pull_request.number) || format('skip:{0}', github.run_id))",
         ),
     );
-    assert.ok(text.includes("format('branch:{0}', github.event.workflow_run.head_branch)"));
+    const group = text.match(/^ {2}group: (.+)$/m)[1];
+    assert.ok(group.includes("github.event_name == 'workflow_dispatch' && inputs.selector"));
+    assert.ok(!group.includes("workflow_run.head_branch"));
+    assert.ok(group.endsWith("|| 'standing-preview' }}"));
   });
 
   it("pins every action to a full commit", () => {
@@ -1248,21 +1151,21 @@ describe("trusted workflow text", () => {
     );
   });
 
-  it("wakes only on successful same-repository CI or mirror runs, by workflow path", () => {
-    assert.match(text, /workflows: \[CI, Standing Preview\]\n {4}types: \[completed\]\n/);
+  it("wakes on workflow_run only for successful same-repository Standing Preview pushes to main", () => {
+    assert.match(text, /workflows: \[Standing Preview\]\n {4}types: \[completed\]\n/);
+    assert.ok(!text.includes(".github/workflows/ci.yml"));
+    assert.ok(!text.includes("ci-run:"));
     for (const condition of [
       "github.event.workflow_run.conclusion == 'success'",
       "github.event.workflow_run.head_repository.full_name == github.repository",
       "github.event.workflow_run.path == '.github/workflows/standing-preview.yml' &&\n      github.event.workflow_run.event == 'push' &&\n      github.event.workflow_run.head_branch == 'main'",
-      "github.event.workflow_run.path == '.github/workflows/ci.yml' &&\n      github.event.workflow_run.event == 'pull_request'",
     ]) {
       assert.ok(text.includes(condition), condition);
     }
   });
 
-  it("passes a CI wake-up as its run ID and never defaults it to the standing Preview", () => {
+  it("maps workflow_run only to standing-preview and never defaults an unknown run to standing-preview", () => {
     const selector = text.match(/^ {10}selector: (.+)$/m)[1];
-    assert.ok(selector.includes("format('ci-run:{0}', github.event.workflow_run.id)"));
     assert.ok(
       selector.includes(
         "github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview'",
@@ -1272,6 +1175,10 @@ describe("trusted workflow text", () => {
     assert.match(text, /^ {10}mode: apply$/m);
     assert.throws(
       () => parseArgs(["apply", "no-selector"]),
+      (error) => error.exitCode === 2,
+    );
+    assert.throws(
+      () => parseArgs(["apply", "ci-run:555"]),
       (error) => error.exitCode === 2,
     );
   });

@@ -8,11 +8,11 @@ The action creates or reuses `preview/<git branch>` under a product's synthetic 
 
 | File | Contents |
 | --- | --- |
-| `scripts/preview/provision.json` | Product identifiers: repository, Vercel project, Neon project, root branch and endpoint, host class, database, role and variable names. An optional `skipPaths` lists globs of files that do not change the deployed app. |
+| `scripts/preview/provision.json` | Product identifiers: repository, Vercel project, Neon project, root branch and endpoint, host class, database, role and variable names. |
 | `scripts/preview/database-guard.mjs` | A byte-identical copy of `guard.mjs`. The Vercel build runs it before migration. |
 | `.github/workflows/preview-provision.yml` | A copy of `trusted-workflow.yml`. Only the action pin can differ. The same workflow provisions and cleans up. |
 | `scripts/secrets/environments.json` | The id of the 1Password Environment `<repo>-ci-preview`, under `environments`. The repository name is the `<repo>`. |
-| `.github/workflows/ci.yml` | The workflow named `CI`. Its successful runs prove a commit. It runs on the `ready_for_review` event, so that a PR gets its Preview when it leaves draft. |
+| `.github/workflows/ci.yml` | The workflow named `CI`. Its successful runs prove a commit. |
 | `.github/workflows/standing-preview.yml` | The workflow named `Standing Preview`, for a product with a standing Preview. |
 | `vercel.json` | `git.deploymentEnabled` has `"**": false`, `main` as `true` or `false`, and no other enabled branch. |
 
@@ -22,19 +22,16 @@ The provisioner compares these files with its own commit before any API request,
 
 ## When a Preview deploys
 
-Successful CI wakes the workflow. A failed, cancelled or fork CI run deploys nothing.
+PR Previews build only on manual request (`pr:<number>`), never automatically on a PR `CI` run. Standing Preview builds when `Standing Preview` completes after a push to `main`. A failed, cancelled or fork CI run deploys nothing.
 
 | Wake-up | Selector | CI proof that the provisioner requires |
 | --- | --- | --- |
-| A `CI` run completes after a `pull_request` event | `ci-run:<run id>` | A `pull_request` run for the current PR head |
 | A `Standing Preview` run completes after a push to `main` | `standing-preview` | A `merge_group` or `push` run for the current `main` |
-| A manual dispatch | `pr:<number>` or `standing-preview` | The same proof as the automatic wake-up |
+| A manual dispatch | `pr:<number>` or `standing-preview` | A `pull_request` run for the current PR head, or the standing proof |
 
-A `ci-run` wake-up deploys nothing for a draft PR, or for a PR that changes only files that match `skipPaths`. The provisioner reads the PR's file list, with the old path of each renamed file. An empty list or a list of 3,000 files, the GitHub limit, deploys. The result has `skipped: "draft"` or `skipped: "skip-paths"` and the run makes no write. A manual `pr:<number>` dispatch deploys in both cases.
+A manual `pr:<number>` dispatch deploys the PR's current head commit (including for a draft PR) once CI passes, creating or reusing `preview/<git branch>`. A later push does not rebuild automatically; dispatch `pr:<number>` again to build the new head.
 
 The workflow name only starts the workflow. The provisioner reads the runs for the exact SHA through the GitHub API before any write. A qualifying run has the path `.github/workflows/ci.yml`, the conclusion `success`, the selected event, and this repository as its head repository. If no run qualifies, the provisioner stops with a finding.
-
-For a `ci-run` wake-up, the provisioner reads the PR from the run. If the run lists no PR, the provisioner looks for open PRs into `main` from the run's branch. If it finds no PR or more than one, it stops with a finding. If the run proves an older head than the current PR head, it stops, and the newer head waits for its own CI.
 
 A pull_request CI run uses the PR's own workflow file. Proof from a same-repository PR therefore depends on the trust in people who can push branches.
 
@@ -63,7 +60,7 @@ If a resource stays, the run exits 1 and names each one with the error of its de
 
 `check branch:<git branch>` makes no write. It exits 1 and names each resource that remains.
 
-A run that the job skips, such as the close of a fork PR, gets a concurrency group of its own. The cleanup shares the provisioner's concurrency group for the branch, so it never runs beside a provisioning run of the same branch. GitHub keeps only one pending run in a group. A later pending run for the branch can therefore cancel a pending cleanup. That later run refuses the closed PR and fails, so a person sees it. Rerun the cancelled cleanup.
+A run that the job skips, such as the close of a fork PR, gets a concurrency group of its own. Automatic close cleanup and manual `pr:<number>` provisioning share the per-PR concurrency group `preview-provision-pr:<number>`, so closing a PR during provisioning queues cleanup after provisioning finishes. GitHub keeps only one pending run in a group. A later pending run for the same PR can therefore cancel a pending cleanup. That later run refuses the closed PR and fails, so a person sees it. Rerun the cancelled cleanup, or dispatch `branch:<git branch>`.
 
 ## Security boundaries
 
@@ -83,7 +80,6 @@ From a reviewed product checkout, with this repository beside it:
 
 ```sh
 node ../.github/.github/actions/preview-provision/provision.mjs check pr:<number> --cli-auth
-node ../.github/.github/actions/preview-provision/provision.mjs check ci-run:<run id> --cli-auth
 node ../.github/.github/actions/preview-provision/provision.mjs check standing-preview --cli-auth
 node ../.github/.github/actions/preview-provision/provision.mjs check branch:<git branch> --cli-auth
 node ../.github/.github/actions/preview-provision/provision.mjs list --cli-auth
@@ -131,3 +127,5 @@ Existing deployments keep their captured environments. Preserving them does not 
 If provisioning fails, keep Preview login disabled and repair the Preview-only configuration. Do not reset the root, delete branches, reconnect the coupled integration, restore old Preview credentials or dispatch a Production release.
 
 A lost branch-create response triggers a fresh inventory read, not a reset. Retries reuse a valid database branch. They reuse a live deployment of the same head, and request a new deployment after an error.
+
+If a later push edits a migration that already ran on `preview/<git branch>`, do not reset the seeded `preview` root or `preview/standing-preview`. Recover with the existing cleanup flow: close the PR and wait until the automatic cleanup run of **Preview provision** finishes green so `preview/<git branch>`, its branch-scoped variables and its Preview deployments are gone. Do not reopen the PR before cleanup completes, or cleanup refuses the open PR. Then reopen the PR and dispatch `pr:<number>` again (or push the commits to a new PR branch and close the old PR so cleanup deletes the old branch).
