@@ -871,7 +871,7 @@ out="$(PATH="$tmp/dbin:$PATH" bash "$CLI" check 2>&1)"; code=$?
 
 # --- the start scripts ---------------------------------------------------------------------------------------------------
 
-for t in nix-setup-selftest.sh machine-id-selftest.sh codex-plugins-selftest.sh agy-plugins-selftest.sh tailnet-start-selftest.sh codespace-secrets-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
+for t in nix-setup-selftest.sh machine-id-selftest.sh claude-plugins-selftest.sh codex-plugins-selftest.sh agy-plugins-selftest.sh tailnet-start-selftest.sh codespace-secrets-selftest.sh session-export-sweep-selftest.sh humanlayer-daemon-selftest.sh git-hooks-selftest.sh workbench-start-selftest.sh; do
   out="$(bash "$DIR/$t" 2>&1)" && pass "$t" || fail "$t: $out"
 done
 
