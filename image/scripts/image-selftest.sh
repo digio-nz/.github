@@ -133,7 +133,8 @@ for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
   done
 done
 
-# The plugin step that post-start.sh runs, with the Codex and the pins of the image, in a home with no plugin.
+# The plugin steps that post-start.sh runs, with the agents and the pins of the image, in a home with no plugin.
+bash "$DIR/claude-plugins.sh" || fail "Claude Code in the image does not install the plugins at the pins of its managed settings"
 bash "$DIR/codex-plugins.sh" || fail "Codex in the image does not get the plugins that Claude Code has"
 bash "$DIR/agy-plugins.sh" || fail "Antigravity in the image does not get the plugins that Claude Code has"
 

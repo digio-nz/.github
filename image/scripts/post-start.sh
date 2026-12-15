@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs at every container start: join the tailnet, set up nix, check the git hooks, and refresh Michelin, skills and briefs.
+# Runs at every container start: join the tailnet, set up nix, check the git hooks, refresh Michelin, skills and briefs,
+# and bring the plugins of each agent to their pins.
 # A failed hooks check or required Michelin step is reported on stderr, and the script exits 1 after running every step.
 # A tailnet failure is reported but does not fail the start.
 set -uo pipefail
@@ -186,6 +187,7 @@ if [ "$briefs_ready" -eq 1 ]; then
   bash "$MICHELIN_DIR/scripts/install-briefs.sh" apply --quiet || failed=1
 fi
 
+bash "$SCRIPT_DIR/claude-plugins.sh" || failed=1
 bash "$SCRIPT_DIR/codex-plugins.sh" || failed=1
 if command -v agy >/dev/null; then
   bash "$SCRIPT_DIR/agy-plugins.sh" || failed=1

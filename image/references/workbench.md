@@ -134,6 +134,17 @@ The file turns on three plugins, each at a pinned commit, and a person cannot tu
 The EGM agents set no model, so each one runs on the model of the session that starts it.
 At each start, `post-start.sh` runs `egm-design.sh apply` of digio-skills. It adds a hook to `~/.claude/settings.json` that gives an EGM agent Opus in place of Fable.
 
+Claude Code installs a plugin of that file at the first session of a home, and it keeps that copy when the pin moves.
+Its CLI cannot install a plugin of the managed scope.
+At each start, `post-start.sh` runs `scripts/claude-plugins.sh`, which compares the commit of each copy in `~/.claude/plugins/installed_plugins.json` with its pin.
+When each copy is at its pin, the script needs no network.
+When a copy is missing or at another commit, the script starts Claude Code with `claude -p /reload-plugins`, a command that makes no model call.
+This start moves each marketplace to its pin and installs a missing plugin; a home with no plugin needs two starts.
+The script then runs `claude plugin update` for each copy at another commit.
+The start fails and names each plugin that is not installed or not at its pin.
+`claude plugin update` compares versions only, so a pin that moves to a commit with the same version also fails the start.
+The image self-test runs the script in a home with no plugin.
+
 Codex has no setting that installs a plugin.
 At each start, `post-start.sh` runs `scripts/codex-plugins.sh`, which installs each plugin of that file for Codex in the home, at its pin.
 The script then reads what a new Codex session gives the model, and the start fails when a plugin has no skill in it.
