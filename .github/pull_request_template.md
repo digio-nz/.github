@@ -7,22 +7,20 @@
 
 ## Why
 
-<!-- Target: one or two lines. Why this change exists. Link the issue when there is one. -->
+<!-- Target: one or two lines. Why this change exists. -->
 
 ## Decisions
 
 <!-- Target: about 4 lines. Decisions this change makes, or "None". -->
 
-## Closes
+## Refs
 
-<!-- Target: about 1 line. The issue this PR delivers, with a closing keyword so it closes on merge.
-     For an issue branch, replace the placeholder with Closes #n from its issue-n segment.
-     The one exception: a PR whose merge does not complete the work of its issue writes Refs #n in place of Closes #n.
-     No PR closes a Plan. A PR of a chunk of a Plan that has no Phase issue writes Refs to the Plan.
-     Preserve that closing line when refreshing the PR body, including a pipeline rerun.
-     For a p<n>, bug, task or chore branch with no issue, replace the placeholder with None. -->
+<!-- Target: about 1 line. The Linear issue of this PR, as in Refs DIG-123.
+     Write None when no Linear issue covers the work.
+     A person marks the Linear issue Done after checking the result.
+     Keep this line when you refresh the PR body, also in a pipeline rerun. -->
 
-Closes #
+None
 
 ## Evidence
 
@@ -39,8 +37,8 @@ Closes #
 
 <!-- Target: about 3 lines. Defects that you saw and left, because the fix takes the work away from the task.
      Fix the others in this PR. One line each:
-     - <repo>:<path>:<line> — <defect> — #<n>
-     Write "no issue" in place of #<n> when no issue tracks it. Another repo's finding names that repo.
+     - <repo>:<path>:<line> | <defect> | DIG-<n>
+     Write "no issue" in place of DIG-<n> when no Linear issue tracks it. Another repo's finding names that repo.
      Delete this section when empty. -->
 
 ## Declarations

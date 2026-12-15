@@ -269,8 +269,8 @@ run 0 "pr-title: feat(api): add x" -- pr-title "feat(api): add x"
 run 0 "pr-title: feat!: drop x" -- pr-title "feat!: drop x"
 run 1 "pr-title: no type prefix" -- pr-title "Stop minting labels"
 run 1 "pr-title: no description" -- pr-title "fix:"
-run 1 "pr-title: a Phase ref before the type" -- pr-title "P2.3 feat: add x"
-run 1 "pr-title: a Plan ref before the type" -- pr-title "P56 docs: record the release decision"
+run 1 "pr-title: a Linear issue key before the type" -- pr-title "DIG-123 feat: add x"
+run 1 "pr-title: a numbered prefix before the type" -- pr-title "P56 docs: record the release decision"
 run 1 "pr-title: an issue ref before the type" -- pr-title "#1602 fix(board): stop minting labels"
 
 # ── no-hand-version ──────────────────────────────────────────────────
@@ -472,7 +472,7 @@ install_case 3 "actionlint-install: a release that cannot download fails" v0.0.1
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" <<'STUB'
 #!/bin/sh
-echo '{"number":41,"title":"feat: x","body":"Closes #1","base":{"sha":"b"},"head":{"sha":"h"}}'
+echo '{"number":41,"title":"feat: x","body":"Refs DIG-1","base":{"sha":"b"},"head":{"sha":"h"}}'
 STUB
 chmod +x "$work/bin/gh"
 cat > "$work/merge-group.json" <<'JSON'

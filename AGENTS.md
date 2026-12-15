@@ -1,6 +1,6 @@
 # .github: agent brief
 
-This public repo holds the org issue forms, the PR template, the shared workflows and actions, the git hooks, the workbench image and the test bench.
+This public repo holds the org PR template, the shared workflows and actions, the git hooks, the workbench image and the test bench.
 
 ## Stack
 
