@@ -87,6 +87,12 @@ RUN test -r /opt/digio/michelin-hooks/pre-push/secret-guard.sh \
  && find /opt/digio/michelin-hooks -type f \( -name '*.sh' -o -path '*/shims/*' \) -exec chmod a+x {} + \
  && git config --system core.hooksPath /opt/digio/michelin-hooks/shims
 
+# The guard of the worktree records that the workbench shares with its host. /usr/local/sbin is before /usr/local/bin, the
+# folder of the real git, on each PATH. gc prunes with the git of its own exec path, so the setting stops that one.
+COPY scripts/git-worktree-guard.sh /usr/local/sbin/git
+RUN chmod 0755 /usr/local/sbin/git \
+ && git config --system gc.worktreePruneExpire never
+
 # The settings that the image owns for each harness. A person cannot turn them off.
 # Claude Code reads /etc/claude-code/managed-settings.json before a person's own settings: the plugins at pinned commits,
 # which digio-machines also reads for each machine, and the lint hook.
