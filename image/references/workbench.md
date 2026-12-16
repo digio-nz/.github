@@ -106,6 +106,13 @@ So a change to the start-up scripts, to the briefs in digio-michelin or to digio
 The image holds this repository's `hooks/` at `/opt/digio/michelin-hooks`, and its system gitconfig sets `core.hooksPath` to their shims, so each `git push` runs secret-guard.
 `git-hooks.sh` fails the create or the start when no pre-push hook is in effect, and its message names the path.
 
+On msi, the repos hold worktrees of the host too, and the workbench cannot see their folders.
+`/usr/local/sbin/git` is `scripts/git-worktree-guard.sh`, which is before the real git on each PATH.
+It makes `git worktree prune` delete only the dead records below the home and `/workspaces`, and name each record that it keeps.
+T3 Code runs that command when it recreates a workspace, so the guard does not refuse it.
+Every other command goes to the real git, `/usr/local/bin/git`.
+The system gitconfig sets `gc.worktreePruneExpire` to `never`, because `git gc` prunes without the guard.
+
 At each start, `post-start.sh` calls `lib/install-skills.sh apply factory` of digio-skills.
 The script links the skills of the preset `factory` into `~/.claude/skills` and `~/.codex/skills` with `skills-manager-cli`, and installs the skill packages.
 The links point into `~/.digio/skills`, the installed clone of digio-skills, which each start pulls.
