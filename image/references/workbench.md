@@ -112,6 +112,7 @@ It makes `git worktree prune` delete only the dead records below the home and `/
 T3 Code runs that command when it recreates a workspace, so the guard does not refuse it.
 Every other command goes to the real git, `/usr/local/bin/git`.
 The system gitconfig sets `gc.worktreePruneExpire` to `never`, because `git gc` prunes without the guard.
+digio-machines builds the same script for msi, so a prune there keeps the records of the workbench.
 
 At each start, `post-start.sh` calls `lib/install-skills.sh apply factory` of digio-skills.
 The script links the skills of the preset `factory` into `~/.claude/skills` and `~/.codex/skills` with `skills-manager-cli`, and installs the skill packages.

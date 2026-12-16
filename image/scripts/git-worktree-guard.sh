@@ -1,12 +1,14 @@
 #!/bin/sh
-# The git of the workbench: /usr/local/sbin/git, which is before the real git on each PATH of the image.
-# A repository in /workspaces/devs can also hold worktrees of the host, whose folders the workbench cannot see. The real
-# `git worktree prune` deletes the records of those, and their threads lose their repository. T3 Code prunes when it
-# recreates a workspace, so a refusal would break it. This deletes only the dead records below the home and /workspaces,
-# and names each record that it keeps. Every other command goes to the real git.
+# The git of a place that shares its repositories: the workbench and its host. Each has worktrees whose folders the other
+# cannot see. The real `git worktree prune` deletes the records of those, and their threads lose their repository.
+# T3 Code prunes when it recreates a workspace, so a refusal would break it. This deletes only the dead records below the
+# home and the shared folder, and names each record that it keeps. Every other command goes to the real git.
+# The image has it at /usr/local/sbin/git, which is before the real git on each PATH. features/workbench.nix of
+# digio-nz/digio-machines builds it for the host, with its own values in the two lines below.
 # Exit 1: an option of prune that this does not know, or a record that it could not delete.
 set -u
 real=/usr/local/bin/git
+shared=/workspaces
 
 # The options before the command, which is the first word that is not an option or the value of one.
 globals=0 value=0 command='' verb=''
@@ -38,7 +40,7 @@ for arg; do
   esac
 done
 if [ -n "$unknown" ]; then
-  echo "git worktree prune: the workbench takes only --dry-run and --verbose, not '$unknown'" >&2
+  echo "git worktree prune: this git takes only --dry-run and --verbose, not '$unknown'" >&2
   exit 1
 fi
 
@@ -51,7 +53,7 @@ while IFS= read -r line; do
     *) continue ;;
   esac
   case "$path" in
-    "${HOME:?}"/* | /workspaces/*)
+    "${HOME:?}"/* | "$shared"/*)
       if [ -n "$dry" ]; then echo "git worktree prune: would delete the record of $path" >&2; continue; fi
       # Another prune can delete the record first, so a failure counts only while git lists the path.
       error="$("$real" "$@" worktree remove --force "$path" 2>&1 </dev/null)" && continue
@@ -60,7 +62,7 @@ while IFS= read -r line; do
       status=1
       ;;
     *)
-      echo "git worktree prune: kept the record of $path. Its folder is not visible in the workbench and can be in use on the host. If you made it here, run: git worktree remove '$path'" >&2
+      echo "git worktree prune: kept the record of $path. Its folder is not visible here, and the workbench or its host can use it. If you made it here, run: git worktree remove '$path'" >&2
       ;;
   esac
 done <<EOF

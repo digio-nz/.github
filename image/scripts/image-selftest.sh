@@ -84,7 +84,10 @@ probe="$(mktemp -d)"
 rm -rf "$probe"
 echo "hooks: system hooksPath guards pushes (clean passes, credential BLOCKED)"
 
-bash "$DIR/git-worktree-guard-selftest.sh" --image || fail "a git worktree prune or gc in the image can delete the record of a worktree of the host"
+bash "$DIR/git-worktree-guard-selftest.sh" /usr/local/sbin/git /usr/local/bin/git \
+  || fail "a git worktree prune in the image can delete the record of a worktree of the host"
+[ "$(git config --system --get gc.worktreePruneExpire)" = never ] \
+  || fail "the system gitconfig does not set gc.worktreePruneExpire to never, so git gc can delete the record of a worktree of the host"
 
 node_major="$(awk -F'\t' '$1 == "node" { print $2 }' "$DIR/../references/versions.tsv")"
 [ "$(node --version | sed -E 's/^v([0-9]+)\..*$/\1/')" = "$node_major" ] \

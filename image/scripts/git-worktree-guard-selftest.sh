@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # git-worktree-guard.sh: a prune deletes the dead records of this home and keeps those of another machine, and every
 # other command reaches the real git unchanged. Each case runs real git on a repository in a temp folder.
-#   git-worktree-guard-selftest.sh            the script of this checkout, with the git of this machine
-#   git-worktree-guard-selftest.sh --image    the git of the image, as a container finds it on PATH
+#   git-worktree-guard-selftest.sh                  the script of this checkout, with the git of this machine
+#   git-worktree-guard-selftest.sh <guard> <real>   an installed guard, which must be the git on PATH, and its real git
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TEST_DIR="$(cd "$(mktemp -d)" && pwd -P)"
@@ -16,9 +16,9 @@ fail() {
   exit 1
 }
 
-if [ "${1:-}" = --image ]; then
-  [ "$(command -v git)" = /usr/local/sbin/git ] || fail "git is $(command -v git) on PATH, not the guard /usr/local/sbin/git"
-  real=/usr/local/bin/git
+if [ $# = 2 ]; then
+  [ "$(command -v git)" = "$1" ] || fail "git is $(command -v git) on PATH, not the guard $1"
+  real="$2"
 else
   real="$(command -v git)"
   mkdir "$TEST_DIR/bin"
@@ -87,12 +87,10 @@ rc=0; git -C "$repo" show-ref --verify --quiet refs/heads/absent || rc=$?
 rc=0; git >/dev/null 2>&1 || rc=$?
 [ "$rc" = 1 ] || fail "git with no command gave the exit code $rc, not 1"
 
-# `git gc` prunes an old record with the git of its exec path, so only the setting of the image stops it.
-setting=(-c gc.worktreePruneExpire=never)
-[ "${1:-}" != --image ] || setting=()
+# `git gc` prunes an old record with the git of its exec path, so only the setting stops it.
 new_repo
 find "$repo/.git/worktrees" -exec touch -d '1 year ago' {} + 2>/dev/null || find "$repo/.git/worktrees" -exec touch -t 202001010000 {} +
-git "${setting[@]}" -C "$repo" gc -q
+git -c gc.worktreePruneExpire=never -C "$repo" gc -q
 has "$host" || fail "git gc deleted the record of the host"
 
 echo "git-worktree-guard-selftest: ok"
