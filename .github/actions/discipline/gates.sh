@@ -39,8 +39,8 @@
 #   pr-title <title>
 #     The PR title matches the conventional-commit shape the fleet's merged
 #     history uses (`type(scope): description` or `type: description`,
-#     lowercase type, non-empty description). A `P<n>` or `#<n>` prefix is
-#     refused. SHAPE only, never an enumerated type vocabulary a legitimate
+#     lowercase type, non-empty description). An issue prefix, such as
+#     `DIG-123` or `#<n>`, is refused. SHAPE only, never an enumerated type vocabulary a legitimate
 #     new type (`revert`, `style`, ...) could fall outside of.
 #
 #   no-hand-version <base> <head>
@@ -200,7 +200,7 @@ EOF
       echo "pr-title: \"$TITLE\" matches the conventional-commit shape. OK."
       exit 0
     fi
-    echo "::error::pr-title: \"$TITLE\" does not match \`type(scope): description\` or \`type: description\` (lowercase type, optional !, space after the colon). A P<n> or #<n> prefix is not allowed." >&2
+    echo "::error::pr-title: \"$TITLE\" does not match \`type(scope): description\` or \`type: description\` (lowercase type, optional !, space after the colon). An issue prefix, such as DIG-123 or #<n>, is not allowed." >&2
     exit 1
     ;;
 

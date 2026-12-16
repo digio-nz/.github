@@ -1,5 +1,5 @@
 name: Bug
-description: Shipped behaviour that is wrong, reported by a person, an agent, or automated collection.
+description: File new work in Linear. The job that files findings reads these fields.
 type: Bug
 body:
   - type: markdown
@@ -67,4 +67,3 @@ body:
     attributes:
       value: >
         A bug whose fix needs a decision gets a design first.
-        The PR whose merge completes the fix closes this issue.

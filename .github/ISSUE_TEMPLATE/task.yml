@@ -1,5 +1,5 @@
 name: Task
-description: A standalone piece of work in one repo.
+description: File new work in Linear. The job that files findings reads these fields.
 type: Task
 body:
   - type: markdown
