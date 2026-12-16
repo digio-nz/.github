@@ -2,7 +2,8 @@
 
 This public repository holds the org PR template and shared workflows.
 GitHub uses `.github/pull_request_template.md` when a repo has no local template.
-New work is tracked in Linear, so this repository holds no issue forms.
+File new work in Linear.
+The job that files findings still reads the fields of the Bug and Task forms.
 
 The org Discipline ruleset runs `.github/workflows/discipline.yml` on product repositories.
 Its gates run on GitHub's hosted runners, and it pins every action to a commit.
