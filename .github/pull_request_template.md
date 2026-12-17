@@ -15,9 +15,11 @@
 
 ## Refs
 
-<!-- Target: about 1 line. The Linear issue of this PR, as in Refs DIG-123.
-     Write None when no Linear issue covers the work.
-     A person marks the Linear issue Done after checking the result.
+<!-- Target: about 1 line for each issue, in Linear (DIG-123) or in Linear local (DIG-L-123).
+     Write `Closes DIG-123` when the merge completes the issue.
+     Write `Refs DIG-123` when some of the work or a check stays after the merge.
+     Write None when no issue covers the work.
+     The agent that merges closes each `Closes` issue with the linear-issues skill.
      Keep this line when you refresh the PR body, also in a pipeline rerun. -->
 
 None
@@ -37,8 +39,8 @@ None
 
 <!-- Target: about 3 lines. Defects that you saw and left, because the fix takes the work away from the task.
      Fix the others in this PR. One line each:
-     - <repo>:<path>:<line> | <defect> | DIG-<n>
-     Write "no issue" in place of DIG-<n> when no Linear issue tracks it. Another repo's finding names that repo.
+     - <repo>:<path>:<line> | <defect> | DIG-<n> or DIG-L-<n>
+     Write "no issue" in place of the identifier when no issue tracks it. Another repo's finding names that repo.
      Delete this section when empty. -->
 
 ## Declarations
