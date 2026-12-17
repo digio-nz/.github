@@ -25,10 +25,10 @@ It has two modes:
 
 After `mint`, the outputs are `preview-host`, the Preview's own `<host>.vercel.app`, and `expires-at`. Neither holds the link.
 
-The step sets two values in its environment:
+The step sets `OP_SERVICE_ACCOUNT_TOKEN`, the token that reads `<repo>-ci-preview`. The action reads two values from that Environment:
 
-- `OP_SERVICE_ACCOUNT_TOKEN`: the token that reads `<repo>-ci-preview`. The action reads `VERCEL_PREVIEW_TOKEN` from it, as `preview-provision` does.
-- `OP_LINK_WRITER_TOKEN`: the token of the service account that writes the link vault.
+- `VERCEL_PREVIEW_TOKEN`, as `preview-provision` does.
+- `TESTBENCH_LINK_WRITER_TOKEN`, the token of the service account that writes the link vault.
 
 ## What it guarantees
 
@@ -79,18 +79,16 @@ No command argument holds the link: the action gives the item to `op` on stdin, 
 
 A product calls the action from a workflow on `main` that checks out no PR code. Give these in names only:
 
-- The job runs in the GitHub environment `preview-provision`, which allows `main` only.
-  Add the secret `OP_TESTBENCH_LINK_WRITER_TOKEN` beside `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`.
+- The job runs in the GitHub environment `preview-provision`, which allows `main` only and holds `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`.
 - A vault for expiring Preview links. Only share it when each workflow can change all the links in it.
 - A writer service account that can read, write and delete items only in that vault.
 - A read-only account for the bench. Keep the bench credentials in a separate vault that the writer cannot open.
-- `VERCEL_PREVIEW_TOKEN` in `<repo>-ci-preview`, which `preview-provision` already uses.
+- `VERCEL_PREVIEW_TOKEN` and the writer's token as `TESTBENCH_LINK_WRITER_TOKEN` in `<repo>-ci-preview`, which `preview-provision` already uses.
 
 ```yaml
 - uses: digio-nz/.github/.github/actions/preview-share-link@<commit>
   env:
     OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
-    OP_LINK_WRITER_TOKEN: ${{ secrets.OP_TESTBENCH_LINK_WRITER_TOKEN }}
   with:
     mode: mint
     deployment-id: dpl_...
