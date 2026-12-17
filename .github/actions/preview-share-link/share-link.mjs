@@ -1,4 +1,4 @@
-// Mint or revoke a share link for one Preview deployment of a Gated product, and keep it in the product's link vault.
+// Mint or revoke a share link for one Preview deployment of a Gated product, and keep it in the link vault.
 // It prints no link, secret or token. README.md owns the contract.
 import { spawnSync } from "node:child_process";
 
@@ -23,7 +23,7 @@ export function parseConfig(env, mode) {
     writer: env.OP_LINK_WRITER_TOKEN ?? "",
   };
   requireThat(DEPLOYMENT_ID.test(config.deploymentId), "DEPLOYMENT_ID must be the Preview deployment, dpl_...", 2);
-  requireThat(NAME.test(config.vault), "LINK_VAULT must name the product's link vault", 2);
+  requireThat(NAME.test(config.vault), "LINK_VAULT must name the link vault", 2);
   requireThat(NAME.test(config.item), "LINK_ITEM must name the item of the link", 2);
   requireThat(Boolean(config.token), "VERCEL_TOKEN must hold a Vercel token of the product's project", 2);
   requireThat(Boolean(config.writer), "OP_LINK_WRITER_TOKEN must hold the token of the link vault's writer service account", 2);

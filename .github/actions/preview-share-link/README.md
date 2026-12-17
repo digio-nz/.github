@@ -2,7 +2,7 @@
 
 This action gives the test bench a short-lived share link for one Preview deployment of a Gated product, and takes it back after the run.
 A share link opens Vercel Authentication for that one deployment. It opens no other Preview and no Production deployment.
-The test bench reads the link from the product's link vault. The [bench README](../../../bench/README.md) says how.
+The test bench reads the link from the link vault. The [bench README](../../../bench/README.md) says how.
 
 It has two modes:
 
@@ -19,7 +19,7 @@ It has two modes:
 | `ttl` | for `mint` | How long the link works, in seconds, from 60 to 86400. |
 | `vercel-org-id` | yes | The Vercel team id, `team_...`. |
 | `vercel-project-id` | yes | The product's Vercel project id, `prj_...`. |
-| `link-vault` | yes | The product's 1Password vault of share links. |
+| `link-vault` | yes | The 1Password vault of share links. |
 | `link-item` | yes | The item of the link in that vault. |
 | `environments-file` | no | The map of 1Password Environments, relative to the workspace. See [`release-lib`](../release-lib/README.md). |
 
@@ -80,17 +80,17 @@ No command argument holds the link: the action gives the item to `op` on stdin, 
 A product calls the action from a workflow on `main` that checks out no PR code. Give these in names only:
 
 - The job runs in the GitHub environment `preview-provision`, which allows `main` only.
-  Add the secret `OP_LINK_WRITER_SERVICE_ACCOUNT_TOKEN` beside `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`.
-- A 1Password vault for each product that holds only its expiring Preview links, for example `<repo>-preview-links`.
-- A writer service account that can read, write and delete items in that vault only. Its token is `OP_LINK_WRITER_SERVICE_ACCOUNT_TOKEN`.
-- A reader service account for the bench that can read that vault only.
+  Add the secret `OP_TESTBENCH_LINK_WRITER_TOKEN` beside `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`.
+- A vault for expiring Preview links. Only share it when each workflow can change all the links in it.
+- A writer service account that can read, write and delete items only in that vault.
+- A read-only account for the bench. Keep the bench credentials in a separate vault that the writer cannot open.
 - `VERCEL_PREVIEW_TOKEN` in `<repo>-ci-preview`, which `preview-provision` already uses.
 
 ```yaml
 - uses: digio-nz/.github/.github/actions/preview-share-link@<commit>
   env:
     OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
-    OP_LINK_WRITER_TOKEN: ${{ secrets.OP_LINK_WRITER_SERVICE_ACCOUNT_TOKEN }}
+    OP_LINK_WRITER_TOKEN: ${{ secrets.OP_TESTBENCH_LINK_WRITER_TOKEN }}
   with:
     mode: mint
     deployment-id: dpl_...
@@ -98,9 +98,12 @@ A product calls the action from a workflow on `main` that checks out no PR code.
     ttl: "14400"
     vercel-org-id: ${{ env.VERCEL_ORG_ID }}
     vercel-project-id: ${{ env.VERCEL_PROJECT_ID }}
-    link-vault: <repo>-preview-links
-    link-item: bench
+    link-vault: <link-vault>
+    link-item: <repo>.bench
 ```
+
+For a shared vault, prefix the item with the repository name in the workflow.
+Use `<repo>.<link-item>` for custom names too. A prefix prevents name collisions. It does not restrict access.
 
 Before the action, the job checks out `main` and installs Node 24 or later and the 1Password CLI, as `release-lib` says.
 Run `revoke` with the same `deployment-id`, `link-vault` and `link-item` after the bench run.

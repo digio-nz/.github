@@ -204,6 +204,20 @@ describe("revoke", () => {
     return { run, vercel, vault, masked };
   };
 
+  it("mints and revokes only the requested item in a shared link vault", async () => {
+    const env = { LINK_VAULT: "shared-links", LINK_ITEM: "first.bench" };
+    const other = { ...stored("dpl_other"), title: "second.bench" };
+    const vault = fakeVault({ items: [other] });
+    await (await runMint(env, { vault })).run;
+    assert.deepEqual(vault.items.map((item) => item.title), ["second.bench", "first.bench"]);
+    await runRevoke(env, { vault }).run;
+    const reads = vault.calls.filter(({ args }) => args[1] === "get" || args[1] === "delete");
+    assert.deepEqual(reads.map(({ args }) => args.slice(1, 5)), [
+      ["get", "new", "--vault", "shared-links"],
+      ["delete", "new", "--vault", "shared-links"],
+    ]);
+  });
+
   it("reads the item, masks it, revokes the link with regenerate false, and deletes the item", async () => {
     const { run, vercel, vault, masked } = runRevoke();
     await run;

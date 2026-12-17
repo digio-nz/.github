@@ -2,7 +2,7 @@
 # The step that uses this action sets OP_SERVICE_ACCOUNT_TOKEN, which reads <repo>-ci-preview, and OP_LINK_WRITER_TOKEN.
 # Inputs go in through env, never into the script text.
 name: Preview Share Link
-description: Mint a short-lived share link for one Preview deployment into the product's link vault, or revoke it.
+description: Mint a short-lived share link for one Preview deployment into the link vault, or revoke it.
 inputs:
   mode:
     description: mint or revoke
@@ -25,7 +25,7 @@ inputs:
     description: The Vercel project id, prj_...
     required: true
   link-vault:
-    description: The product's 1Password vault of share links
+    description: The 1Password vault of share links
     required: true
   link-item:
     description: The item of the link in that vault
