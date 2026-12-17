@@ -12,7 +12,7 @@ const ACTIONS = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHA = "a".repeat(40);
 const RELEASE = { VERCEL_PROMOTE_TOKEN: "promote-value", PRODUCTION_DATABASE_URL_UNPOOLED: "db-value", OTHER_RELEASE: "x" };
 const MAINTENANCE = { VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value", RELEASE_SLACK_TOKEN: "slack-value", RELEASE_SLACK_CHANNEL: "C1" };
-const PREVIEW = { VERCEL_PREVIEW_TOKEN: "preview-value", NEON_PREVIEW_API_KEY: "neon-value" };
+const PREVIEW = { VERCEL_PREVIEW_TOKEN: "preview-value", NEON_PREVIEW_API_KEY: "neon-value", TESTBENCH_LINK_WRITER_TOKEN: "writer-value" };
 const VALUES = new Set([...Object.values(RELEASE), ...Object.values(MAINTENANCE), ...Object.values(PREVIEW)]);
 const OIDC = { ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.example/request", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer" };
 
@@ -134,17 +134,17 @@ describe("action wiring", () => {
     for (const name of ["OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"]) assert.equal(run.env[name], undefined);
   });
 
-  it("preview-share-link gets only the Preview's Vercel token and the writer token, and writes its outputs", () => {
+  it("preview-share-link gets only the Preview's Vercel token and the writer token from 1Password, and writes its outputs", () => {
     const run = runStep(
       "preview-share-link",
       { ...VERCEL, mode: "mint", "deployment-id": "dpl_prev", "expected-commit": SHA, ttl: "3600", "link-vault": "full-preview-links", "link-item": "bench" },
-      { OP_LINK_WRITER_TOKEN: "writer-value" },
+      { OP_LINK_WRITER_TOKEN: "step-value" },
     );
     assert.match(run.args[0], /share-link\.mjs$/);
     assert.deepEqual(run.args.slice(1), ["mint"]);
-    assert.deepEqual(run.secrets, ["VERCEL_TOKEN"]);
+    assert.deepEqual(run.secrets, ["OP_LINK_WRITER_TOKEN", "VERCEL_TOKEN"]);
     assert.equal(run.env.VERCEL_TOKEN, PREVIEW.VERCEL_PREVIEW_TOKEN);
-    assert.equal(run.env.OP_LINK_WRITER_TOKEN, "writer-value");
+    assert.equal(run.env.OP_LINK_WRITER_TOKEN, PREVIEW.TESTBENCH_LINK_WRITER_TOKEN);
     assert.equal(run.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
     assert.equal(run.env.TTL, "3600");
     assert.equal(run.env.LINK_VAULT, "full-preview-links");

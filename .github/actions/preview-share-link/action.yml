@@ -1,5 +1,5 @@
 # The share-link issuer of a Gated product's Preview as a composite action. README.md owns the contract.
-# The step that uses this action sets OP_SERVICE_ACCOUNT_TOKEN, which reads <repo>-ci-preview, and OP_LINK_WRITER_TOKEN.
+# The step that uses this action sets OP_SERVICE_ACCOUNT_TOKEN, which reads <repo>-ci-preview.
 # Inputs go in through env, never into the script text.
 name: Preview Share Link
 description: Mint a short-lived share link for one Preview deployment into the link vault, or revoke it.
@@ -58,5 +58,6 @@ runs:
         LINK_ITEM: ${{ inputs.link-item }}
         ENVIRONMENTS_FILE: ${{ github.workspace }}/${{ inputs.environments-file }}
       run: |
-        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-preview:VERCEL_TOKEN=VERCEL_PREVIEW_TOKEN -- \
+        bash "$GITHUB_ACTION_PATH/../release-lib/with-secrets.sh" ci-preview:VERCEL_TOKEN=VERCEL_PREVIEW_TOKEN \
+          ci-preview:OP_LINK_WRITER_TOKEN=TESTBENCH_LINK_WRITER_TOKEN -- \
           node "$GITHUB_ACTION_PATH/share-link.mjs" "$MODE" >> "$GITHUB_OUTPUT"
