@@ -39,7 +39,11 @@ The two names do not change. A machine can also run a browser that agents share 
 
 A product that has moved off its bypass secret gives the bench a share link for one Preview deployment. he-mobility is the first.
 The product's `main` workflow mints the link with [`preview-share-link`](../.github/actions/preview-share-link/README.md), with a short `ttl`, and revokes it after the run.
-The host reads the link from the product's link vault, through the bench's read-only service account, into `TEST_BROWSER_SHARE_LINK`.
+The host reads the link from the link vault, through the bench's read-only service account, into `TEST_BROWSER_SHARE_LINK`.
+
+In a shared vault the default item for each product is `<repo>.bench`.
+The host ignores custom items and refuses to start if it finds multiple default links.
+The workflows share write access to the links. They have no access to the model credential through that writer.
 
 - `test-browser-start.sh` stops with a message if the link is not an `https` link to a `*.vercel.app` host with only the `_vercel_share` parameter. The message never prints the link.
 - The init page `test-browser-share.ts` opens the link once for each browser context, through the context's request client. No tab opens the link, so no tab history and no request log of the MCP server holds it.
@@ -81,7 +85,7 @@ The compose file reads these variables from the environment or from a `.env` fil
 | `TEST_AGENT_IMAGE` | `ghcr.io/digio-nz/workbench:latest` | The image of `test-agent` |
 | `TEST_BROWSER_VIEW_PORT` | `6080` | The port of the viewer on the loopback address of the host |
 | `TEST_BROWSER_BYPASS` | none | The bypass rules, one for each product that has not moved to a share link |
-| `TEST_BROWSER_SHARE_LINK` | none | The share link of the Preview under test. The host fills it from the product's link vault |
+| `TEST_BROWSER_SHARE_LINK` | none | The share link of the Preview under test. The host fills it from the link vault |
 
 ```sh
 cd bench
