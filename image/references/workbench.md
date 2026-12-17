@@ -137,6 +137,9 @@ The file turns on three plugins, each at a pinned commit, and a person cannot tu
 - [pstack](https://github.com/cursor/plugins/tree/main/pstack), the engineering workflow and principle skills of Lauren Tan.
 - [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance), the web platform guides of the Chrome team. Its skill runs `npx modern-web-guidance@latest`, so the pin does not pin that tool.
 
+The file also sets [`CLAUDE_CODE_SHELL`](https://code.claude.com/docs/en/env-vars) to `/bin/bash`, so the Bash tool runs bash when the login shell is zsh.
+Agents write bash, and zsh splits words and expands globs in other ways.
+
 `assets/image/claude-managed-settings.json` is its source, with the same pins as each machine has from digio-nz/digio-machines.
 
 The EGM agents set no model, so each one runs on the model of the session that starts it.
