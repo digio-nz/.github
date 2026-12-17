@@ -54,7 +54,12 @@ function fakeVault({ items = [], create = 0, del = 0 } = {}) {
       if (create === 0) items.push({ id: "new", ...JSON.parse(input) });
       return { status: create, stdout: "{}" };
     }
-    if (verb === "delete") return { status: del, stdout: "" };
+    if (verb === "delete") {
+      const index = items.findIndex((item) => item.id === args[2]);
+      if (index < 0) return { status: 1, stdout: "" };
+      if (del === 0) items.splice(index, 1);
+      return { status: del, stdout: "" };
+    }
     return { status: 9, stdout: "" };
   };
   return { op, calls, items };
@@ -207,15 +212,11 @@ describe("revoke", () => {
   it("mints and revokes only the requested item in a shared link vault", async () => {
     const env = { LINK_VAULT: "shared-links", LINK_ITEM: "first.bench" };
     const other = { ...stored("dpl_other"), title: "second.bench" };
-    const vault = fakeVault({ items: [other] });
+    const vault = fakeVault({ items: [structuredClone(other)] });
     await (await runMint(env, { vault })).run;
     assert.deepEqual(vault.items.map((item) => item.title), ["second.bench", "first.bench"]);
     await runRevoke(env, { vault }).run;
-    const reads = vault.calls.filter(({ args }) => args[1] === "get" || args[1] === "delete");
-    assert.deepEqual(reads.map(({ args }) => args.slice(1, 5)), [
-      ["get", "new", "--vault", "shared-links"],
-      ["delete", "new", "--vault", "shared-links"],
-    ]);
+    assert.deepEqual(vault.items, [other]);
   });
 
   it("reads the item, masks it, revokes the link with regenerate false, and deletes the item", async () => {
