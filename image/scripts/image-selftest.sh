@@ -53,6 +53,11 @@ for plugin in egm@egm pstack@cursor-plugins modern-web-guidance@googlechrome; do
     || fail "the managed settings of Claude Code do not turn on the plugin $plugin at a pinned commit"
 done
 
+# Agents write bash, and a person's login shell can be zsh.
+shell="$(jq -r '.env.CLAUDE_CODE_SHELL // empty' /etc/claude-code/managed-settings.json)"
+[ -x "$shell" ] && [ -n "$("$shell" -c 'printf %s "$BASH_VERSION"')" ] \
+  || fail "the managed settings of Claude Code set CLAUDE_CODE_SHELL to '$shell', which is not a bash in the image"
+
 hook="$(jq -r '.hooks.PostToolUse[0].hooks[0].command' /etc/claude-code/managed-settings.json)"
 [ -x "$hook" ] || fail "the managed settings of Claude Code name the lint hook $hook, and it is not a program in the image"
 
