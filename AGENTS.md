@@ -9,6 +9,7 @@ This public repo holds the org PR template, the shared workflows and actions, th
 
 ## Merge
 
+- This repo adopts `.digio.json`. Read the route, checks and review requirements at the current commit of `origin/main`.
 - A change reaches `main` through a PR.
 - Merge with a merge commit.
 - No ruleset requires a check.
