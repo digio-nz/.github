@@ -44,8 +44,6 @@ Gated products also pin one action for each step of a manual release:
 | [`promote-production`](.github/actions/promote-production/README.md) | Moves the domain to the staged deployment. |
 | [`slack-report`](.github/actions/slack-report/README.md) | Tells the release channel of the published release. |
 
-[`preview-share-link`](.github/actions/preview-share-link/README.md) gives the test bench a short-lived share link to one Preview, and revokes it after the run.
-
 The README of each action states its inputs. [`release-lib`](.github/actions/release-lib/README.md) holds the code that they share, and says how they read the 1Password Environments.
 
 Run the offline checks:
@@ -57,7 +55,6 @@ node --test '.github/actions/release-lib/*.test.mjs'
 node --test .github/actions/release-proof/release-proof.test.mjs
 node --test .github/actions/migrate-locked/migrate-locked.test.mjs
 node --test .github/actions/deploy-check/deploy-check.test.mjs
-node --test '.github/actions/preview-share-link/*.test.mjs'
 node --test .github/actions/promote-production/promote-production.test.mjs
 node --test .github/actions/slack-report/slack-report.test.mjs
 bash .github/actions/discipline/gates-selftest.sh

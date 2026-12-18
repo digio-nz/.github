@@ -12,8 +12,7 @@ const ACTIONS = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHA = "a".repeat(40);
 const RELEASE = { VERCEL_PROMOTE_TOKEN: "promote-value", PRODUCTION_DATABASE_URL_UNPOOLED: "db-value", OTHER_RELEASE: "x" };
 const MAINTENANCE = { VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value", RELEASE_SLACK_TOKEN: "slack-value", RELEASE_SLACK_CHANNEL: "C1" };
-const PREVIEW = { VERCEL_PREVIEW_TOKEN: "preview-value", NEON_PREVIEW_API_KEY: "neon-value", TESTBENCH_LINK_WRITER_TOKEN: "writer-value" };
-const VALUES = new Set([...Object.values(RELEASE), ...Object.values(MAINTENANCE), ...Object.values(PREVIEW)]);
+const VALUES = new Set([...Object.values(RELEASE), ...Object.values(MAINTENANCE)]);
 const OIDC = { ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.example/request", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer" };
 
 function readAction(name) {
@@ -30,8 +29,7 @@ function workspace() {
   const envFile = (values) => Object.entries(values).map(([k, v]) => `${k}=${v}`).join("\n");
   writeFileSync(join(dir, "rel.env"), envFile(RELEASE));
   writeFileSync(join(dir, "maint.env"), envFile(MAINTENANCE));
-  writeFileSync(join(dir, "prev.env"), envFile(PREVIEW));
-  writeFileSync(join(dir, "scripts", "secrets", "environments.json"), JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint", "full-ci-preview": "prev" } }));
+  writeFileSync(join(dir, "scripts", "secrets", "environments.json"), JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }));
   writeFileSync(join(bin, "op"), `#!/usr/bin/env bash\nmapfile -t vars < "${dir}/$4.env"; shift 5; exec env "\${vars[@]}" "$@"\n`);
   writeFileSync(join(bin, "node"), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${dir}/args"; env > "${dir}/env"; pwd > "${dir}/cwd"; echo out=1; echo deployment_url=https://full-abc-digio.vercel.app\n`);
   for (const stub of ["op", "node"]) chmodSync(join(bin, stub), 0o755);
@@ -132,23 +130,6 @@ describe("action wiring", () => {
     assert.deepEqual(run.args.slice(1), ["check", "full.example.nz"]);
     assert.deepEqual(run.secrets, []);
     for (const name of ["OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"]) assert.equal(run.env[name], undefined);
-  });
-
-  it("preview-share-link gets only the Preview's Vercel token and the writer token from 1Password, and writes its outputs", () => {
-    const run = runStep(
-      "preview-share-link",
-      { ...VERCEL, mode: "mint", "deployment-id": "dpl_prev", "expected-commit": SHA, ttl: "3600", "link-vault": "full-preview-links", "link-item": "bench" },
-      { OP_LINK_WRITER_TOKEN: "step-value" },
-    );
-    assert.match(run.args[0], /share-link\.mjs$/);
-    assert.deepEqual(run.args.slice(1), ["mint"]);
-    assert.deepEqual(run.secrets, ["OP_LINK_WRITER_TOKEN", "VERCEL_TOKEN"]);
-    assert.equal(run.env.VERCEL_TOKEN, PREVIEW.VERCEL_PREVIEW_TOKEN);
-    assert.equal(run.env.OP_LINK_WRITER_TOKEN, PREVIEW.TESTBENCH_LINK_WRITER_TOKEN);
-    assert.equal(run.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
-    assert.equal(run.env.TTL, "3600");
-    assert.equal(run.env.LINK_VAULT, "full-preview-links");
-    assert.match(run.output, /out=1/);
   });
 
   it("slack-report gets only the Slack values", () => {
