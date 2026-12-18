@@ -1,0 +1,10 @@
+{
+  "merge": {
+    "agentReview": "optional",
+    "humanApproval": "optional",
+    "humanReview": "optional",
+    "rule": "pullRequest"
+  },
+  "requiredChecks": [],
+  "schemaVersion": 1
+}
