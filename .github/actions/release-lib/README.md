@@ -12,8 +12,6 @@ It is not an action. The README of each action owns that action's inputs.
 | [`promote-production`](../promote-production/README.md) | Move the domain to the staged deployment. |
 | [`slack-report`](../slack-report/README.md) | Tell the release channel of the published release. |
 
-[`preview-share-link`](../preview-share-link/README.md) is not a step of the release. It gives the test bench a short-lived link to one Preview, and uses this library too.
-
 The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#the-gated-path) sets the order of the steps.
 The product's release workflow prepares and publishes its own notes.
 
@@ -23,7 +21,6 @@ The product's release workflow prepares and publishes its own notes.
 
 - `<repo>-ci-release` holds `VERCEL_PROMOTE_TOKEN` and `PRODUCTION_DATABASE_URL_UNPOOLED`.
 - `<repo>-ci-maintenance` holds `RELEASE_SLACK_TOKEN` and `RELEASE_SLACK_CHANNEL`.
-- `<repo>-ci-preview` holds `VERCEL_PREVIEW_TOKEN`, which `preview-share-link` reads. `preview-provision` reads it with its own wrapper.
 
 No Environment holds a bypass secret. `deploy-check` reaches a staged deployment with the job's GitHub OIDC token, and its README gives the setup.
 
