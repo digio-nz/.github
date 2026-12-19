@@ -1,7 +1,7 @@
 // The init page of the MCP server: adds Vercel's protection bypass header to each request for a host of a rule of
 // TEST_BROWSER_BYPASS, with the secret of that rule, and to no other request. test-browser-start.sh checks the rules.
-const contexts = new WeakSet<object>();
-
+// Playwright's route handler sees only the first request of a redirect chain and keeps its headers for each later hop,
+// so a redirect would take one project's secret to the next host. Chromium's Fetch domain stops each hop on its own.
 export default async ({ page }) => {
   const rules = (process.env.TEST_BROWSER_BYPASS ?? '').split(/[\s,]+/).filter(Boolean).map((rule) => {
     const at = rule.indexOf('=');
@@ -11,12 +11,16 @@ export default async ({ page }) => {
     return { host: new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-z0-9-]*')}$`), secret };
   });
   if (rules.length === 0) throw new Error('test-browser-bypass: TEST_BROWSER_BYPASS is empty');
-  const context = page.context();
-  if (contexts.has(context)) return;
-  contexts.add(context);
-  const ruleOf = (url: URL) => (url.protocol === 'https:' ? rules.find((rule) => rule.host.test(url.hostname)) : undefined);
-  await context.route(
-    (url: URL) => ruleOf(url) !== undefined,
-    (route) => route.continue({ headers: { ...route.request().headers(), 'x-vercel-protection-bypass': ruleOf(new URL(route.request().url()))!.secret } }),
-  );
+  // The MCP server runs this page for each tab.
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
+    const { hostname } = new URL(request.url);
+    const rule = rules.find((r) => r.host.test(hostname));
+    const headers = rule
+      ? Object.entries({ ...request.headers, 'x-vercel-protection-bypass': rule.secret }).map(([name, value]) => ({ name, value }))
+      : undefined;
+    // A request that the page cancels while it waits has nothing left to continue.
+    cdp.send('Fetch.continueRequest', { requestId, headers }).catch(() => {});
+  });
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://*', requestStage: 'Request' }] });
 };
