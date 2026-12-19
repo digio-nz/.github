@@ -45,7 +45,7 @@ Only the read-only service account of the host reads that vault.
 [`features/test-bench.nix`](https://github.com/digio-nz/digio-machines/blob/main/features/test-bench.nix) in digio-machines holds the rule of each product.
 
 - `test-browser-start.sh` stops with a message if a rule has no host or no secret, or if its host is not a host name with a wildcard only in the first label. The message names the host and never the secret.
-- The init page `test-browser-bypass.ts` adds the secret of a rule as the `x-vercel-protection-bypass` header to each `https` request for a host of that rule, and to no other request.
+- The init page `test-browser-bypass.ts` adds the secret of a rule as the `x-vercel-protection-bypass` header to each `https` request for a host of that rule, and to no other request. Each step of a redirect is a request, so a sign-in that goes from one product to another sends each host its own secret.
 - The init page logs no secret.
 
 Give the test agent the Preview address, `https://<deployment>.vercel.app`. The task text, the runner, the reports and the transcripts then hold no secret.
@@ -122,6 +122,7 @@ Three failed runs in a row stop the runner. It exits 1 when a run failed.
 `test-agent-run-selftest.sh` checks the runner offline, with a stub of `docker`.
 `test-browser-selftest.sh` checks a running `test-browser`: the viewer answers, the MCP server opens a session, and the browser opens a page.
 `test-agent-start-selftest.sh` checks each refusal of `test-agent-start.sh` offline.
+`test-browser-bypass-selftest.mjs` checks the init page in the image: a redirect across three hosts gives each host only the secret of its own rule.
 `check-bench.yml` runs these, and checks that a wrong bypass rule stops the start of `test-browser`.
 
 ## Limits
@@ -129,6 +130,7 @@ Three failed runs in a row stop the runner. It exits 1 when a run failed.
 - The viewer and the MCP server have no password. The compose file publishes the viewer on the loopback address and keeps the MCP port on the network of the bench. Give a person the viewer through the tailnet.
 - A client of the MCP server can run Playwright code inside `test-browser`, so it can read each variable of that container. The settings of `test-agent` deny that tool, and the container is the limit. Give `test-browser` no mount and no variable that holds a secret of another system.
 - A bypass secret is the one exception, because each Preview holds fake data. A bypass secret opens each Preview of one project.
+- The init page runs when the MCP server opens a tab. A tab that a page opens can send its first request before that, with no secret.
 - A trace in the output folder can hold the bypass header, and a session file can hold the login cookie of a Preview. Treat the output folder as a Preview credential.
 - Put only a Preview login with fake data in the profile. A login that can change a real system gives the agent that system.
 - `test-agent` reaches the internet, because the model API is there. Its limits are the tool list and the content of its container, not its network.

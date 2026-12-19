@@ -67,6 +67,18 @@ jobs:
           refused "a bypass host and no secret" "has no secret" "product-*-team.vercel.app="
           refused "a bypass host that names each Vercel site" "is not a host name" "*.vercel.app=selftest-secret"
           refused "one good rule and one wrong rule" "is not a host name" "product-*-team.vercel.app=selftest-secret,*.vercel.app=selftest-secret"
+      - name: Check That Each Host Gets Only Its Own Bypass Secret
+        shell: bash
+        run: |
+          # A throwaway certificate for the hosts of the self-test. The user of the image reads its key.
+          cert="$RUNNER_TEMP/bypass-selftest"
+          mkdir -p "$cert"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=bench-selftest -addext "subjectAltName=DNS:*.test" \
+            -keyout "$cert/key.pem" -out "$cert/cert.pem" 2>/dev/null
+          chmod 644 "$cert/key.pem"
+          docker run --rm --entrypoint node -v "$cert:/selftest/cert:ro" \
+            -v "$PWD/bench/scripts/test-browser-bypass-selftest.mjs:/selftest/test.mjs:ro" \
+            test-browser /selftest/test.mjs /selftest/cert/key.pem /selftest/cert/cert.pem
       - name: Print the Log of test-browser
         if: failure()
         shell: bash
