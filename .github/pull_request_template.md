@@ -28,6 +28,7 @@ None
 
 <!-- Target: about 10 lines. Evidence, not assertion. The reviewer reads this.
      Put long output and evidence in a PR comment and link it here.
+     Upload each screenshot to a PR comment, so that GitHub hosts it and no branch holds it.
      - Name this repo's verification commands and give short results; AGENTS.md names the commands.
      - Say what you exercised in the running application and what you saw.
        A passing suite alone is not evidence the behaviour is right.
