@@ -2,7 +2,7 @@
 
 This public repository holds the org PR template and shared workflows.
 GitHub uses `.github/pull_request_template.md` when a repo has no local template.
-File new work in Linear or in Linear local, as [Issues](https://github.com/digio-nz/digio-michelin/blob/main/templates/TEMPLATES.md) of digio-michelin says.
+File new work in Linear or in Linear local, as [Issues](https://github.com/digio-nz/digio-michelin/blob/main/templates/issues.md) of digio-michelin says.
 The org has no GitHub issue form.
 
 The org Discipline ruleset runs `.github/workflows/discipline.yml` on product repositories.
