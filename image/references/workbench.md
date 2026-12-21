@@ -140,6 +140,8 @@ The file turns on three plugins, each at a pinned commit, and a person cannot tu
 The file also sets [`CLAUDE_CODE_SHELL`](https://code.claude.com/docs/en/env-vars) to `/bin/bash`, so the Bash tool runs bash when the login shell is zsh.
 Agents write bash, and zsh splits words and expands globs in other ways.
 
+The file sets [`attribution`](https://code.claude.com/docs/en/settings-reference#attribution) to empty values, so Claude Code adds no co-author line to a commit and no line about itself to a PR.
+
 `assets/image/claude-managed-settings.json` is its source, and digio-machines reads that file at the revision of its flake input.
 
 The EGM agents set no model, so each one runs on the model of the session that starts it.
