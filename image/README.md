@@ -49,7 +49,8 @@ The git hooks are the image's own copy of `hooks/`; `image/scripts/git-hooks.sh`
 
 The image holds [skills-manager-cli](https://github.com/xingkongliang/skills-manager) in `/usr/local/bin`.
 The Dockerfile pins its version and the checksum of its release asset.
-`post-start.sh` uses it to link the skills of the `factory` preset into `~/.claude/skills` and `~/.codex/skills`.
+The installer in digio-skills fetches the pinned submodules and links `factory` for Claude Code and Codex.
+It uses its own link script. The CLI in the image does not manage these links.
 
 The image holds [tailcat](https://github.com/tailscale/tailcat) in `/usr/local/bin`, which links two machines that share no tailnet.
 The two ends of a link need the same version, so `image/references/tailcat.tsv` pins the version and the checksum of the linux amd64 release archive.

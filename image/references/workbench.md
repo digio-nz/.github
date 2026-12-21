@@ -115,13 +115,13 @@ The system gitconfig sets `gc.worktreePruneExpire` to `never`, because `git gc` 
 digio-machines builds the same script for msi, so a prune there keeps the records of the workbench.
 
 At each start, `post-start.sh` calls `lib/install-skills.sh apply factory` of digio-skills.
-The script links the skills of the preset `factory` into `~/.claude/skills` and `~/.codex/skills` with `skills-manager-cli`, and installs the skill packages.
+The script fetches the pinned submodules before it links `factory` into `~/.claude/skills` and `~/.codex/skills`.
+It sets the writing hook and installs the skill packages.
 The links point into `~/.digio/skills`, the installed clone of digio-skills, which each start pulls.
 `~/devs/digio-skills` is a working clone: the start does not read it or change it, so a branch there changes no agent.
-The presets and the skill records are in digio-skills `skills/.skills-manager/`.
+The [selection table](https://github.com/digio-nz/digio-skills#selection) gives the categories and extra skills of each preset.
 
-The script first removes each link into the installed clone, so a skill that left the preset loses its link.
-`skills-manager-cli` keeps its database in `~/.skills-manager` and writes nothing into the clone.
+The link script sets the selected links before it removes stale links into the clone.
 When the script fails, `post-start.sh` prints `FAIL: install-skills: preset factory failed`, and the start fails.
 
 The session export needs the `DIGIO_HISTORY_DATABASE_URL` secret or `~/devs/digio-history/.env.local`; `post-start.sh` prints a `WARN:` line when it has neither.
@@ -140,7 +140,7 @@ The file turns on three plugins, each at a pinned commit, and a person cannot tu
 The file also sets [`CLAUDE_CODE_SHELL`](https://code.claude.com/docs/en/env-vars) to `/bin/bash`, so the Bash tool runs bash when the login shell is zsh.
 Agents write bash, and zsh splits words and expands globs in other ways.
 
-`assets/image/claude-managed-settings.json` is its source, with the same pins as each machine has from digio-nz/digio-machines.
+`assets/image/claude-managed-settings.json` is its source, and digio-machines reads that file at the revision of its flake input.
 
 The EGM agents set no model, so each one runs on the model of the session that starts it.
 At each start, `post-start.sh` runs `egm-design.sh apply` of digio-skills. It adds a hook to `~/.claude/settings.json` that gives an EGM agent Opus in place of Fable.
