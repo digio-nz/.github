@@ -206,8 +206,12 @@ function fixture(config) {
       const start = (Number(query.get("page")) - 1) * size;
       result = state.files.slice(start, start + size);
     } else if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
-      const sha = new URLSearchParams(path.split("?")[1]).get("head_sha");
-      result = { workflow_runs: state.runs.filter((run) => run.head_sha === sha) };
+      const query = new URLSearchParams(path.split("?")[1]);
+      const sha = query.get("head_sha");
+      const size = Number(query.get("per_page"));
+      const start = (Number(query.get("page") ?? 1) - 1) * size;
+      const runs = query.has("status") ? state.filteredRuns ?? state.runs : state.runs;
+      result = { workflow_runs: runs.filter((run) => run.head_sha === sha).slice(start, start + size) };
     } else if (service === "github" && path === `/repos/${repo}/actions/runs/555`)
       result = state.ciRun;
     else if (service === "github" && path.startsWith(`/repos/${repo}/pulls?`))
@@ -450,15 +454,39 @@ for (const config of CONFIGS) {
       });
     }
 
+    it("finds CI when GitHub's success filter returns only another workflow", async () => {
+      const f = fixture(config);
+      const other = { ...f.state.ciRun, id: 557, path: ".github/workflows/other.yml" };
+      f.state.filteredRuns = [other];
+      f.state.runs = [other, f.state.ciRun];
+      const result = await provisionPreview(f.api, config, "apply", PR);
+      assert.equal(result.deploymentId, "dpl_TEST");
+    });
+
+    it("finds CI after a full page of failed runs", async () => {
+      const f = fixture(config);
+      const failed = Array.from({ length: 100 }, (_, id) => ({
+        ...f.state.ciRun,
+        id,
+        conclusion: "failure",
+      }));
+      f.state.runs = [...failed, f.state.ciRun];
+      const result = await provisionPreview(f.api, config, "apply", PR);
+      assert.equal(result.deploymentId, "dpl_TEST");
+    });
+
     const prProof = (s, change) => (s.runs = [{ ...s.ciRun, ...change(s.ciRun) }]);
     const proofRefusals = {
       "missing CI proof": (s) => (s.runs = []),
+      "two pages without a successful CI run": (s) =>
+        (s.runs = Array.from({ length: 101 }, (_, id) => ({ ...s.ciRun, id, conclusion: "failure" }))),
       "failed CI": (s) => prProof(s, () => ({ conclusion: "failure" })),
       "cancelled CI": (s) => prProof(s, () => ({ conclusion: "cancelled" })),
       "CI still running": (s) => prProof(s, () => ({ status: "in_progress", conclusion: null })),
       "a workflow named CI at another path": (s) =>
         prProof(s, () => ({ path: ".github/workflows/other.yml" })),
       "CI from a fork": (s) => prProof(s, () => ({ head_repository: { full_name: "outside/x" } })),
+      "CI in another repository": (s) => prProof(s, () => ({ repository: { full_name: "other/y" } })),
       "CI for an older head": (s) => prProof(s, () => ({ head_sha: OTHER_SHA })),
       "merge-group proof for a PR": (s) => prProof(s, () => ({ event: "merge_group" })),
     };

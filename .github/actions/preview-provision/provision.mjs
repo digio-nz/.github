@@ -119,13 +119,17 @@ function isCiProof(run, repo, sha, events) {
 }
 
 async function requireCiProof(api, repo, sha, events) {
-  const query = new URLSearchParams({ head_sha: sha, status: "success", per_page: "100" });
-  const { workflow_runs: runs } = await api("github", `/repos/${repo}/actions/runs?${query}`);
-  requireThat(Array.isArray(runs), "GitHub workflow run inventory is missing");
-  requireThat(
-    runs.some((run) => isCiProof(run, repo, sha, events)),
-    `No successful ${CI_PATH} run (${events.join(" or ")}) proves ${sha}`,
-  );
+  // GitHub's status filter can omit successful runs. Check the conclusion in isCiProof.
+  const pageSize = 100;
+  const query = new URLSearchParams({ head_sha: sha, per_page: String(pageSize) });
+  for (let page = 1; ; page++) {
+    query.set("page", String(page));
+    const { workflow_runs: runs } = await api("github", `/repos/${repo}/actions/runs?${query}`);
+    requireThat(Array.isArray(runs), "GitHub workflow run inventory is missing");
+    if (runs.some((run) => isCiProof(run, repo, sha, events))) return;
+    if (runs.length < pageSize) break;
+  }
+  throw new ProvisionError(`No successful ${CI_PATH} run (${events.join(" or ")}) proves ${sha}`);
 }
 
 /** Refuses main, the standing branch, a merge-queue branch and a ref alias before any request. */
