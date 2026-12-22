@@ -10,6 +10,12 @@ import { migratePreview } from "./migration.mjs";
 
 const direct = "postgresql://owner:fixture@db.example.invalid/preview";
 
+function options(args, name) {
+  return args.flatMap((arg, i) =>
+    arg === name ? [args[i + 1]] : arg.startsWith(name + "=") ? [arg.slice(name.length + 1)] : [],
+  );
+}
+
 function fixture(t, command) {
   const cwd = mkdtempSync(join(tmpdir(), "migration-"));
   const saved = process.env;
@@ -45,6 +51,7 @@ case "$*" in
     exec node "${join(import.meta.dirname, "run-migration.mjs")}" "\${!#}" ;;
   "rm --force "*)
     if [ -e fail-start ]; then echo "No such container" >&2; exit 1; fi
+    if [ -e fail-remove ]; then exit 1; fi
     if [ -e fail-once ]; then rm fail-once; exit 1; fi
     touch removed ;;
 esac
@@ -108,9 +115,6 @@ it("runs the product dependency with only the direct URL and closes the containe
   const calls = readFileSync(join(cwd, "calls"), "utf8");
   assert.ok(!calls.includes(direct));
   const commands = calls.trim().split("\n").map((line) => JSON.parse(line));
-  const options = (args, name) => args.flatMap((arg, i) =>
-    arg === name ? [args[i + 1]] : arg.startsWith(name + "=") ? [arg.slice(name.length + 1)] : [],
-  );
   const start = commands.find(([command]) => command === "run");
   assert.deepEqual(options(start, "--user"), ["node"]);
   assert.ok(options(start, "--cap-drop").includes("ALL"));
@@ -160,4 +164,20 @@ it("retries a transient removal failure before releasing the lock", async (t) =>
   await run();
   assert.ok(!existsSync(join(cwd, "fail-once")));
   assert.deepEqual(events, ["locked", "checked", "verified", "unlocked", "ended"]);
+});
+
+it("names a container it cannot remove and refuses to verify the migration", async (t) => {
+  const { cwd, events, run } = fixture(t, "exit 0");
+  writeFileSync(join(cwd, "fail-remove"), "");
+  const errors = t.mock.method(console, "error", () => {});
+  await assert.rejects(run(), /container removal failed/i);
+  const calls = readFileSync(join(cwd, "calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const removals = calls.filter(([command]) => command === "rm");
+  assert.ok(removals.length > 1, "Docker removal was never retried");
+  const [name] = options(calls.find(([command]) => command === "run"), "--name");
+  assert.match(name, /^preview-[0-9a-f-]+$/);
+  assert.ok(removals.every((args) => args.includes(name)));
+  assert.ok(errors.mock.calls.some(({ arguments: args }) => args.join(" ").includes(name)));
+  assert.ok(events.includes("checked"));
+  assert.ok(!events.some((event) => event.startsWith("verified") || event === "unlocked"));
 });

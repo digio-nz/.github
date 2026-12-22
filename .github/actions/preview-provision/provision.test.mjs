@@ -1409,6 +1409,15 @@ describe("trusted dispatch", () => {
     }
   });
 
+  it("uses the checked out Node version for each product job", () => {
+    const { prepare, rehearse, execute } = readWorkflow().jobs;
+    for (const job of [prepare, rehearse, execute]) {
+      const setup = job.steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+      assert.equal(setup.with["node-version-file"], ".nvmrc");
+      assert.equal(setup.with["node-version"], undefined);
+    }
+  });
+
   it("keeps dependency installs and package permissions outside the provider jobs", () => {
     const workflow = readWorkflow();
     const { driver, prepare, execute, rehearse } = workflow.jobs;

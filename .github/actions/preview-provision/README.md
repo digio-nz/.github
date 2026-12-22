@@ -38,12 +38,14 @@ Other versions retain their own triggers. Direct products do not use this action
 ## Migration isolation
 
 The `driver` job installs the PostgreSQL client from [the action's lockfile](driver/package-lock.json).
-It has no product checkout or repository permissions.
+The driver action selects its own Node version because it has no product checkout or repository permissions.
+Jobs with a product checkout read the Node version from `.nvmrc`.
 The two jobs with provider credentials download that job's artifact by ID.
 They use this client for the ledger and lock. Neither job installs dependencies.
 
-Only the rehearsal job can download private packages from the registry. Execution receives the installed packages in a one-day archive.
+Only the rehearsal job can download private packages from the registry.
 It installs the product dependencies with scripts disabled and archives them before rehearsal.
+Execution receives the installed packages in a one-day archive.
 The rehearsal container reads the checkout and the migration input. It shares the network of the disposable Postgres service.
 
 For a new deployment, the provisioner unpacks the candidate and dependencies inside a separate container.

@@ -3,6 +3,10 @@ description: Prepare the pinned PostgreSQL client without a product checkout.
 runs:
   using: composite
   steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26"
+        package-manager-cache: false
     - shell: bash
       run: |
         cd "$GITHUB_ACTION_PATH"

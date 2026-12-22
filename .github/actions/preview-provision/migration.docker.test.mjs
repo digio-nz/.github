@@ -109,16 +109,19 @@ it("rehearses a read-only Git checkout and runs nested npm without HOME", (t) =>
   chmodSync(app, 0o755);
   writeFileSync(join(dir, "migration-input.json"), '{"fixture":true}', { mode: 0o600 });
   writeFileSync(join(app, "package.json"), JSON.stringify({ scripts: { "db:migrate": "node --version" } }));
+  // The host file must allow writes so that only the mount can prevent them.
+  chmodSync(join(app, "package.json"), 0o666);
   writeFileSync(join(app, "node_modules/.bin/tsx"), "#!/bin/sh\nexec node \"$@\"\n", { mode: 0o755 });
   mkdirSync(join(app, "scripts/ci"), { recursive: true });
   writeFileSync(join(app, "scripts/ci/migration-upgrade.ts"), `
     import { execFileSync } from "node:child_process";
-    import { readFileSync, writeFileSync } from "node:fs";
+    import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
     import assert from "node:assert/strict";
     const [, , flag, input, output] = process.argv;
     assert.equal(flag, "--standing");
     assert.notEqual(process.getuid(), 0);
     assert.equal(JSON.parse(readFileSync(input)).fixture, true);
+    assert.throws(() => appendFileSync("package.json", " "), { code: "EROFS" });
     const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     execFileSync("npm", ["run", "db:migrate"], { env: { PATH: process.env.PATH } });
     writeFileSync(output, JSON.stringify({ head }));
