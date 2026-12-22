@@ -1,5 +1,5 @@
 # The Preview provisioner self-test, for each pull request that touches the shared action or this workflow.
-# It uses stub APIs, so it needs no network, dependency or credential.
+# The isolation test needs Docker and the Node image. No test contacts a provider.
 name: Check Preview Provision
 
 on:
@@ -30,4 +30,4 @@ jobs:
         with:
           node-version: "26"
       - name: Self-Test the Provisioner
-        run: node --test .github/actions/preview-provision/provision.test.mjs
+        run: node --test '.github/actions/preview-provision/*.test.mjs'

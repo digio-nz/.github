@@ -35,6 +35,25 @@ Other versions retain their own triggers. Direct products do not use this action
 | `neon` | The Preview `project`, `root` with `branch` and `endpoint` IDs, `hostSuffix`, `database` and `role`. |
 | `variables` | The `pooled` and `direct` lists of database variable names. |
 
+## Migration isolation
+
+The `driver` job installs the PostgreSQL client from [the action's lockfile](driver/package-lock.json).
+It has no product checkout or repository permissions.
+The two jobs with provider credentials download that job's artifact by ID.
+They use this client for the ledger and lock. Neither job installs dependencies.
+
+Only the rehearsal job can read private packages.
+It installs the product dependencies with scripts disabled and archives them before rehearsal.
+The rehearsal container reads the checkout and the migration input. It shares the network of the disposable Postgres service.
+
+For a new deployment, the provisioner unpacks the candidate and dependencies inside a separate container.
+The container has read-only access to the two archives and the shared actions.
+It runs as an unprivileged user without access to the runner's processes, home directory or Docker socket.
+
+Under the lock, the provisioner gives `npm run db:migrate` the verified direct connection and the Preview settings.
+The provisioner discards command output and removes the container before it verifies the final ledger.
+If the lock connection fails or the run stops, the provisioner forces removal of the container.
+
 ## Request and result
 
 Dispatch **Preview provision** on `main` with `target=standing-preview`, a unique lowercase UUID in `request_id` and the full `expected_commit`.
@@ -58,7 +77,6 @@ The run must come from the same repository's merge queue or a push or dispatch o
 4. Execution rechecks that evidence under the [migration lock](../migrate-locked/README.md).
    It requires a matching assignment and ledger, or an empty database for a first deployment.
    Before releasing the lock it checks that the resulting ledger matches the final digest.
-   The migration command receives the direct Preview connection and local process settings. It receives no provisioning tokens.
 5. The provisioner scopes sensitive connection URLs and the plain `PREVIEW_DATABASE_HOST`, `PREVIEW_MIGRATED_COMMIT` and `PREVIEW_OPERATION` values to the standing Preview.
    It checks the scopes and markers before sending a single deployment request.
    The operation identifier binds the commit, workflow run, attempt and request to the provider record.
@@ -96,9 +114,12 @@ It reads back each inventory after cleanup. Repeating a completed cleanup has no
 Run the fixtures in this repository.
 
 ```sh
-node --test .github/actions/preview-provision/provision.test.mjs
+node --test .github/actions/preview-provision/{provision,migration}.test.mjs
 node --test .github/actions/migrate-locked/migrate-locked.test.mjs
 ```
+
+The Preview Provision Self-Test also runs `migration.docker.test.mjs`.
+It needs Docker and the Node image. It checks isolation with a product dependency that tests access to the runner.
 
 From the reviewed product checkout, use the path to this action's `provision.mjs`.
 

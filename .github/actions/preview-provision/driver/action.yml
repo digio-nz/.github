@@ -1,0 +1,10 @@
+name: Preview database driver
+description: Prepare the pinned PostgreSQL client without a product checkout.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npm ci --ignore-scripts --no-audit --no-fund
+        mv node_modules "$RUNNER_TEMP/preview-driver"

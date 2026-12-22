@@ -1,0 +1,7 @@
+{
+  "name": "preview-driver",
+  "private": true,
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

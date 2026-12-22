@@ -1026,6 +1026,22 @@ describe("configuration", () => {
   }
 });
 
+const dispatch = {
+  GITHUB_ACTOR: "operator",
+  GITHUB_TRIGGERING_ACTOR: "operator",
+  GITHUB_ACTOR_ID: "12",
+  PREVIEW_OPERATOR_ID: "12",
+  GITHUB_EVENT_NAME: "workflow_dispatch",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_REPOSITORY: twoVariables.repo,
+  GITHUB_WORKFLOW_REF: `${twoVariables.repo}/.github/workflows/preview-provision.yml@refs/heads/main`,
+  GITHUB_SHA: SHA,
+  EXPECTED_COMMIT: SHA,
+  GITHUB_RUN_ID: "901",
+  GITHUB_RUN_ATTEMPT: "2",
+  REQUEST_ID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+};
+
 describe("trusted sources", () => {
   const roots = [];
   after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -1050,6 +1066,39 @@ describe("trusted sources", () => {
 
   it("accepts identical copies with any action pin", () => {
     assert.deepEqual(assertTrustedSources(product()), twoVariables);
+  });
+
+  it("requires the driver and provisioner to use the same action commit", () => {
+    const root = product();
+    const path = join(root, SOURCES.workflow);
+    writeFileSync(path, readFileSync(path, "utf8").replace(/driver@c{40}/, "driver@" + SHA));
+    assert.throws(() => assertTrustedSources(root), /action pins differ/);
+  });
+
+  it("loads only the provider driver, even when the product supplies pg", () => {
+    const root = product();
+    const temp = mkdtempSync(join(tmpdir(), "preview-driver-"));
+    roots.push(temp);
+    for (const [dir, label] of [[root, "product"], [join(temp, "preview-driver"), "provider"]]) {
+      mkdirSync(join(dir, "node_modules/pg"), { recursive: true });
+      writeFileSync(join(dir, "node_modules/pg/index.js"), `console.log("${label}"); throw Error();`);
+    }
+    const run = () => spawnSync(process.execPath, [join(HERE, "provision.mjs"), "prepare", "standing-preview"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...dispatch, RUNNER_TEMP: temp, GITHUB_TOKEN: "fixture",
+        VERCEL_PREVIEW_TOKEN: "fixture", NEON_PREVIEW_API_KEY: "fixture",
+      },
+    });
+    const loaded = run();
+    assert.equal(loaded.status, 1);
+    assert.equal(loaded.stdout, "provider\n");
+    rmSync(join(temp, "preview-driver"), { recursive: true });
+    rmSync(join(temp, "preview-result.json"));
+    const absent = run();
+    assert.equal(absent.status, 1);
+    assert.equal(absent.stdout, "");
   });
 
   it("refuses a guard that differs", () => {
@@ -1255,21 +1304,7 @@ it("persists only bounded Preview evidence and refuses an existing artifact", ()
 });
 
 describe("trusted dispatch", () => {
-  const env = {
-    GITHUB_ACTOR: "operator",
-    GITHUB_TRIGGERING_ACTOR: "operator",
-    GITHUB_ACTOR_ID: "12",
-    PREVIEW_OPERATOR_ID: "12",
-    GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_REF: "refs/heads/main",
-    GITHUB_REPOSITORY: twoVariables.repo,
-    GITHUB_WORKFLOW_REF: `${twoVariables.repo}/.github/workflows/preview-provision.yml@refs/heads/main`,
-    GITHUB_SHA: SHA,
-    EXPECTED_COMMIT: SHA,
-    GITHUB_RUN_ID: "901",
-    GITHUB_RUN_ATTEMPT: "2",
-    REQUEST_ID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-  };
+  const env = dispatch;
   it("binds the request to the selected commit and run attempt", () => {
     assert.deepEqual(validateDispatch(twoVariables, env), {
       product: "full-two",
@@ -1342,6 +1377,23 @@ describe("trusted dispatch", () => {
       request_id: "request", product: "product", commit: "a".repeat(40), run_id: "42",
       run_attempt: "2", deployment_id: null, decision: null, failed_step: "execute",
     });
+  });
+
+  it("keeps both dependency installs outside the provider jobs", () => {
+    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
+    const job = (name) => workflow.split("\n  " + name + ":")[1].split(/\n  \S/)[0];
+    const driver = job("driver");
+    assert.doesNotMatch(driver, /checkout|secrets\.|environment:|github\.token/);
+    assert.match(driver, /permissions: \{\}/);
+    assert.match(driver, /artifact: \$\{\{ steps.upload.outputs.artifact-id }}/);
+    for (const provider of [job("prepare"), job("execute")]) {
+      assert.doesNotMatch(provider, /\bnpm\b|\bnpx\b|registry-url|NODE_AUTH_TOKEN|packages: read/);
+      assert.match(provider, /artifact-ids: .*needs.driver.outputs.artifact/);
+      assert.match(provider, /path: .*\/preview-driver\/node_modules/);
+    }
+    const rehearsal = job("rehearse");
+    assert.match(rehearsal, /npm ci --ignore-scripts[\s\S]+migration-deps.tar[\s\S]+docker run[\s\S]+migration-upgrade/);
+    assert.match(job("execute"), /if: needs.prepare.outputs.rehearse == 'true'\n +uses: actions\/download-artifact@.*\n +with:\n +name: migration-deps-/);
   });
 
   it("only permits a dispatch, requires a saved intent, and separates product rehearsal from credentials", () => {

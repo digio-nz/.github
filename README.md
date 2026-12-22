@@ -49,7 +49,7 @@ The README of each action states its inputs. [`release-lib`](.github/actions/rel
 Run the offline checks:
 
 ```sh
-node --test .github/actions/preview-provision/provision.test.mjs
+node --test .github/actions/preview-provision/{provision,migration}.test.mjs
 node --test '.github/actions/production-build/*.test.mjs'
 node --test '.github/actions/release-lib/*.test.mjs'
 node --test .github/actions/release-proof/release-proof.test.mjs
@@ -66,5 +66,7 @@ bash .github/actions/package-release/release-selftest.sh
 The gate tests use Bash, Git, Node, npm, Python with PyYAML, and Actionlint.
 The package release tests use local repositories and registry stubs.
 The Gated release tests use stub APIs. The wiring test in `release-lib` needs Python with PyYAML.
+
+The container test of `preview-provision` needs Docker and the Node image. Its check workflow runs it.
 The database test of `migrate-locked` needs a disposable Postgres, and only its check workflow runs it.
 The check workflows run the tests on pull requests that change these actions or workflows.
