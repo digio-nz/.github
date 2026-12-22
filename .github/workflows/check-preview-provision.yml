@@ -6,6 +6,8 @@ on:
   pull_request:
     paths:
       - ".github/actions/preview-provision/**"
+      - ".github/actions/migrate-locked/**"
+      - ".github/actions/release-lib/**"
       - ".github/workflows/check-preview-provision.yml"
 
 permissions:
@@ -29,5 +31,14 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "26"
+      - name: Prepare the locked database driver
+        uses: ./.github/actions/preview-provision/driver
+      - name: Load the driver without product dependencies
+        run: |
+          mkdir "$RUNNER_TEMP/download"
+          mv "$RUNNER_TEMP/preview-driver" "$RUNNER_TEMP/download/node_modules"
+          node -e 'if (!require(process.env.RUNNER_TEMP + "/download/node_modules/pg").Client) process.exit(1)'
+      - name: Install PyYAML
+        run: python3 -m pip install --user PyYAML
       - name: Self-Test the Provisioner
         run: node --test '.github/actions/preview-provision/*.test.mjs'

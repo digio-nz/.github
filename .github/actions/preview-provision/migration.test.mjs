@@ -35,13 +35,18 @@ function fixture(t, command) {
 set -eu
 cd "$(dirname "$0")"
 export HOME="$PWD" npm_config_offline=true
-echo "$*" >> calls
-case "$1 $2" in
-  "exec --workdir")
+node -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "$@" >> calls
+case "$*" in
+  "run "*)
+    if [ -e fail-start ]; then exit 125; fi ;;
+  *run-migration.mjs*)
     touch started
     if [ -e wait ]; then exec sleep 15; fi
     exec node "${join(import.meta.dirname, "run-migration.mjs")}" "\${!#}" ;;
-  "rm --force") touch removed ;;
+  "rm --force "*)
+    if [ -e fail-start ]; then echo "No such container" >&2; exit 1; fi
+    if [ -e fail-once ]; then rm fail-once; exit 1; fi
+    touch removed ;;
 esac
 `,
     { mode: 0o755 },
@@ -63,8 +68,9 @@ esac
       return { rows: [{ ledger: null }] };
     }
   }
-  const run = () =>
+  const run = (signal) =>
     migratePreview({
+      signal,
       Client,
       cwd,
       log: () => {},
@@ -101,8 +107,16 @@ it("runs the product dependency with only the direct URL and closes the containe
   assert.deepEqual(events, ["locked", "checked", "verified", "unlocked", "ended"]);
   const calls = readFileSync(join(cwd, "calls"), "utf8");
   assert.ok(!calls.includes(direct));
-  assert.match(calls, /--user node --cap-drop=ALL --security-opt=no-new-privileges/);
-  assert.match(calls, /--env DATABASE_URL --env GITHUB_ACTIONS --env FCD_MIGRATION_TARGET/);
+  const commands = calls.trim().split("\n").map((line) => JSON.parse(line));
+  const options = (args, name) => args.flatMap((arg, i) =>
+    arg === name ? [args[i + 1]] : arg.startsWith(name + "=") ? [arg.slice(name.length + 1)] : [],
+  );
+  const start = commands.find(([command]) => command === "run");
+  assert.deepEqual(options(start, "--user"), ["node"]);
+  assert.ok(options(start, "--cap-drop").includes("ALL"));
+  assert.ok(options(start, "--security-opt").includes("no-new-privileges"));
+  const migration = commands.find((args) => args.includes("/actions/preview-provision/run-migration.mjs"));
+  assert.deepEqual(options(migration, "--env").sort(), ["DATABASE_URL", "FCD_MIGRATION_TARGET", "GITHUB_ACTIONS"]);
 });
 
 it("removes a failed migration before closing the session without verifying success", async (t) => {
@@ -123,4 +137,27 @@ it("removes the container on lock loss while the Docker client is waiting", { ti
   session.emit("end");
   await failed;
   assert.deepEqual(events, ["locked", "checked", "ended"]);
+});
+
+it("preserves a Docker startup failure when there is no container to remove", async (t) => {
+  const { cwd, events, run } = fixture(t, "exit 0");
+  writeFileSync(join(cwd, "fail-start"), "");
+  await assert.rejects(run(), { code: 125 });
+  assert.deepEqual(events, []);
+  assert.ok(!existsSync(join(cwd, "started")));
+});
+
+it("does not start Docker for an already cancelled migration", async (t) => {
+  const { cwd, events, run } = fixture(t, "exit 0");
+  await assert.rejects(run(AbortSignal.abort()), { name: "AbortError" });
+  assert.deepEqual(events, []);
+  assert.ok(!existsSync(join(cwd, "calls")));
+});
+
+it("retries a transient removal failure before releasing the lock", async (t) => {
+  const { cwd, events, run } = fixture(t, "exit 0");
+  writeFileSync(join(cwd, "fail-once"), "");
+  await run();
+  assert.ok(!existsSync(join(cwd, "fail-once")));
+  assert.deepEqual(events, ["locked", "checked", "verified", "unlocked", "ended"]);
 });

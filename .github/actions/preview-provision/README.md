@@ -42,7 +42,7 @@ It has no product checkout or repository permissions.
 The two jobs with provider credentials download that job's artifact by ID.
 They use this client for the ledger and lock. Neither job installs dependencies.
 
-Only the rehearsal job can read private packages.
+Only the rehearsal job can download private packages from the registry. Execution receives the installed packages in a one-day archive.
 It installs the product dependencies with scripts disabled and archives them before rehearsal.
 The rehearsal container reads the checkout and the migration input. It shares the network of the disposable Postgres service.
 
@@ -111,7 +111,7 @@ It reads back each inventory after cleanup. Repeating a completed cleanup has no
 
 ## Offline verification and read-only checks
 
-Run the fixtures in this repository.
+Run the fixtures in this repository with Node and Python 3 with PyYAML.
 
 ```sh
 node --test .github/actions/preview-provision/{provision,migration}.test.mjs

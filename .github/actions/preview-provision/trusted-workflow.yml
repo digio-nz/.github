@@ -52,7 +52,7 @@ jobs:
 
   reject:
     needs: [driver, prepare]
-    if: always() && needs.prepare.result == 'skipped' && needs.driver.result != 'failure'
+    if: always() && needs.prepare.result == 'skipped' && needs.driver.result == 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -162,11 +162,13 @@ jobs:
           path: ${{ runner.temp }}
       - name: Rehearse on disposable Postgres
         run: |
-          docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
-            --network "container:${{ job.services.postgres.id }}" --env GITHUB_ACTIONS=true --env HOME=/tmp \
+          chmod a+r "$RUNNER_TEMP/migration-input.json"
+          docker run --rm --user node --cap-drop=ALL --security-opt=no-new-privileges \
+            --network "container:${{ job.services.postgres.id }}" --env GITHUB_ACTIONS=true \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/app,readonly" --workdir /app \
             --mount "type=bind,src=$RUNNER_TEMP/migration-input.json,dst=/input.json,readonly" \
-            node:26-bookworm sh -ec '
+            node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be sh -ec '
+              git config --global --add safe.directory /app
               npx --no-install tsx scripts/ci/migration-upgrade.ts --standing /input.json /tmp/proof.json >&2
               cat /tmp/proof.json
             ' > "$RUNNER_TEMP/migration-proof.json"
@@ -253,11 +255,16 @@ jobs:
         env:
           REQUEST_ID: ${{ inputs.request_id }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
-          STAGE: ${{ needs.driver.result == 'failure' && 'driver' || needs.prepare.result != 'success' && 'prepare' || needs.execute.result == 'skipped' && 'rehearse' || 'execute' }}
+          DRIVER_RESULT: ${{ needs.driver.result }}
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          EXECUTE_RESULT: ${{ needs.execute.result }}
         run: |
           jq -n '{request_id:env.REQUEST_ID,product:(env.GITHUB_REPOSITORY|split("/")[1]),commit:env.EXPECTED_COMMIT,
             run_id:env.GITHUB_RUN_ID,run_attempt:env.GITHUB_RUN_ATTEMPT,deployment_id:null,decision:null,
-            failed_step:env.STAGE}' > "$RUNNER_TEMP/preview-result.json"
+            failed_step:(if env.DRIVER_RESULT != "success" then "driver"
+              elif env.PREPARE_RESULT != "success" then "prepare"
+              elif env.EXECUTE_RESULT == "skipped" then "rehearse"
+              else "execute" end)}' > "$RUNNER_TEMP/preview-result.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: preview-result-${{ github.run_id }}-${{ github.run_attempt }}

@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { readWorkflow } from "./workflow-fixture.mjs";
 import { assertPreviewDatabase } from "./guard.mjs";
 import {
   apiClient,
@@ -1341,74 +1342,111 @@ describe("trusted dispatch", () => {
     assert.throws(() => parseArgs(["cleanup", "standing-preview"]));
     assert.equal(parseArgs(["prepare", "standing-preview"]).selector, "standing-preview");
   });
-  it("fails a refused request without checking out code or reading credentials", () => {
-    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
-    const reject = workflow.split("\n  reject:")[1].split(/\n  \S/)[0];
-    assert.match(reject, /permissions: \{\}/);
-    assert.doesNotMatch(reject, /environment:|secrets\.|uses:/);
-    const script = reject.split("run: |\n")[1];
-    const result = spawnSync("bash", ["-ec", script], { env: {}, encoding: "utf8" });
+  it("refuses a skipped authorization without mistaking driver failure or cancellation for refusal", () => {
+    const { reject } = readWorkflow().jobs;
+    assert.deepEqual(reject.permissions, {});
+    assert.equal(reject.environment, undefined);
+    assert.doesNotMatch(JSON.stringify(reject), /secrets\./);
+    assert.deepEqual(new Set(reject.needs), new Set(["driver", "prepare"]));
+    const refused = (driver, prepare) => {
+      const results = { driver, prepare };
+      return reject.if.split(/\s*&&\s*/).every((term) => {
+        if (term === "always()") return true;
+        const match = /^needs\.(driver|prepare)\.result\s*(==|!=)\s*'([^']+)'$/.exec(term);
+        assert.ok(match, "Unsupported refusal condition: " + term);
+        return (results[match[1]] === match[3]) === (match[2] === "==");
+      });
+    };
+    assert.ok(reject.if.includes("always()"));
+    assert.equal(refused("skipped", "skipped"), true);
+    for (const result of ["failure", "cancelled"]) assert.equal(refused(result, "skipped"), false);
+    assert.equal(refused("success", "success"), false);
+    assert.ok(reject.steps.every((step) => !step.uses && step.run));
+    const result = spawnSync("bash", ["-ec", reject.steps.map((step) => step.run).join("\n")], { env: {}, encoding: "utf8" });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /::error::Preview request refused/);
   });
 
-  it("reports an execution setup failure unless the action already published a result", (t) => {
-    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
-    const [execute, report] = workflow.split("\n  execute:")[1].split("\n  report-failure:");
-    assert.ok(execute.includes("result_upload: ${{ steps.upload.outcome }}"));
-    assert.match(execute, /- id: upload\n +if: always\(\) .*\n +uses: actions\/upload-artifact@/);
-    assert.match(report, /inputs.target == 'standing-preview' && needs.execute.outputs.result_upload != 'success'\n    runs-on:/);
-    assert.match(report, /needs.execute.result == 'skipped' && 'rehearse' \|\| 'execute'/);
-    assert.match(report, /permissions: \{\}/);
-    assert.doesNotMatch(report, /secrets\.|environment:/);
+  it("reports the failed stage when no execution result was uploaded", (t) => {
+    const { execute, "report-failure": report } = readWorkflow().jobs;
+    const upload = execute.steps.find((step) => step.id === "upload");
+    assert.equal(execute.outputs.result_upload, "${{ steps.upload.outcome }}");
+    assert.match(upload.uses, /^actions\/upload-artifact@/);
+    assert.match(upload.if, /always\(\)/);
+    assert.match(report.if, /inputs.target == 'standing-preview'/);
+    assert.match(report.if, /needs.execute.outputs.result_upload != 'success'/);
+    assert.deepEqual(report.permissions, {});
+    assert.equal(report.environment, undefined);
+    assert.doesNotMatch(JSON.stringify(report), /secrets\./);
     const dir = mkdtempSync(join(tmpdir(), "preview-report-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const command = report.split("run: |\n")[1].split("\n      - uses:")[0];
-    const run = spawnSync("bash", ["-ec", command], {
-      env: {
-        PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "org/product",
-        REQUEST_ID: "request", EXPECTED_COMMIT: "a".repeat(40), GITHUB_SHA: "b".repeat(40),
-        GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "2", STAGE: "execute",
-      },
-      encoding: "utf8",
-    });
-    assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, "preview-result.json"), "utf8")), {
-      request_id: "request", product: "product", commit: "a".repeat(40), run_id: "42",
-      run_attempt: "2", deployment_id: null, decision: null, failed_step: "execute",
-    });
+    const step = report.steps.find((step) => step.run?.includes("preview-result.json"));
+    for (const [driver, prepare, execute, expected] of [
+      ["skipped", "skipped", "skipped", "driver"],
+      ["cancelled", "skipped", "skipped", "driver"],
+      ["failure", "skipped", "skipped", "driver"],
+      ["success", "failure", "skipped", "prepare"],
+      ["success", "success", "skipped", "rehearse"],
+      ["success", "success", "failure", "execute"],
+    ]) {
+      const values = {
+        "needs.driver.result": driver, "needs.prepare.result": prepare, "needs.execute.result": execute,
+        "inputs.request_id": "request", "inputs.expected_commit": "a".repeat(40),
+      };
+      const env = { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "org/product",
+        GITHUB_SHA: "b".repeat(40), GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "2" };
+      for (const [key, input] of Object.entries(step.env)) {
+        const field = input.match(/^\$\{\{\s*([\w.]+)\s*}}$/)?.[1];
+        assert.ok(Object.hasOwn(values, field), "Unexpected report input: " + input);
+        env[key] = values[field];
+      }
+      const run = spawnSync("bash", ["-ec", step.run], { env, encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, "preview-result.json"), "utf8")), {
+        request_id: "request", product: "product", commit: "a".repeat(40), run_id: "42",
+        run_attempt: "2", deployment_id: null, decision: null, failed_step: expected,
+      });
+    }
   });
 
-  it("keeps both dependency installs outside the provider jobs", () => {
-    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
-    const job = (name) => workflow.split("\n  " + name + ":")[1].split(/\n  \S/)[0];
-    const driver = job("driver");
-    assert.doesNotMatch(driver, /checkout|secrets\.|environment:|github\.token/);
-    assert.match(driver, /permissions: \{\}/);
-    assert.match(driver, /artifact: \$\{\{ steps.upload.outputs.artifact-id }}/);
-    for (const provider of [job("prepare"), job("execute")]) {
-      assert.doesNotMatch(provider, /\bnpm\b|\bnpx\b|registry-url|NODE_AUTH_TOKEN|packages: read/);
-      assert.match(provider, /artifact-ids: .*needs.driver.outputs.artifact/);
-      assert.match(provider, /path: .*\/preview-driver\/node_modules/);
+  it("keeps dependency installs and package permissions outside the provider jobs", () => {
+    const workflow = readWorkflow();
+    const { driver, prepare, execute, rehearse } = workflow.jobs;
+    const permissions = (job) => job.permissions ?? workflow.permissions;
+    const actions = (job, kind) => job.steps.filter((step) => step.uses?.startsWith(kind + "@"));
+    assert.deepEqual(permissions(driver), {});
+    assert.equal(driver.environment, undefined);
+    assert.doesNotMatch(JSON.stringify(driver), /checkout|secrets\.|github\.token/);
+    const [upload] = actions(driver, "actions/upload-artifact");
+    assert.equal(driver.outputs.artifact, "${{ steps." + upload.id + ".outputs.artifact-id }}");
+    for (const job of [prepare, execute]) {
+      assert.deepEqual(permissions(job), { actions: "read", contents: "read", "pull-requests": "read" });
+      assert.doesNotMatch(JSON.stringify(job.steps), /\bnpm\b|\bnpx\b|registry-url|NODE_AUTH_TOKEN/);
+      const downloads = actions(job, "actions/download-artifact");
+      const driverDownload = downloads.find(({ with: inputs }) => inputs.path === "${{ runner.temp }}/preview-driver/node_modules");
+      assert.ok(driverDownload);
+      assert.match(driverDownload.with["artifact-ids"], /^\$\{\{\s*needs\.driver\.outputs\.artifact(\s*\|\|\s*'invalid')?\s*}}$/);
+      assert.equal(driverDownload.with["merge-multiple"], true);
     }
-    const rehearsal = job("rehearse");
-    assert.match(rehearsal, /npm ci --ignore-scripts[\s\S]+migration-deps.tar[\s\S]+docker run[\s\S]+migration-upgrade/);
-    assert.match(job("execute"), /if: needs.prepare.outputs.rehearse == 'true'\n +uses: actions\/download-artifact@.*\n +with:\n +name: migration-deps-/);
+    assert.equal(permissions(rehearse).packages, "read");
+    const dependencies = actions(rehearse, "actions/upload-artifact").find((step) => step.with.name.startsWith("migration-deps-"));
+    const download = actions(execute, "actions/download-artifact").find((step) => step.with.name === dependencies.with.name);
+    assert.equal(download.with.path, "${{ runner.temp }}/dependencies");
+    assert.equal(download.if, "needs.prepare.outputs.rehearse == 'true'");
+    const install = rehearse.steps.find((step) => /\bnpm\s+ci\b/.test(step.run));
+    assert.match(install.run, /--ignore-scripts\b/);
+    assert.ok(rehearse.steps.indexOf(install) < rehearse.steps.indexOf(dependencies));
   });
 
   it("only permits a dispatch, requires a saved intent, and separates product rehearsal from credentials", () => {
-    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
-    assert.match(workflow, /^on:\n  workflow_dispatch:/m);
-    assert.doesNotMatch(workflow, /workflow_run:|pull_request_target:|pull_request:|push:|merge_group:/);
-    const rehearsal = workflow.slice(
-      workflow.indexOf("\n  rehearse:"),
-      workflow.indexOf("\n  execute:"),
-    );
-    assert.ok(rehearsal.includes("migration-upgrade.ts --standing"));
-    assert.doesNotMatch(rehearsal, /secrets\.|OP_SERVICE|environment: preview-provision/);
-    assert.ok(workflow.includes("needs.prepare.result == 'success'"));
-    assert.ok(workflow.includes("cancel-in-progress: false"));
-    assert.ok(workflow.includes("preview-intent-"));
-    assert.ok(workflow.includes("preview-result-"));
+    const workflow = readWorkflow();
+    assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+    const { prepare, rehearse, execute } = workflow.jobs;
+    assert.equal(rehearse.environment, undefined);
+    assert.doesNotMatch(JSON.stringify(rehearse), /secrets\.|OP_SERVICE/);
+    assert.match(execute.if, /needs\.prepare\.result == 'success'/);
+    assert.equal(workflow.concurrency["cancel-in-progress"], false);
+    assert.ok(prepare.steps.some((step) => step.with?.name?.startsWith("preview-intent-")));
+    assert.ok(execute.steps.some((step) => step.with?.name?.startsWith("preview-result-")));
   });
 });

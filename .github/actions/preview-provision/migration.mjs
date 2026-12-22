@@ -13,9 +13,22 @@ export async function migratePreview(options) {
     signal?.throwIfAborted();
     return exec("docker", args, { env: { PATH: process.env.PATH, ...env }, signal, killSignal: "SIGKILL" });
   };
-  let removing;
-  function remove() {
-    return (removing ??= docker(["rm", "--force", name]));
+  options.signal?.throwIfAborted();
+  let started = false;
+  let removalAttempted = false;
+  async function remove() {
+    if (removalAttempted) return;
+    removalAttempted = true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await docker(["rm", "--force", name]);
+        return;
+      } catch (error) {
+        if (!started && /no such container/i.test(error.stderr ?? "")) return;
+      }
+    }
+    console.error(`::error::Could not remove migration container ${name}. Check it before retrying.`);
+    if (started) throw new Error("Migration container removal failed");
   }
 
   try {
@@ -26,10 +39,11 @@ export async function migratePreview(options) {
         "--mount", mount(join(process.env.RUNNER_TEMP, "candidate.tar"), "/candidate.tar"),
         "--mount", mount(join(process.env.RUNNER_TEMP, "dependencies/migration-deps.tar"), "/deps.tar"),
         "--mount", mount(join(import.meta.dirname, ".."), "/actions"),
-        "node:26-bookworm-slim", "sleep", "infinity",
+        "node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214", "sleep", "infinity",
       ],
       options.signal,
     );
+    started = true;
     await docker(
       ["exec", name, "sh", "-ec", "mkdir app && cd app && tar -xf /candidate.tar && tar -xf /deps.tar"],
       options.signal,
