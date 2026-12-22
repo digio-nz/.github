@@ -381,3 +381,22 @@ describe("migrate-locked in a Preview build", () => {
     assert.match(result.stderr, /no installed pg/);
   });
 });
+
+describe("standing rehearsal", () => {
+  it("checks evidence on the locked session before starting the migration", async () => {
+    const db = fakeDatabase();
+    let started = false;
+    await assert.rejects(migrateLocked({
+      env: ENV, cwd: checkout(), Client: db.Client, log: () => {},
+      beforeMigrate: async (client) => {
+        assert.equal(client, db.client);
+        assert.ok(db.queries.some(sql => sql.startsWith("SELECT pg_advisory_lock")));
+        assert.ok(!db.queries.some(sql => sql.startsWith("SELECT pg_advisory_unlock")));
+        throw new Error("changed evidence");
+      },
+      run: async () => { started = true; return 0; },
+    }), /changed evidence/);
+    assert.equal(started, false);
+    assert.equal(db.ended, 1);
+  });
+});

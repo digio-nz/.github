@@ -5,7 +5,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 args=("$MODE")
-[ -z "${SELECTOR:-}" ] || args+=("$SELECTOR")
+[ -z "${TARGET:-}" ] || args+=("$TARGET")
 args+=(--root "$ROOT")
 
 if [ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then

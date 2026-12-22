@@ -23,21 +23,30 @@ import {
   assertTrustedSources,
   parseArgs,
   parseConfig,
-  provisionPreview,
-  selectPreview,
+  prepare,
+  execute,
+  cleanupPreview,
+  validateDispatch,
+  ledgerDigest,
+  inventory,
   SOURCES,
 } from "./provision.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHA = "a".repeat(40);
 const OTHER_SHA = "b".repeat(40);
-const PR = "pr:7";
 const FEATURE = "feature/example";
 
 const threeVariables = {
   schema: 1,
+  migrationLockKey: "42",
   repo: "digio-nz/full-three",
-  vercel: { project: "prj_three", team: "team_shared", name: "full-three" },
+  vercel: {
+    standingHost: "fixture-standing.vercel.app",
+    project: "prj_three",
+    team: "team_shared",
+    name: "full-three",
+  },
   neon: {
     project: "three-preview-1",
     root: { branch: "br-three-root", endpoint: "ep-three-root" },
@@ -52,8 +61,14 @@ const threeVariables = {
 };
 const twoVariables = {
   schema: 1,
+  migrationLockKey: "42",
   repo: "digio-nz/full-two",
-  vercel: { project: "prj_two", team: "team_shared", name: "full-two" },
+  vercel: {
+    standingHost: "fixture-standing.vercel.app",
+    project: "prj_two",
+    team: "team_shared",
+    name: "full-two",
+  },
   neon: {
     project: "two-preview-2",
     root: { branch: "br-two-root", endpoint: "ep-two-root" },
@@ -103,6 +118,7 @@ function fixture(config) {
   };
   const ciRun = (overrides = {}) => ({
     id: 555,
+    run_attempt: 1,
     path: ".github/workflows/ci.yml",
     status: "completed",
     conclusion: "success",
@@ -142,8 +158,6 @@ function fixture(config) {
     returnedTarget: null,
     returnedSha: SHA,
     standingSha: SHA,
-    race: false,
-    stale: false,
     wrongUri: false,
     ignoredWrite: false,
     productionDrift: false,
@@ -152,11 +166,9 @@ function fixture(config) {
     coupledReadBack: false,
     failedWrite: false,
     envPagination: undefined,
-    prReads: 0,
     ciRun: ciRun(),
-    runs: [ciRun(), ciRun({ id: 556, event: "merge_group", head_branch: "gh-readonly-queue/x" })],
+    runs: [ciRun(), ciRun({ id: 556, event: "merge_group", head_branch: "gh-readonly-queue/main/x" })],
     openPulls: [{ number: 7 }],
-    files: [{ filename: "src/app.ts" }],
     deployments: [],
   };
   const detail = (id) => ({
@@ -196,26 +208,27 @@ function fixture(config) {
       if (state.driftOnDelete) state.production.updatedAt = 4;
       return {};
     }
-    if (service === "github" && path === `/repos/${repo}/pulls/7`) {
-      state.prReads += 1;
-      result =
-        state.stale && state.prReads > 1 ? { ...pr, head: { ...pr.head, sha: OTHER_SHA } } : pr;
-    } else if (service === "github" && path.startsWith(`/repos/${repo}/pulls/7/files?`)) {
-      const query = new URLSearchParams(path.split("?")[1]);
-      const size = Number(query.get("per_page"));
-      const start = (Number(query.get("page")) - 1) * size;
-      result = state.files.slice(start, start + size);
-    } else if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
+    if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
       const query = new URLSearchParams(path.split("?")[1]);
       const sha = query.get("head_sha");
       const size = Number(query.get("per_page"));
       const start = (Number(query.get("page") ?? 1) - 1) * size;
-      const runs = query.has("status") ? state.filteredRuns ?? state.runs : state.runs;
+      const runs = query.has("status") ? (state.filteredRuns ?? state.runs) : state.runs;
       result = { workflow_runs: runs.filter((run) => run.head_sha === sha).slice(start, start + size) };
-    } else if (service === "github" && path === `/repos/${repo}/actions/runs/555`)
-      result = state.ciRun;
+    } else if (service === "github" && path === `/repos/${repo}/actions/runs/555`) result = state.ciRun;
+    else if (service === "github" && path.includes("/attempts/1/jobs?"))
+      result = {
+        jobs:
+          state.jobs ?? ["Check", "E2E"].map((name) => ({ name, conclusion: "success", head_sha: SHA })),
+      };
     else if (service === "github" && path.startsWith(`/repos/${repo}/pulls?`))
-      result = state.openPulls;
+      result = path.includes("state=closed")
+        ? (state.closedPulls ?? [{ ...pr, state: "closed" }])
+        : state.openPulls;
+    else if (path.startsWith("/v4/aliases/"))
+      result = state.alias
+        ? { alias: vercel.standingHost, projectId: vercel.project, deploymentId: state.alias }
+        : null;
     else if (service === "github" && path === `/repos/${repo}`) result = { id: 42 };
     else if (service === "github" && path.endsWith("/git/ref/heads/main"))
       result = { object: { sha: SHA } };
@@ -249,11 +262,7 @@ function fixture(config) {
       result = { branch: parent };
     else if (path === `/projects/${neon.project}/branches/${neon.root.branch}/endpoints`)
       result = { endpoints: state.rootEndpoints };
-    else if (path === `/projects/${neon.project}/branches` && body) {
-      state.branches.push(child);
-      if (state.race) throw new Error("Lost create response");
-      result = { branch: child };
-    } else if (path.startsWith(`/projects/${neon.project}/branches?`))
+    else if (path.startsWith(`/projects/${neon.project}/branches?`))
       result = { branches: state.branches };
     else if (path === `/projects/${neon.project}/branches/${child.id}/endpoints`)
       result = { endpoints: [state.endpoint] };
@@ -266,18 +275,26 @@ function fixture(config) {
     else if (path.startsWith("/v7/deployments?")) result = { deployments: state.deployments };
     else if (path.startsWith("/v13/deployments?")) {
       state.deployRef = body.gitSource.ref;
+      state.alias = "dpl_TEST";
+      state.operation = body.meta.previewOperation;
+      state.deployments.push({ uid: "dpl_TEST" });
       state.readyState = state.retryReadyState ?? state.readyState;
       result = { ...detail("dpl_TEST"), readyState: "QUEUED" };
     } else if (path.startsWith("/v13/deployments/dpl_TEST?")) {
       project.targets.preview = { id: "dpl_TEST" };
       if (state.driftDuringBuild) state.production.updatedAt = 3;
       result = detail("dpl_TEST");
+      result.meta.previewOperation = state.operation;
     } else if (path.startsWith("/v13/deployments/")) {
       const id = path.split("/")[3].split("?")[0];
       const existing = state.deployments.find((d) => d.uid === id);
       result = { ...detail(id), ...existing.detail };
     } else throw new Error(`Unexpected fixture request ${service} ${path}`);
-    if (path.startsWith("/v13/deployments/") && new URLSearchParams(path.split("?")[1]).get("withGitRepoInfo") !== "true") delete result.gitSource;
+    if (
+      path.startsWith("/v13/deployments/") &&
+      new URLSearchParams(path.split("?")[1]).get("withGitRepoInfo") !== "true"
+    )
+      delete result.gitSource;
     return structuredClone(result);
   };
   return {
@@ -290,8 +307,7 @@ function fixture(config) {
 
 const finding = (error) => error.exitCode === 1;
 
-const deploymentRequested = (f) =>
-  f.writes().some((call) => call.path.startsWith("/v13/deployments"));
+const deploymentRequested = (f) => f.writes().some((call) => call.path.startsWith("/v13/deployments"));
 
 for (const config of CONFIGS) {
   describe(`provisioning ${config.repo}`, () => {
@@ -301,92 +317,278 @@ for (const config of CONFIGS) {
       assert.equal(parseConfig(config), config);
     });
 
-    it("creates from the explicit root, scopes credentials to Preview and deploys the exact head", async () => {
+    const request = {
+      request_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      commit: SHA,
+      run_id: "1",
+      run_attempt: "1",
+      product: config.repo.split("/")[1],
+    };
+    function standing() {
       const f = fixture(config);
-      const result = await provisionPreview(f.api, config, "apply", PR);
-      assert.equal(result.sha, SHA);
-      assert.equal(result.branchId, "br-fixture");
-      assert.equal(result.deploymentId, "dpl_TEST");
-      assert.deepEqual(
-        f.writes().map((call) => [call.service, call.path.split("?")[0]]),
-        [
-          ["neon", `/projects/${neon.project}/branches`],
-          ["vercel", `/v10/projects/${vercel.project}/env`],
-          ["vercel", "/v13/deployments"],
-        ],
-      );
-      const [branchWrite, envWrite, deployWrite] = f.writes();
-      assert.deepEqual(branchWrite.body, {
-        branch: { name: `preview/${FEATURE}`, parent_id: neon.root.branch },
-        endpoints: [{ type: "read_write" }],
-      });
-      const scoped = { target: ["preview"], gitBranch: FEATURE };
-      assert.deepEqual(envWrite.body, [
-        ...variables.pooled.map((key) => ({
-          key,
-          value: uriOf(config, true),
-          type: "sensitive",
-          ...scoped,
-        })),
-        ...variables.direct.map((key) => ({
-          key,
-          value: uriOf(config),
-          type: "sensitive",
-          ...scoped,
-        })),
-        { key: "PREVIEW_DATABASE_HOST", value: hostOf(config), type: "plain", ...scoped },
-      ]);
-      assert.deepEqual(deployWrite.body, {
-        name: vercel.name,
-        project: vercel.project,
-        gitSource: { type: "github", repoId: 42, ref: FEATURE, sha: SHA },
-        meta: {
-          previewDatabaseBranch: "br-fixture",
-          previewDatabaseHost: hostOf(config),
-          previewProvisioner: "v1",
+      const state = f.state;
+      state.child.name = "preview/standing-preview";
+      state.branches.push(state.child);
+      state.deployRef = "standing-preview";
+      state.rows = [];
+      const Client = class {
+        async connect() {}
+        async end() {}
+        async query(sql) {
+          if (sql.includes("to_regclass"))
+            return { rows: [{ ledger: state.rows.length ? "ledger" : null }] };
+          return { rows: state.rows };
+        }
+      };
+      const prepareRun = () => prepare(f.api, config, request, Client);
+      const options = {
+        Client,
+        async migrate({ beforeMigrate, env }) {
+          assert.equal(env.VERCEL_PREVIEW_TOKEN, undefined);
+          assert.equal(env.NEON_PREVIEW_API_KEY, undefined);
+          await beforeMigrate(new Client());
+          state.migrated = true;
         },
+      };
+      const run = async ({ intent, input }, result = {}, overrides = {}) => {
+        const proof = input
+          ? {
+              ...input,
+              ledgerDigest: ledgerDigest(input.ledger),
+              clean: true,
+              upgrade: true,
+              readsAndWrites: true,
+            }
+          : null;
+        return execute(f.api, config, request, intent, proof, result, { ...options, ...overrides });
+      };
+      return { ...f, prepareRun, run, Client, options };
+    }
+
+    it("records intent, migrates under guard, builds once and reuses", async () => {
+      const f = standing();
+      const plan = await f.prepareRun();
+      assert.deepEqual(f.writes(), []);
+      assert.equal(plan.input.serving, null);
+      const result = await f.run(plan);
+      assert.equal(f.state.migrated, true);
+      assert.equal(result.decision, "created");
+      assert.equal(result.deployment_id, "dpl_TEST");
+      assert.equal(result.failed_step, null);
+      assert.deepEqual(
+        f.writes().map((w) => w.path.split("?")[0]),
+        [`/v10/projects/${vercel.project}/env`, "/v13/deployments"],
+      );
+      const [env, deploy] = f.writes();
+      assert.equal(deploy.body.meta.previewOperation, plan.intent.operation);
+      assert.deepEqual(deploy.body.gitSource, {
+        type: "github",
+        ref: "standing-preview",
+        repoId: 42,
+        sha: SHA,
       });
-      assert.ok(!JSON.stringify(result).includes("fixture-only"));
-    });
-
-    it("preserves the Production entry and target through a complete run", async () => {
-      const f = fixture(config);
-      const before = structuredClone([f.state.production, f.state.project.targets.production]);
-      await provisionPreview(f.api, config, "apply", PR);
-      assert.deepEqual([f.state.envs[0], f.state.project.targets.production], before);
-      assert.ok(f.writes().every((call) => !JSON.stringify(call.body).includes('"production"')));
-    });
-
-    it("fails a read-only check on missing provisioning without creating anything", async () => {
-      const f = fixture(config);
-      await assert.rejects(provisionPreview(f.api, config, "check", PR), /branch is missing/);
+      assert.ok(
+        env.body.every((e) => e.gitBranch === "standing-preview" && e.target.join(",") === "preview"),
+      );
+      assert.equal(env.body.find((e) => e.key === "PREVIEW_MIGRATED_COMMIT").value, SHA);
+      assert.equal(env.body.find((e) => e.key === "DATABASE_URL").value, uriOf(config, true));
+      assert.ok(!JSON.stringify(plan).includes("fixture-only"));
+      f.calls.length = 0;
+      const repeat = await f.prepareRun();
+      assert.equal(repeat.input, undefined);
+      assert.equal((await f.run(repeat)).decision, "reused");
       assert.deepEqual(f.writes(), []);
     });
 
-    for (const race of [false, true]) {
-      it(`reuses a verified branch after an existing branch or lost create response, race=${race}`, async () => {
-        const f = fixture(config);
-        f.state.race = race;
-        if (!race) f.state.branches.push(f.state.child);
-        await provisionPreview(f.api, config, "apply", PR);
-        assert.equal(f.writes().filter((call) => call.service === "neon").length, race ? 1 : 0);
-        f.calls.length = 0;
-        const checked = await provisionPreview(f.api, config, "check", PR);
-        assert.equal(checked.verification, "metadata-only");
-        assert.deepEqual(f.writes(), []);
+    it("checks the ledger and assignment again inside the lock", async () => {
+      const f = standing();
+      f.state.alias = "dpl_PREVIOUS";
+      f.state.rows = [{ hash: "1".repeat(64), createdAt: "123" }];
+      f.state.deployments = [
+        {
+          uid: "dpl_PREVIOUS",
+          detail: { gitSource: { type: "github", ref: "standing-preview", repoId: 42, sha: OTHER_SHA } },
+        },
+      ];
+      const plan = await f.prepareRun();
+      assert.equal(plan.input.serving, OTHER_SHA);
+      await assert.rejects(
+        f.run(
+          plan,
+          {},
+          {
+            migrate: async (opts) => {
+              f.state.rows.push({ hash: "2".repeat(64), createdAt: "456" });
+              return f.options.migrate(opts);
+            },
+          },
+        ),
+        /stale rehearsal/,
+      );
+      assert.ok(!f.state.migrated);
+      assert.deepEqual(f.writes(), []);
+    });
+
+    it("refuses a displaced run and a missing rehearsal", async () => {
+      const f = standing();
+      const plan = await f.prepareRun();
+      await assert.rejects(
+        execute(f.api, config, { ...request, run_attempt: "2" }, plan.intent, null, {}, f.options),
+        /another request/,
+      );
+      await assert.rejects(
+        execute(f.api, config, request, plan.intent, null, {}, f.options),
+        /stale rehearsal/,
+      );
+      assert.deepEqual(f.writes(), []);
+    });
+
+    it("reconciles a lost response and never retries against a delayed inventory", async () => {
+      const f = standing();
+      const plan = await f.prepareRun();
+      const unavailable = async (...args) => {
+        const result = await f.api(...args);
+        if (args[1].startsWith("/v13/deployments?")) throw new Error("response lost");
+        return result;
+      };
+      await assert.rejects(
+        execute(
+          unavailable,
+          config,
+          request,
+          plan.intent,
+          {
+            ...plan.input,
+            ledgerDigest: ledgerDigest([]),
+            clean: true,
+            upgrade: true,
+            readsAndWrites: true,
+          },
+          {},
+          f.options,
+        ),
+        /response lost/,
+      );
+      f.state.alias = null;
+      f.state.deployments = [];
+      await assert.rejects(f.prepareRun(), /Unresolved deployment/);
+      f.state.deployments = [{ uid: "dpl_TEST" }];
+      f.state.readyState = "BUILDING";
+      const repeat = await f.prepareRun();
+      const joined = await f.run(
+        repeat,
+        {},
+        {
+          sleep: async () => {
+            f.state.readyState = "READY";
+            f.state.alias = "dpl_TEST";
+          },
+        },
+      );
+      assert.equal(joined.decision, "joined");
+      assert.equal(f.writes().filter((w) => w.path.startsWith("/v13/deployments?")).length, 1);
+    });
+
+    it("times out instead of creating a replacement for an unassigned ready deployment", async () => {
+      const f = standing();
+      await f.run(await f.prepareRun());
+      f.state.alias = null;
+      f.calls.length = 0;
+      let time = 0;
+      await assert.rejects(
+        f.run(
+          await f.prepareRun(),
+          {},
+          {
+            now: () => time,
+            sleep: async () => {
+              time += 1300000;
+            },
+          },
+        ),
+        /Timed out/,
+      );
+      assert.deepEqual(f.writes(), []);
+    });
+
+    it("ignores historical terminal deployments outside both revisions", async () => {
+      const f = standing();
+      f.state.deployments = [
+        {
+          uid: "dpl_OLD",
+          detail: {
+            readyState: "ERROR",
+            gitSource: { type: "github", ref: "standing-preview", repoId: 42, sha: OTHER_SHA },
+            meta: {},
+          },
+        },
+      ];
+      assert.equal((await f.prepareRun()).intent.deployment, null);
+      assert.deepEqual(f.writes(), []);
+    });
+
+    it("rejects an active build of another revision", async () => {
+      const f = standing();
+      f.state.deployments = [
+        {
+          uid: "dpl_OTHER",
+          detail: {
+            readyState: "BUILDING",
+            gitSource: { type: "github", ref: "standing-preview", repoId: 42, sha: OTHER_SHA },
+          },
+        },
+      ];
+      await assert.rejects(f.prepareRun(), /Another commit/);
+      assert.deepEqual(f.writes(), []);
+    });
+
+    it("finds eligible CI beyond page one without the status filter", async () => {
+      const f = standing();
+      f.state.filteredRuns = [];
+      f.state.runs.unshift(...Array(100).fill(f.state.ciRun));
+      await f.prepareRun();
+      assert.ok(f.calls.some((c) => c.path.includes("page=2")));
+    });
+
+    for (const failure of [
+      "coupledReadBack",
+      "failedWrite",
+      "ignoredWrite",
+      "productionDrift",
+      "productionTargetDrift",
+    ]) {
+      it(`refuses deployment after ${failure}`, async () => {
+        const f = standing();
+        const plan = await f.prepareRun();
+        f.state[failure] = true;
+        await assert.rejects(f.run(plan), finding);
+        assert.equal(deploymentRequested(f), false);
       });
     }
 
+    it("reports a terminal deployment failure without a second build", async () => {
+      const f = standing();
+      const result = {};
+      f.state.readyState = "ERROR";
+      await assert.rejects(f.run(await f.prepareRun(), result), /dpl_TEST failed/);
+      assert.equal(result.deployment_id, "dpl_TEST");
+      assert.equal(result.failed_step, "wait for deployment");
+      assert.equal(f.writes().filter((c) => c.path.startsWith("/v13/deployments?")).length, 1);
+    });
+
+    it("refuses a different deployment identity or a production change after creation", async () => {
+      for (const update of [
+        { returnedSha: OTHER_SHA },
+        { driftDuringBuild: true },
+        { returnedTarget: "production" },
+      ]) {
+        const f = standing();
+        Object.assign(f.state, update);
+        await assert.rejects(f.run(await f.prepareRun()), finding);
+      }
+    });
+
     const refusals = {
-      closed: (s) => (s.pr.state = "closed"),
-      fork: (s) => (s.pr.head.repo.full_name = "outside/product"),
-      "deleted fork": (s) => (s.pr.head.repo = null),
-      main: (s) => (s.pr.head.ref = "main"),
-      "standing as PR head": (s) => (s.pr.head.ref = "standing-preview"),
-      "merge queue": (s) => (s.pr.head.ref = "gh-readonly-queue/main/pr-7"),
-      "short SHA": (s) => (s.pr.head.sha = "abc123"),
-      "control character in ref": (s) => (s.pr.head.ref = "feature\nexample"),
-      "other base": (s) => (s.pr.base.ref = "release"),
       protection: (s) => (s.project.ssoProtection.deploymentType = "none"),
       promotion: (s) => (s.project.autoAssignCustomDomains = true),
       "other Vercel repository": (s) => (s.project.link.repo = "other"),
@@ -400,263 +602,48 @@ for (const config of CONFIGS) {
       "root on another endpoint": (s) => (s.rootEndpoints = [{ id: "ep-production" }]),
       "child from Production": (s) => {
         s.child.parent_id = "br-production";
-        s.branches.push(s.child);
       },
       "child in another project": (s) => {
         s.child.project_id = "production-project";
-        s.branches.push(s.child);
       },
       "child that expires": (s) => {
         s.child.expires_at = "2030-01-01T00:00:00Z";
-        s.branches.push(s.child);
       },
       "child is the root": (s) => {
         s.child.id = neon.root.branch;
-        s.branches.push(s.child);
       },
       duplicate: (s) => s.branches.push(s.child, s.child),
       "child on the root endpoint": (s) => {
         s.endpoint.id = neon.root.endpoint;
         s.endpoint.host = `${neon.root.endpoint}${neon.hostSuffix}`;
-        s.branches.push(s.child);
       },
       "child in another host class": (s) => {
         s.endpoint.host = "ep-fixture.c-9.eu-central-1.aws.neon.tech";
-        s.branches.push(s.child);
       },
-      "ref alias for main": (s) => (s.pr.head.ref = "refs/heads/main"),
-      "short ref alias for main": (s) => (s.pr.head.ref = "heads/main"),
+
       "fork protection off": (s) => (s.project.gitForkProtection = false),
-      "custom environment": (s) => s.project.customEnvironments.push({ id: "env_x" }),
-      "incomplete Vercel inventory": (s) => (s.envPagination = { next: 123 }),
-      "database variable shared with Production": (s) =>
-        s.envs.push({
-          id: "shared",
-          key: "DATABASE_URL_UNPOOLED",
-          target: ["production", "preview"],
-          type: "encrypted",
-        }),
-      "integration-owned Preview variable": (s) =>
-        s.envs.push({
-          id: "legacy",
-          key: "DATABASE_URL",
-          target: ["preview"],
-          type: "encrypted",
-          configurationId: "icfg_coupled",
-        }),
+      "unproved commit": (s) => (s.runs = []),
+      "stale standing mirror": (s) => (s.standingSha = OTHER_SHA),
+      "unsafe URL": (s) => (s.wrongUri = true),
+      "unknown assignment on existing database": (s) =>
+        (s.rows = [{ hash: "a".repeat(64), createdAt: "1" }]),
+      "custom environment": (s) => (s.project.customEnvironments = [{}]),
+      "shared production variable": (s) => s.production.target.push("preview"),
+      "missing standing child": (s) => (s.branches = []),
     };
     for (const [kind, arrange] of Object.entries(refusals)) {
-      it(`refuses ${kind} before any write`, async () => {
-        const f = fixture(config);
+      it(`refuses ${kind} before a write`, async () => {
+        const f = standing();
         arrange(f.state);
-        await assert.rejects(provisionPreview(f.api, config, "apply", PR), finding);
+        await assert.rejects(f.prepareRun(), finding);
         assert.deepEqual(f.writes(), []);
       });
     }
-
-    it("finds CI when GitHub's success filter returns only another workflow", async () => {
-      const f = fixture(config);
-      const other = { ...f.state.ciRun, id: 557, path: ".github/workflows/other.yml" };
-      f.state.filteredRuns = [other];
-      f.state.runs = [other, f.state.ciRun];
-      const result = await provisionPreview(f.api, config, "apply", PR);
-      assert.equal(result.deploymentId, "dpl_TEST");
-    });
-
-    it("finds CI after a full page of failed runs", async () => {
-      const f = fixture(config);
-      const failed = Array.from({ length: 100 }, (_, id) => ({
-        ...f.state.ciRun,
-        id,
-        conclusion: "failure",
-      }));
-      f.state.runs = [...failed, f.state.ciRun];
-      const result = await provisionPreview(f.api, config, "apply", PR);
-      assert.equal(result.deploymentId, "dpl_TEST");
-    });
-
-    const prProof = (s, change) => (s.runs = [{ ...s.ciRun, ...change(s.ciRun) }]);
-    const proofRefusals = {
-      "missing CI proof": (s) => (s.runs = []),
-      "two pages without a successful CI run": (s) =>
-        (s.runs = Array.from({ length: 101 }, (_, id) => ({ ...s.ciRun, id, conclusion: "failure" }))),
-      "failed CI": (s) => prProof(s, () => ({ conclusion: "failure" })),
-      "cancelled CI": (s) => prProof(s, () => ({ conclusion: "cancelled" })),
-      "CI still running": (s) => prProof(s, () => ({ status: "in_progress", conclusion: null })),
-      "a workflow named CI at another path": (s) =>
-        prProof(s, () => ({ path: ".github/workflows/other.yml" })),
-      "CI from a fork": (s) => prProof(s, () => ({ head_repository: { full_name: "outside/x" } })),
-      "CI in another repository": (s) => prProof(s, () => ({ repository: { full_name: "other/y" } })),
-      "CI for an older head": (s) => prProof(s, () => ({ head_sha: OTHER_SHA })),
-      "merge-group proof for a PR": (s) => prProof(s, () => ({ event: "merge_group" })),
-    };
-    for (const [kind, arrange] of Object.entries(proofRefusals)) {
-      it(`refuses ${kind} before any write`, async () => {
-        const f = fixture(config);
-        arrange(f.state);
-        await assert.rejects(provisionPreview(f.api, config, "apply", PR), finding);
-        assert.deepEqual(f.writes(), []);
-      });
-    }
-
-    it("deploys a draft PR on a manual dispatch", async () => {
-      const f = fixture(config);
-      f.state.pr.draft = true;
-      const result = await provisionPreview(f.api, config, "apply", PR);
-      assert.equal(result.deploymentId, "dpl_TEST");
-    });
-
-    it("refuses a ci-run selector as invalid input before any API request", async () => {
-      const f = fixture(config);
-      await assert.rejects(
-        provisionPreview(f.api, config, "apply", "ci-run:555"),
-        (error) => error.exitCode === 2,
-      );
-      assert.deepEqual(f.calls, []);
-    });
-
-    const existing = (uid, readyState, detail = {}) => ({
-      uid,
-      readyState,
-      target: null,
-      detail: { readyState: "READY", ...detail },
-    });
-
-    for (const state of ["QUEUED", "BUILDING", "READY"]) {
-      it(`reuses this provisioner's ${state} deployment of the same head`, async () => {
-        const f = fixture(config);
-        f.state.branches.push(f.state.child);
-        f.state.deployments = [existing("dpl_OLD", state)];
-        const result = await provisionPreview(f.api, config, "apply", PR);
-        assert.equal(result.deploymentId, "dpl_OLD");
-        assert.equal(deploymentRequested(f), false);
-        const query = new URLSearchParams(
-          f.calls.find((call) => call.path.startsWith("/v7/")).path.split("?")[1],
-        );
-        assert.deepEqual(
-          [query.get("projectId"), query.get("sha"), query.get("branch")],
-          [vercel.project, SHA, FEATURE],
-        );
-      });
-    }
-
-    const notReusable = {
-      error: existing("dpl_OLD", "ERROR"),
-      canceled: existing("dpl_OLD", "CANCELED"),
-      "error on read-back": existing("dpl_OLD", "READY", { readyState: "ERROR" }),
-      "production target": existing("dpl_OLD", "READY", { target: "production" }),
-      "another head": existing("dpl_OLD", "READY", {
-        gitSource: { type: "github", repoId: 42, ref: FEATURE, sha: OTHER_SHA },
-      }),
-      "another branch": existing("dpl_OLD", "READY", {
-        gitSource: { type: "github", repoId: 42, ref: "other", sha: SHA },
-      }),
-      "an automatic Git build": existing("dpl_OLD", "READY", { meta: {} }),
-      "another database branch": existing("dpl_OLD", "READY", {
-        meta: {
-          previewDatabaseBranch: "br-other",
-          previewDatabaseHost: hostOf(config),
-          previewProvisioner: "v1",
-        },
-      }),
-      "another endpoint host": existing("dpl_OLD", "READY", {
-        meta: {
-          previewDatabaseBranch: "br-fixture",
-          previewDatabaseHost: `ep-other${neon.hostSuffix}`,
-          previewProvisioner: "v1",
-        },
-      }),
-    };
-    for (const [kind, deployment] of Object.entries(notReusable)) {
-      it(`deploys afresh instead of reusing ${kind}`, async () => {
-        const f = fixture(config);
-        f.state.deployments = [deployment];
-        const result = await provisionPreview(f.api, config, "apply", PR);
-        assert.equal(result.deploymentId, "dpl_TEST");
-        assert.equal(deploymentRequested(f), true);
-      });
-    }
-
-    it("refuses the standing Preview without merge-group or push proof", async () => {
-      const f = fixture(config);
-      f.state.child.name = "preview/standing-preview";
-      f.state.runs = f.state.runs.filter((run) => run.event === "pull_request");
-      await assert.rejects(provisionPreview(f.api, config, "apply", "standing-preview"), finding);
-      assert.deepEqual(f.writes(), []);
-    });
-
-    for (const kind of [
-      "wrongUri",
-      "ignoredWrite",
-      "productionDrift",
-      "productionTargetDrift",
-      "coupledReadBack",
-      "failedWrite",
-      "stale",
-    ]) {
-      it(`refuses ${kind} before requesting a deployment`, async () => {
-        const f = fixture(config);
-        f.state[kind] = true;
-        await assert.rejects(provisionPreview(f.api, config, "apply", PR), finding);
-        assert.equal(deploymentRequested(f), false);
-      });
-    }
-
-    const readBacks = {
-      production: (s) => (s.returnedTarget = "production"),
-      "wrong-sha": (s) => (s.returnedSha = OTHER_SHA),
-      error: (s) => (s.readyState = "ERROR"),
-      "production drift during the build": (s) => (s.driftDuringBuild = true),
-    };
-    for (const [kind, arrange] of Object.entries(readBacks)) {
-      it(`does not report success for ${kind} deployment read-back`, async () => {
-        const f = fixture(config);
-        arrange(f.state);
-        await assert.rejects(provisionPreview(f.api, config, "apply", PR), finding);
-      });
-    }
-
-    it("requires the standing mirror to equal current main", async () => {
-      const f = fixture(config);
-      assert.deepEqual(await selectPreview(f.api, config, "standing-preview"), {
-        branch: "standing-preview",
-        sha: SHA,
-        repoId: 42,
-      });
-      f.state.standingSha = OTHER_SHA;
-      await assert.rejects(
-        selectPreview(f.api, config, "standing-preview"),
-        /does not match current main/,
-      );
-      assert.deepEqual(f.writes(), []);
-    });
-
-    it("provisions the standing branch only under the Preview name", async () => {
-      const f = fixture(config);
-      f.state.child.name = "preview/standing-preview";
-      await provisionPreview(f.api, config, "apply", "standing-preview");
-      assert.equal(f.writes()[0].body.branch.name, "preview/standing-preview");
-      assert.ok(f.writes()[1].body.every((env) => env.gitBranch === "standing-preview"));
-      assert.equal(f.writes()[2].body.gitSource.ref, "standing-preview");
-    });
-
-    it("fails when API latency exhausts the build polling deadline", async (t) => {
-      const f = fixture(config);
-      f.state.readyState = "BUILDING";
-      let now = 0;
-      t.mock.method(Date, "now", () => now);
-      const slow = async (service, path, body) => {
-        const result = await f.api(service, path, body);
-        if (path.startsWith("/v13/deployments/dpl_TEST?")) now = 20 * 60 * 1000;
-        return result;
-      };
-      await assert.rejects(provisionPreview(slow, config, "apply", PR), /within twenty minutes/);
-    });
   });
 
   describe(`cleanup for ${config.repo}`, () => {
     const { neon, vercel } = config;
-    const CLEANUP = `branch:${FEATURE}`;
+    const CLEANUP = FEATURE;
     const scoped = (id, key, gitBranch, target = ["preview"]) => ({
       id,
       key,
@@ -705,7 +692,7 @@ for (const config of CONFIGS) {
     it("deletes the branch's deployments, branch-scoped variables and Neon branch, in that order", async () => {
       const f = closed();
       const ids = mine(f).map((env) => env.id);
-      const result = await provisionPreview(f.api, config, "apply", CLEANUP);
+      const result = await cleanupPreview(f.api, config, "cleanup", CLEANUP);
       assert.deepEqual(
         f.writes().map((call) => [call.method, call.service, call.path.split("?")[0]]),
         [
@@ -729,17 +716,17 @@ for (const config of CONFIGS) {
       );
       assert.deepEqual(
         [pulls.get("state"), pulls.get("base"), pulls.get("head")],
-        ["open", "main", `${config.repo.split("/")[0]}:${FEATURE}`],
+        ["closed", null, `${config.repo.split("/")[0]}:${FEATURE}`],
       );
     });
 
     it("succeeds with no write when the branch's resources are already gone, and check then passes", async () => {
       const f = closed();
-      await provisionPreview(f.api, config, "apply", CLEANUP);
+      await cleanupPreview(f.api, config, "cleanup", CLEANUP);
       f.calls.length = 0;
-      const again = await provisionPreview(f.api, config, "apply", CLEANUP);
+      const again = await cleanupPreview(f.api, config, "cleanup", CLEANUP);
       assert.deepEqual(again.deleted, []);
-      assert.deepEqual(await provisionPreview(f.api, config, "check", CLEANUP), {
+      assert.deepEqual(await cleanupPreview(f.api, config, "check", CLEANUP), {
         branch: FEATURE,
         remaining: [],
       });
@@ -748,7 +735,7 @@ for (const config of CONFIGS) {
 
     it("fails a check that finds resources, names them and deletes nothing", async () => {
       const f = closed();
-      await assert.rejects(provisionPreview(f.api, config, "check", CLEANUP), (error) => {
+      await assert.rejects(cleanupPreview(f.api, config, "check", CLEANUP), (error) => {
         assert.equal(error.exitCode, 1);
         assert.match(error.message, /Vercel deployment dpl_MINE/);
         assert.match(error.message, /Neon branch br-fixture/);
@@ -761,22 +748,50 @@ for (const config of CONFIGS) {
     it("keeps a branch that has an open PR into main", async () => {
       const f = closed();
       f.state.openPulls = [{ number: 9 }];
-      await assert.rejects(provisionPreview(f.api, config, "apply", CLEANUP), /open PR #9/);
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP), /open PR/);
       assert.deepEqual(f.writes(), []);
     });
 
-    it("tries each deletion, then names each resource that it could not delete", async () => {
+    it("stops before subsequent writes if a delete is unconfirmed", async () => {
       const f = closed();
-      f.state.failDelete = ["dpl_MINE", "br-fixture"];
-      await assert.rejects(provisionPreview(f.api, config, "apply", CLEANUP), (error) => {
-        assert.equal(error.exitCode, 1);
-        assert.match(
-          error.message,
-          /Vercel deployment dpl_MINE \(Refused delete\); Neon branch br-fixture \(preview\/feature\/example\) \(Refused delete\)/,
-        );
-        return true;
-      });
-      assert.deepEqual(mine(f), []);
+      f.state.failDelete = ["dpl_MINE"];
+      await assert.rejects(
+        cleanupPreview(f.api, config, "cleanup", CLEANUP),
+        /Could not delete Vercel deployment dpl_MINE/,
+      );
+      assert.equal(f.writes().length, 1);
+    });
+
+    it("checks every base again before the next deletion", async () => {
+      const f = closed();
+      const api = async (...args) => {
+        const result = await f.api(...args);
+        if (args[3] === "DELETE") f.state.openPulls = [{ number: 8, base: { ref: "other" } }];
+        return result;
+      };
+      await assert.rejects(cleanupPreview(api, config, "cleanup", FEATURE), /open PR/);
+      assert.equal(f.writes().length, 1);
+      for (const call of f.calls.filter((c) => c.path.includes("/pulls?")))
+        assert.ok(!call.path.includes("base="));
+    });
+
+    it("does not discard Vercel-only resources from inventory or repeated cleanup", async () => {
+      const f = closed();
+      f.state.branches = [f.state.parent];
+      const listed = await inventory(f.api, config);
+      assert.equal(listed.deployments.find((d) => d.id === "dpl_MINE").branch, FEATURE);
+      await cleanupPreview(f.api, config, "cleanup", FEATURE);
+      assert.deepEqual((await cleanupPreview(f.api, config, "cleanup", FEATURE)).deleted, []);
+    });
+
+    it("keeps unproven branches and refuses a partial inventory", async () => {
+      const f = closed();
+      f.state.closedPulls = [];
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", FEATURE), /confirmed closed/);
+      delete f.state.closedPulls;
+      f.state.envPagination = { next: 1 };
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", FEATURE), /pagination/);
+      assert.deepEqual(f.writes(), []);
     });
 
     it("counts a failed request for a resource that is gone as deleted", async () => {
@@ -788,7 +803,7 @@ for (const config of CONFIGS) {
         }
         return result;
       };
-      const result = await provisionPreview(api, config, "apply", CLEANUP);
+      const result = await cleanupPreview(api, config, "cleanup", CLEANUP);
       assert.ok(result.deleted.includes("Vercel deployment dpl_MINE"));
     });
 
@@ -802,22 +817,27 @@ for (const config of CONFIGS) {
         }
         return f.api(service, path, body, method);
       };
-      const result = await provisionPreview(api, config, "apply", CLEANUP);
+      const result = await cleanupPreview(api, config, "cleanup", CLEANUP);
       assert.ok(result.deleted.includes("Vercel deployment dpl_MINE"));
       assert.ok(f.calls.some((call) => call.path.includes("until=1700")));
     });
 
     it("refuses the whole cleanup when a deployment of the branch belongs to another repository", async () => {
       const f = closed();
-      f.state.deployments[0].detail = { gitSource: { type: "github", repoId: 43, ref: FEATURE, sha: SHA } };
-      await assert.rejects(provisionPreview(f.api, config, "apply", CLEANUP), /dpl_MINE/);
+      f.state.deployments[0].detail = {
+        gitSource: { type: "github", repoId: 43, ref: FEATURE, sha: SHA },
+      };
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP), /dpl_MINE/);
       assert.deepEqual(f.writes(), []);
     });
 
     it("fails when Production changes during cleanup", async () => {
       const f = closed();
       f.state.driftOnDelete = true;
-      await assert.rejects(provisionPreview(f.api, config, "apply", CLEANUP), /Production configuration changed/);
+      await assert.rejects(
+        cleanupPreview(f.api, config, "cleanup", CLEANUP),
+        /Production configuration changed/,
+      );
     });
 
     for (const [kind, ref] of Object.entries({
@@ -830,16 +850,29 @@ for (const config of CONFIGS) {
     })) {
       it(`refuses ${kind} before any API request`, async () => {
         const f = closed();
-        await assert.rejects(provisionPreview(f.api, config, "apply", `branch:${ref}`), finding);
+        await assert.rejects(cleanupPreview(f.api, config, "cleanup", ref), finding);
         assert.deepEqual(f.calls, []);
       });
     }
 
     const plan = () => ({
-      neon: [{ id: "br-fixture", project_id: neon.project, parent_id: neon.root.branch, name: `preview/${FEATURE}` }],
+      neon: [
+        {
+          id: "br-fixture",
+          project_id: neon.project,
+          parent_id: neon.root.branch,
+          name: `preview/${FEATURE}`,
+        },
+      ],
       envs: [scoped("mine", "DATABASE_URL", FEATURE)],
       deployments: [
-        { id: "dpl_MINE", target: null, projectId: vercel.project, gitSource: { ref: FEATURE, repoId: 42 } },
+        {
+          id: "dpl_MINE",
+          target: null,
+          projectId: vercel.project,
+          gitSource: { type: "github", ref: FEATURE, repoId: 42 },
+          meta: { previewProvisioner: "v1", previewDatabaseBranch: "br-fixture" },
+        },
       ],
     });
     const production = { target: "dpl_PROD", repoId: 42 };
@@ -847,7 +880,8 @@ for (const config of CONFIGS) {
       assert.doesNotThrow(() => assertDeletable(plan(), config, FEATURE, production));
     });
     const guarded = {
-      "the root branch": (p) => (p.neon[0] = { ...p.neon[0], id: neon.root.branch, parent_id: undefined }),
+      "the root branch": (p) =>
+        (p.neon[0] = { ...p.neon[0], id: neon.root.branch, parent_id: undefined }),
       "the root branch ID": (p) => (p.neon[0].id = neon.root.branch),
       "the root branch by name": (p) => (p.neon[0].name = "preview"),
       "the standing Neon branch": (p) => (p.neon[0].name = "preview/standing-preview"),
@@ -859,6 +893,8 @@ for (const config of CONFIGS) {
       "a Production variable": (p) => (p.envs[0].target = ["preview", "production"]),
       "an integration-owned variable": (p) => (p.envs[0].configurationId = "icfg_coupled"),
       "a Production deployment": (p) => (p.deployments[0].target = "production"),
+      "a deployment without an owner": (p) => delete p.deployments[0].meta,
+      "a variable outside the managed set": (p) => (p.envs[0].key = "UNRELATED"),
       "the Production target": (p) => (p.deployments[0].id = "dpl_PROD"),
       "a deployment of another branch": (p) => (p.deployments[0].gitSource.ref = "other"),
       "a deployment of another project": (p) => (p.deployments[0].projectId = "prj_other"),
@@ -875,7 +911,7 @@ for (const config of CONFIGS) {
     it("refuses the whole cleanup before any delete when one planned deletion fails the guard", async () => {
       const f = closed();
       f.state.envs.find((env) => env.id === "mine-0").configurationId = "icfg_coupled";
-      await assert.rejects(provisionPreview(f.api, config, "apply", CLEANUP), /mine-0/);
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP), /mine-0/);
       assert.deepEqual(f.writes(), []);
     });
   });
@@ -982,7 +1018,7 @@ describe("trusted sources", () => {
     copyFileSync(join(HERE, "guard.mjs"), join(root, SOURCES.guard));
     writeFileSync(
       join(root, SOURCES.workflow),
-      readFileSync(join(HERE, "trusted-workflow.yml"), "utf8").replace(/0{40}/, "c".repeat(40)),
+      readFileSync(join(HERE, "trusted-workflow.yml"), "utf8").replaceAll(/0{40}/g, "c".repeat(40)),
     );
     writeFileSync(join(root, SOURCES.config), JSON.stringify(twoVariables));
     writeFileSync(
@@ -1007,8 +1043,8 @@ describe("trusted sources", () => {
     const text = readFileSync(join(root, SOURCES.workflow), "utf8");
     for (const change of [
       text.replace("persist-credentials: false", "persist-credentials: true"),
-      text.replace("ref: main", "ref: ${{ github.event.pull_request.head.sha }}"),
-      text.replace("mode: apply", "mode: apply\n          root: pr"),
+      text.replace("ref: ${{ github.sha }}", "ref: ${{ github.event.pull_request.head.sha }}"),
+      text.replace("mode: execute", "mode: apply\n          root: pr"),
     ]) {
       writeFileSync(join(root, SOURCES.workflow), change);
       assert.throws(() => assertTrustedSources(root), /differs from the shared trusted workflow/);
@@ -1033,10 +1069,7 @@ describe("trusted sources", () => {
   })) {
     it(`refuses vercel.json with ${kind}`, () => {
       const root = product();
-      writeFileSync(
-        join(root, SOURCES.vercel),
-        JSON.stringify({ git: { deploymentEnabled: enabled } }),
-      );
+      writeFileSync(join(root, SOURCES.vercel), JSON.stringify({ git: { deploymentEnabled: enabled } }));
       assert.throws(() => assertTrustedSources(root), /disable automatic Git deployments/);
     });
   }
@@ -1095,8 +1128,8 @@ describe("action entry point", () => {
       env: {
         PATH: `${join(root, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
         GITHUB_REPOSITORY: "example-org/demo",
-        MODE: "apply",
-        SELECTOR: "pr:7",
+        MODE: "prepare",
+        TARGET: "standing-preview",
         ROOT: root,
         ...env,
       },
@@ -1109,11 +1142,17 @@ describe("action entry point", () => {
       { OP_SERVICE_ACCOUNT_TOKEN: "fixture" },
     );
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /^environment=env-preview\ntoken=none\nargs=apply pr:7 --root /);
+    assert.match(
+      run.stdout,
+      /^environment=env-preview\ntoken=none\nargs=prepare standing-preview --root /,
+    );
   });
 
   it("stops before any read when the map names no ci-preview Environment", () => {
-    const run = entry({ environments: { "demo-ci-release": "env-release" } }, { OP_SERVICE_ACCOUNT_TOKEN: "fixture" });
+    const run = entry(
+      { environments: { "demo-ci-release": "env-release" } },
+      { OP_SERVICE_ACCOUNT_TOKEN: "fixture" },
+    );
     assert.equal(run.status, 2);
     assert.match(run.stderr, /names no Environment demo-ci-preview/);
     assert.equal(run.stdout, "");
@@ -1122,123 +1161,7 @@ describe("action entry point", () => {
   it("runs the provisioner directly with no 1Password token", () => {
     const run = entry(null, {});
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /^token=none\nargs=apply pr:7 --root /);
-  });
-});
-
-describe("trusted workflow text", () => {
-  const text = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
-
-  it("executes no PR code and installs nothing", () => {
-    assert.ok(!/^\s*(- )?run:/m.test(text));
-    assert.ok(!/\b(npm|npx|pnpm|yarn|corepack)\b/.test(text));
-    assert.ok(!text.includes("head.sha"));
-    assert.match(text, /ref: main\n/);
-    assert.match(text, /persist-credentials: false/);
-    assert.match(text, /package-manager-cache: false/);
-    assert.ok(!text.includes("\n  pull_request:\n"));
-    assert.deepEqual(text.match(/^\s*(ref|repository):.*$/gm), ["          ref: main"]);
-  });
-
-  it("cleans up only on the close of a same-repository PR into main, by branch", () => {
-    assert.match(text, /\n {2}pull_request_target:\n {4}types: \[closed\]\n/);
-    assert.ok(
-      text.includes(
-        "(github.event_name == 'pull_request_target' &&\n      github.event.pull_request.base.ref == 'main' &&\n      github.event.pull_request.head.repo.full_name == github.repository)",
-      ),
-    );
-    const branch = "github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref)";
-    assert.ok(text.match(/^ {10}selector: (.+)$/m)[1].includes(branch));
-    assert.ok(
-      text
-        .match(/^ {2}group: (.+)$/m)[1]
-        .includes(
-          "github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('pr:{0}', github.event.pull_request.number) || format('skip:{0}', github.run_id))",
-        ),
-    );
-    const group = text.match(/^ {2}group: (.+)$/m)[1];
-    assert.ok(group.includes("github.event_name == 'workflow_dispatch' && inputs.selector"));
-    assert.ok(!group.includes("workflow_run.head_branch"));
-    assert.ok(group.endsWith("|| 'standing-preview' }}"));
-  });
-
-  it("pins every action to a full commit", () => {
-    const uses = text.match(/uses: \S+/g);
-    assert.equal(uses.length, 4);
-    for (const line of uses) assert.match(line, /@[0-9a-f]{40}$/);
-  });
-
-  it("holds its credentials on the provisioning step in a main-only environment", () => {
-    assert.deepEqual(text.match(/secrets\.[A-Z_]+/g), ["secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN"]);
-    assert.match(text, /environment: preview-provision\n/);
-    assert.match(text, /github\.ref == 'refs\/heads\/main'/);
-    assert.match(text, /runs-on: ubuntu-latest\n/);
-    assert.match(
-      text,
-      /permissions:\n {6}actions: read\n {6}contents: read\n {6}pull-requests: read\n/,
-    );
-  });
-
-  it("wakes on workflow_run only for successful same-repository Standing Preview pushes to main", () => {
-    assert.match(text, /workflows: \[Standing Preview\]\n {4}types: \[completed\]\n/);
-    assert.ok(!text.includes(".github/workflows/ci.yml"));
-    assert.ok(!text.includes("ci-run:"));
-    for (const condition of [
-      "github.event.workflow_run.conclusion == 'success'",
-      "github.event.workflow_run.head_repository.full_name == github.repository",
-      "github.event.workflow_run.path == '.github/workflows/standing-preview.yml' &&\n      github.event.workflow_run.event == 'push' &&\n      github.event.workflow_run.head_branch == 'main'",
-    ]) {
-      assert.ok(text.includes(condition), condition);
-    }
-  });
-
-  it("maps workflow_run only to standing-preview and never defaults an unknown run to standing-preview", () => {
-    const selector = text.match(/^ {10}selector: (.+)$/m)[1];
-    assert.ok(
-      selector.includes(
-        "github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview'",
-      ),
-    );
-    assert.ok(selector.endsWith("|| 'no-selector' }}"));
-    assert.match(text, /^ {10}mode: apply$/m);
-    assert.throws(
-      () => parseArgs(["apply", "no-selector"]),
-      (error) => error.exitCode === 2,
-    );
-    assert.throws(
-      () => parseArgs(["apply", "ci-run:555"]),
-      (error) => error.exitCode === 2,
-    );
-  });
-});
-
-describe("command line", () => {
-  const usage = (argv) =>
-    assert.throws(
-      () => parseArgs(argv),
-      (error) => error.exitCode === 2,
-    );
-
-  it("accepts the standard verbs", () => {
-    assert.equal(parseArgs(["apply", PR]).selector, PR);
-    assert.equal(parseArgs(["check", "standing-preview", "--cli-auth"]).cli, true);
-    assert.equal(parseArgs(["export", PR, "--root", "x"]).root, "x");
-    assert.equal(parseArgs(["apply", "branch:feature/x"]).selector, "branch:feature/x");
-    assert.equal(parseArgs(["list"]).mode, "list");
-    assert.equal(parseArgs(["test"]).mode, "test");
-  });
-
-  it("refuses bad usage", () => {
-    usage([]);
-    usage(["apply"]);
-    usage(["apply", "main"]);
-    usage(["apply", "pr:0"]);
-    usage(["apply", "pr:7;rm"]);
-    usage(["delete", PR]);
-    usage(["list", PR]);
-    usage(["apply", "branch:"]);
-    usage(["apply", "branch:a b"]);
-    usage(["test", "--cli-auth"]);
+    assert.match(run.stdout, /^token=none\nargs=prepare standing-preview --root /);
   });
 });
 
@@ -1290,5 +1213,67 @@ describe("API client", () => {
       assert.ok(!error.message.includes("secret-host"));
       return true;
     });
+  });
+});
+
+describe("trusted dispatch", () => {
+  const env = {
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_REPOSITORY: twoVariables.repo,
+    GITHUB_WORKFLOW_REF: `${twoVariables.repo}/.github/workflows/preview-provision.yml@refs/heads/main`,
+    GITHUB_SHA: SHA,
+    EXPECTED_COMMIT: SHA,
+    GITHUB_RUN_ID: "901",
+    GITHUB_RUN_ATTEMPT: "2",
+    REQUEST_ID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+  };
+  it("binds the request to the selected commit and run attempt", () => {
+    assert.deepEqual(validateDispatch(twoVariables, env), {
+      product: "full-two",
+      commit: SHA,
+      request_id: env.REQUEST_ID,
+      run_id: "901",
+      run_attempt: "2",
+    });
+  });
+  for (const [key, value] of [
+    ["GITHUB_EVENT_NAME", "pull_request_target"],
+    ["GITHUB_EVENT_NAME", "workflow_run"],
+    ["GITHUB_EVENT_NAME", "push"],
+    ["GITHUB_EVENT_NAME", "merge_group"],
+    ["GITHUB_REF", "refs/heads/untrusted"],
+    ["GITHUB_WORKFLOW_REF", "unrelated"],
+    ["GITHUB_REPOSITORY", "outside/repository"],
+    ["EXPECTED_COMMIT", OTHER_SHA],
+    ["REQUEST_ID", "malformed"],
+    ["GITHUB_RUN_ATTEMPT", "0"],
+  ])
+    it(`rejects ${key}=${value}`, () =>
+      assert.throws(() => validateDispatch(twoVariables, { ...env, [key]: value })));
+
+  it("removes all direct builds and PR targets", () => {
+    for (const mode of ["prepare", "execute", "check", "export", "cleanup", "apply"]) {
+      assert.throws(() => parseArgs([mode, "pr:42"]));
+    }
+    assert.throws(() => parseArgs(["apply", "standing-preview"]));
+    assert.throws(() => parseArgs(["execute", "standing-preview", "--cli-auth"]));
+    assert.throws(() => parseArgs(["cleanup", "standing-preview"]));
+    assert.equal(parseArgs(["prepare", "standing-preview"]).selector, "standing-preview");
+  });
+  it("only permits a dispatch, requires a saved intent, and separates product rehearsal from credentials", () => {
+    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
+    assert.match(workflow, /^on:\n  workflow_dispatch:/m);
+    assert.doesNotMatch(workflow, /workflow_run:|pull_request_target:|pull_request:|push:|merge_group:/);
+    const rehearsal = workflow.slice(
+      workflow.indexOf("\n  rehearse:"),
+      workflow.indexOf("\n  execute:"),
+    );
+    assert.ok(rehearsal.includes("migration-upgrade.ts --standing"));
+    assert.doesNotMatch(rehearsal, /secrets\.|OP_SERVICE|environment: preview-provision/);
+    assert.ok(workflow.includes("needs.prepare.result == 'success'"));
+    assert.ok(workflow.includes("cancel-in-progress: false"));
+    assert.ok(workflow.includes("preview-intent-"));
+    assert.ok(workflow.includes("preview-result-"));
   });
 });

@@ -38,6 +38,22 @@ printf '# %s at %s\n\nStarted %s, for %s hours.%s\n\n| Round | Person | Started 
   "$product" "$address" "$(TZ=Pacific/Auckland date +%FT%T%z)" "$hours" "${skip:+ Skips: $skip.}" > "$index"
 echo "test-agent-run: records in $results"
 
+verify_selection() {
+  if [ -z "${PREVIEW_RECORD:-}" ] && [ -z "${PREVIEW_VERIFY:-}" ]; then return; fi
+  if [ ! -s "${PREVIEW_RECORD:-}" ] || [ ! -f "${PREVIEW_VERIFY:-}" ] ||
+     ! node "$PREVIEW_VERIFY" verify "$PREVIEW_RECORD" "$product" "$address"; then
+    echo "Invalidated. The prepared product or a dependency changed or could not be verified." >> "$index"
+    echo "Unverified revisions" > "$results/invalid"
+    fail "prepared revisions changed or are unavailable"
+  fi
+}
+revisions=""
+if [ -n "${PREVIEW_RECORD:-}" ]; then
+  verify_selection
+  revisions="$(jq -ec '.revisions' "$PREVIEW_RECORD")" || fail "no prepared revisions"
+  echo "Prepared revisions: $revisions"
+fi
+
 end=$(( $(date +%s) + hours * 3600 ))
 failed=0 round=1 in_a_row=0
 while [ "$(date +%s)" -lt "$end" ] && { [ "$rounds" -eq 0 ] || [ "$round" -le "$rounds" ]; }; do
@@ -46,10 +62,15 @@ while [ "$(date +%s)" -lt "$end" ] && { [ "$rounds" -eq 0 ] || [ "$round" -le "$
     name="$(printf 'r%02d-%s' "$round" "${person%%@*}")"
     task="Use the browser-test skill. Do a full run of $product at $address for the person $person, round $round. The run name is $name."
     [ -z "$skip" ] || task="$task Skip the feature: $skip."
+    if [ -n "$revisions" ]; then
+      task="$task Limit the run to this journey: ${PREVIEW_JOURNEY:?journey missing}. Prepared revisions: $revisions"
+    fi
+    verify_selection
     started="$(TZ=Pacific/Auckland date +%FT%T%z)"
     echo "test-agent-run: $started $name"
     in_agent claude -p --output-format stream-json --verbose "$task" < /dev/null > "$results/$name.jsonl" 2> "$results/$name.err"
     code=$?
+    verify_selection
     jq -rs '[.[] | select(.type == "result")] | last | .result // empty' "$results/$name.jsonl" > "$results/$name.md" 2>/dev/null
     first="$(grep -m 1 . "$results/$name.md" | tr '|' '/' | cut -c 1-160)"
     video=yes
@@ -73,5 +94,6 @@ done
 
 docker cp "$browser:/home/browser/data/output" "$results/browser-output" >/dev/null \
   || { echo "FAIL: test-agent-run: cannot copy the output of $browser" >&2; failed=$((failed + 1)); }
+verify_selection
 echo "test-agent-run: $((round - 1)) rounds; $failed failed runs; index at $index"
 [ "$failed" -eq 0 ]

@@ -151,7 +151,7 @@ export function runScript(cwd, script, env, signal, graceMs = 5000) {
   });
 }
 
-export async function migrateLocked({ env, cwd, Client, run = runScript, log = console.log, signal }) {
+export async function migrateLocked({ env, cwd, Client, run = runScript, log = console.log, signal, beforeMigrate }) {
   const config = parseEnv(env);
   requireThat(existsSync(join(cwd, config.folder, "meta", "_journal.json")), `${config.folder}/meta/_journal.json is not in ${cwd}`, 2);
   const tags = migrationTags(cwd, config.folder);
@@ -205,6 +205,7 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
           await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
           log(`lock held; running npm run ${config.script}`);
           before = new Set(await appliedHashes(client));
+          if (beforeMigrate) await beforeMigrate(client);
         })(),
         halted,
       ]);

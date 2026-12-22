@@ -74,5 +74,19 @@ run refused demo https://refused.example 1; code=$?
 run badhours demo https://ok.example 0; code=$?
 [ "$code" = 2 ] && grep -q 'hours must be a number' "$TEST_DIR/out" && pass "hours of 0 is bad usage" || fail "exit $code: $(cat "$TEST_DIR/out")"
 
+cat > "$TEST_DIR/proof.json" <<'PROOF'
+{"revisions":{"demo":"original","provider":"first"}}
+PROOF
+cat > "$TEST_DIR/verify.mjs" <<'JS'
+import {readFileSync} from "node:fs";
+const [, ,verb, path,product,url]=process.argv;
+if (verb!=="verify" || product!=="demo" || url!=="https://ok.example" || !JSON.parse(readFileSync(path)).revisions.provider) process.exit(1);
+if (readFileSync(process.env.CALLS,"utf8").includes(" claude -p")) process.exit(1);
+JS
+PREVIEW_VERIFY="$TEST_DIR/verify.mjs" PREVIEW_RECORD="$TEST_DIR/proof.json" PREVIEW_JOURNEY=journey ROUNDS=1 run drift demo https://ok.example 1; code=$?
+[ "$code" = 1 ] && [ -f "$TEST_DIR/drift/invalid" ] && grep -q 'Invalidated' "$TEST_DIR/drift/index.md" &&
+  grep -q 'Prepared revisions' "$CALLS" && [ ! -e "$TEST_DIR/drift/r01-one.md" ] &&
+  pass "a changed dependency invalidates the run before the first report" || fail "accepted a changed revision: $(cat "$TEST_DIR/out")"
+
 printf '\n%d passed, %d failed\n' "$passes" "$failures"
 [ "$failures" -eq 0 ]

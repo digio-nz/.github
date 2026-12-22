@@ -1,27 +1,38 @@
-# The Gated Preview provisioner and cleanup as a composite action. README.md owns the contract.
-# The step that uses this action sets GITHUB_TOKEN and OP_SERVICE_ACCOUNT_TOKEN for apply and check.
-# Inputs go in through env, never into the script text.
 name: Preview Provision
-description: Provision a synthetic Preview database branch and an exact-SHA Preview deployment for a Gated product, and delete them when the branch has no open PR.
+description: Prepare or execute a standing Preview request, or explicitly clean up a closed branch.
 inputs:
   mode:
-    description: apply, check, export, list or test
+    description: prepare, execute, cleanup, check, export, list or test
     required: true
-  selector:
-    description: pr:<number>, standing-preview or branch:<name>, for apply, check and export
+  target:
+    description: standing-preview or branch followed by a colon and the name of a closed branch
+    required: false
+    default: ""
+  request_id:
+    description: Unique request identifier for a dispatch
+    required: false
+    default: ""
+  expected_commit:
+    description: Full main SHA selected by the requester
     required: false
     default: ""
   root:
-    description: The folder that holds the product's configuration, guard, workflow and vercel.json
+    description: Product checkout
     required: false
     default: "."
+outputs:
+  rehearse:
+    description: Whether the deployment needs a migration rehearsal
+    value: ${{ steps.provision.outputs.rehearse }}
 runs:
   using: composite
   steps:
-    - name: provision.mjs ${{ inputs.mode }}
+    - id: provision
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
-        SELECTOR: ${{ inputs.selector }}
+        TARGET: ${{ inputs.target }}
+        REQUEST_ID: ${{ inputs.request_id }}
+        EXPECTED_COMMIT: ${{ inputs.expected_commit }}
         ROOT: ${{ inputs.root }}
       run: bash "$GITHUB_ACTION_PATH/run.sh"
