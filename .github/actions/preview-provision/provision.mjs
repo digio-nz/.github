@@ -1,7 +1,7 @@
 // README.md owns the dispatch, database rehearsal and recovery contracts.
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { migrateLocked, loadClient, runScript } from "../migrate-locked/migrate-locked.mjs";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { assertDatabaseUrl, MARKER } from "./guard.mjs";
+import { migratePreview } from "./migration.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STANDING = "standing-preview";
@@ -88,12 +89,13 @@ const targets = (env) => [env.target ?? []].flat();
 
 export function assertTrustedSources(root) {
   const read = (path) => readFileSync(join(root, path), "utf8");
-  const pins = [...read(SOURCES.workflow).matchAll(/preview-provision@([0-9a-f]{40})\b/g)];
+  const pin = /(preview-provision(?:\/driver)?@)([0-9a-f]{40})\b/g;
+  const pins = [...read(SOURCES.workflow).matchAll(pin)];
   requireThat(
-    pins.length && pins.every((match) => match[1] === pins[0][1]),
+    pins.length && pins.every((match) => match[2] === pins[0][2]),
     "Preview provision action pins differ",
   );
-  const pinless = (text) => text.replace(/(preview-provision@)[0-9a-f]{40}\b/g, "$1PIN");
+  const pinless = (text) => text.replace(pin, "$1PIN");
   requireThat(
     read(SOURCES.guard) === readFileSync(join(HERE, "guard.mjs"), "utf8"),
     `${SOURCES.guard} differs from the shared guard at this action's commit`,
@@ -685,7 +687,8 @@ function runTests(root) {
     HOME: process.env.HOME,
     PREVIEW_PROVISION_CONFIGS: resolve(root, SOURCES.config),
   };
-  const result = spawnSync(process.execPath, ["--test", join(HERE, "provision.test.mjs")], {
+  const tests = ["provision.test.mjs", "migration.test.mjs"].map((file) => join(HERE, file));
+  const result = spawnSync(process.execPath, ["--test", ...tests], {
     stdio: "inherit",
     timeout: 120000,
     env,
@@ -892,7 +895,7 @@ export async function execute(
   intent,
   proof,
   result,
-  { Client, cwd, migrate = migrateLocked, sleep = delay, now = Date.now, signal },
+  { Client, cwd, migrate = migratePreview, sleep = delay, now = Date.now, signal },
 ) {
   result.failed_step = "verify intent";
   requireThat(
@@ -931,10 +934,7 @@ export async function execute(
     result.failed_step = "locked migration";
     let verified = false;
     await migrate({
-      // The migration command holds a generated connection URL. Never forward its output.
-      run: (dir, script, env, stop) => runScript(dir, script, env, stop, 5000, "ignore"),
       env: {
-        PATH: process.env.PATH,
         GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
         MIGRATE_DATABASE_URL: connections.direct,
         FCD_MIGRATION_TARGET: "preview",
@@ -1147,7 +1147,8 @@ async function main(argv) {
   const write = (name, data) => writeEvidence(file(name), data);
   const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
   try {
-    const Client = loadClient(root);
+    const driver = join(process.env.RUNNER_TEMP, "preview-driver/node_modules/pg");
+    const { Client } = createRequire(import.meta.url)(driver);
     if (mode === "prepare") {
       const { intent, input } = await prepare(api, config, request, Client);
       write("preview-intent", intent);
@@ -1156,7 +1157,7 @@ async function main(argv) {
       return;
     }
     const intent = read("preview-intent");
-    const proof = intent.deployment ? null : read("migration-proof");
+    const proof = intent.deployment ? null : read("rehearsal/migration-proof");
     const interrupted = new AbortController();
     for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => interrupted.abort());
     await execute(api, config, request, intent, proof, result, {
