@@ -48,8 +48,11 @@ verify_selection() {
   fi
 }
 revisions=""
+prefix=""
 if [ -n "${PREVIEW_RECORD:-}" ]; then
   verify_selection
+  request="$(jq -er '.id | strings | select(test("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"))' "$PREVIEW_RECORD")" || fail "no valid request ID"
+  prefix="$request-"
   revisions="$(jq -ec '.revisions' "$PREVIEW_RECORD")" || fail "no prepared revisions"
   echo "Prepared revisions: $revisions"
 fi
@@ -59,7 +62,7 @@ failed=0 round=1 in_a_row=0
 while [ "$(date +%s)" -lt "$end" ] && { [ "$rounds" -eq 0 ] || [ "$round" -le "$rounds" ]; }; do
   while IFS= read -r person; do
     [ "$(date +%s)" -lt "$end" ] || break
-    name="$(printf 'r%02d-%s' "$round" "${person%%@*}")"
+    name="$prefix$(printf 'r%02d-%s' "$round" "${person%%@*}")"
     task="Use the browser-test skill. Do a full run of $product at $address for the person $person, round $round. The run name is $name."
     [ -z "$skip" ] || task="$task Skip the feature: $skip."
     if [ -n "$revisions" ]; then

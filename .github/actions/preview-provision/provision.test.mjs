@@ -324,6 +324,7 @@ for (const config of CONFIGS) {
       run_attempt: "1",
       product: config.repo.split("/")[1],
     };
+    const finalRows = [{ hash: "a".repeat(64), createdAt: "1234" }];
     function standing() {
       const f = fixture(config);
       const state = f.state;
@@ -343,11 +344,13 @@ for (const config of CONFIGS) {
       const prepareRun = () => prepare(f.api, config, request, Client);
       const options = {
         Client,
-        async migrate({ beforeMigrate, env }) {
+        async migrate({ beforeMigrate, afterMigrate, env }) {
           assert.equal(env.VERCEL_PREVIEW_TOKEN, undefined);
           assert.equal(env.NEON_PREVIEW_API_KEY, undefined);
           await beforeMigrate(new Client());
           state.migrated = true;
+          state.rows = finalRows;
+          await afterMigrate(new Client());
         },
       };
       const run = async ({ intent, input }, result = {}, overrides = {}) => {
@@ -355,6 +358,7 @@ for (const config of CONFIGS) {
           ? {
               ...input,
               ledgerDigest: ledgerDigest(input.ledger),
+              finalLedgerDigest: ledgerDigest(finalRows),
               clean: true,
               upgrade: true,
               readsAndWrites: true,
@@ -397,6 +401,20 @@ for (const config of CONFIGS) {
       const repeat = await f.prepareRun();
       assert.equal(repeat.input, undefined);
       assert.equal((await f.run(repeat)).decision, "reused");
+      assert.deepEqual(f.writes(), []);
+    });
+
+    it("refuses a successful migration with the wrong final ledger", async () => {
+      const f = standing();
+      const plan = await f.prepareRun();
+      await assert.rejects(f.run(plan, {}, {
+        migrate: async ({ beforeMigrate, afterMigrate }) => {
+          const client = new f.Client();
+          await beforeMigrate(client);
+          f.state.rows = [{ hash: "d".repeat(64), createdAt: "1234" }];
+          await afterMigrate(client);
+        },
+      }), /final rehearsed ledger/);
       assert.deepEqual(f.writes(), []);
     });
 
@@ -460,6 +478,7 @@ for (const config of CONFIGS) {
           {
             ...plan.input,
             ledgerDigest: ledgerDigest([]),
+            finalLedgerDigest: ledgerDigest(finalRows),
             clean: true,
             upgrade: true,
             readsAndWrites: true,
@@ -1218,6 +1237,10 @@ describe("API client", () => {
 
 describe("trusted dispatch", () => {
   const env = {
+    GITHUB_ACTOR: "operator",
+    GITHUB_TRIGGERING_ACTOR: "operator",
+    GITHUB_ACTOR_ID: "12",
+    PREVIEW_OPERATOR_ID: "12",
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_REF: "refs/heads/main",
     GITHUB_REPOSITORY: twoVariables.repo,
@@ -1238,6 +1261,9 @@ describe("trusted dispatch", () => {
     });
   });
   for (const [key, value] of [
+    ["PREVIEW_OPERATOR_ID", ""],
+    ["GITHUB_ACTOR_ID", "13"],
+    ["GITHUB_TRIGGERING_ACTOR", "other"],
     ["GITHUB_EVENT_NAME", "pull_request_target"],
     ["GITHUB_EVENT_NAME", "workflow_run"],
     ["GITHUB_EVENT_NAME", "push"],

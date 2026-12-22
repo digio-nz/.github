@@ -10,6 +10,8 @@ The release and Preview callers use the same lock key:
 - The [standing Preview workflow](../preview-provision/README.md) migrates before requesting the build.
   Its `beforeMigrate` callback checks the provider assignment, commit, endpoint and rehearsal against the ledger on the locked session.
   If the callback throws, the script closes the session before it starts the migration command.
+  After the command succeeds, `afterMigrate` checks the final ledger on that session before the script releases the lock.
+  A failed check stops the build.
 - For products with build-time migration, the Vercel build runs the script. See [In a Preview build](#in-a-preview-build).
 
 ## What a product does before the step

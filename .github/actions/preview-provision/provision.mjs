@@ -1,7 +1,7 @@
 // README.md owns the dispatch, database rehearsal and recovery contracts.
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { migrateLocked, loadClient } from "../migrate-locked/migrate-locked.mjs";
+import { migrateLocked, loadClient, runScript } from "../migrate-locked/migrate-locked.mjs";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -19,7 +19,7 @@ const SHA = /^[a-f0-9]{40}$/;
 const CI_PATH = ".github/workflows/ci.yml";
 const PROVISIONER = "v1";
 const BUILD_STATES = ["QUEUED", "INITIALIZING", "BUILDING"];
-const BUILD_DEADLINE_MS = 20 * 60 * 1000;
+const BUILD_DEADLINE_MS = 12 * 60 * 1000;
 
 export const SOURCES = {
   config: "scripts/preview/provision.json",
@@ -801,7 +801,7 @@ async function ledger(client, initial) {
   }
   requireThat(exists.rows[0].ledger, "Missing standing migration ledger");
   const { rows } = await client.query(
-    'SELECT hash, created_at::text AS "createdAt" FROM drizzle.__drizzle_migrations ORDER BY created_at',
+    'SELECT hash, created_at::text AS "createdAt" FROM drizzle.__drizzle_migrations ORDER BY created_at, id',
   );
   requireThat(
     rows.length && rows.every((row) => /^[0-9a-f]{64}$/.test(row.hash) && /^\d+$/.test(row.createdAt)),
@@ -826,6 +826,12 @@ export function ledgerDigest(rows) {
 }
 
 export function validateDispatch(config, env) {
+  requireThat(
+    /^[1-9][0-9]*$/.test(env.PREVIEW_OPERATOR_ID) &&
+      env.GITHUB_ACTOR_ID === env.PREVIEW_OPERATOR_ID &&
+      Boolean(env.GITHUB_ACTOR) && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR,
+    "Only the configured Preview operator can dispatch or rerun provisioning",
+  );
   requireThat(
     env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
       env.GITHUB_REF === "refs/heads/main" &&
@@ -905,14 +911,14 @@ export async function execute(
     requireThat(intent.deployment === null, "Prepared deployment disappeared; refusing a duplicate");
     result.failed_step = "verify rehearsal";
     const identity = identify(state);
-    const verify = (live, digest) => {
+    const verify = (live) => {
       requireThat(
         isDeepStrictEqual(identify(live), identity) &&
           live.branch.id === branch.id &&
           !live.match &&
           Object.entries(identity).every(([k, v]) => intent[k] === v) &&
-          digest === intent.ledgerDigest &&
-          proof?.ledgerDigest === digest &&
+          proof?.ledgerDigest === intent.ledgerDigest &&
+          /^[a-f0-9]{64}$/.test(proof?.finalLedgerDigest) &&
           Object.entries(identity).every(([k, v]) => proof[k] === v) &&
           proof.clean === true &&
           proof.upgrade === true &&
@@ -920,18 +926,13 @@ export async function execute(
         "Missing or stale rehearsal evidence, target, assignment or ledger",
       );
     };
-    verify(state, intent.ledgerDigest);
+    verify(state);
     const connections = await urls(api, config, branch, endpoint);
     result.failed_step = "locked migration";
-    if (process.env.GITHUB_ACTIONS === "true") {
-      // The Neon API returns a generated connection URL outside the workflow secret store.
-      for (const value of [connections.direct, new URL(connections.direct).password]) {
-        console.log(
-          "::add-mask::" + value.replaceAll("%", "%25").replaceAll("\n", "%0A").replaceAll("\r", "%0D"),
-        );
-      }
-    }
+    let verified = false;
     await migrate({
+      // The migration command holds a generated connection URL. Never forward its output.
+      run: (dir, script, env, stop) => runScript(dir, script, env, stop, 5000, "ignore"),
       env: {
         PATH: process.env.PATH,
         GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
@@ -944,14 +945,26 @@ export async function execute(
       signal,
       beforeMigrate: async (client) => {
         const live = await inspect(api, config, request.commit);
-        verify(live, ledgerDigest(await ledger(client, !state.active)));
+        verify(live);
+        requireThat(
+          ledgerDigest(await ledger(client, !state.active)) === intent.ledgerDigest,
+          "Missing or stale rehearsal ledger",
+        );
+      },
+      afterMigrate: async (client) => {
+        requireThat(
+          ledgerDigest(await ledger(client, false)) === proof.finalLedgerDigest,
+          "Standing ledger differs from the final rehearsed ledger",
+        );
+        verified = true;
       },
     });
+    requireThat(verified, "Missing locked verification of the final ledger");
     result.failed_step = "record operation";
     const fresh = await inspect(api, config, request.commit);
-    verify(fresh, intent.ledgerDigest);
+    verify(fresh);
     assertProductionUnchanged(before, fresh.before, "before provisioning");
-    await writeVariables(api, config, selection, endpoint, connections, intent.operation);
+    await writeVariables(api, config, selection, endpoint, connections, operationFor(request));
     const after = await snapshot(api, config);
     assertProductionUnchanged(before, after, "during provisioning");
     assertPreviewScopes(after, config, selection, endpoint);
@@ -974,7 +987,7 @@ export async function execute(
         previewDatabaseBranch: branch.id,
         previewDatabaseHost: endpoint.host,
         previewProvisioner: PROVISIONER,
-        previewOperation: intent.operation,
+        previewOperation: operationFor(request),
       },
     });
   }

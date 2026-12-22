@@ -10,7 +10,9 @@ Other versions retain their own triggers. Direct products do not use this action
    Check an independent `preview` root and one existing `preview/standing-preview` child with a dedicated writable endpoint.
    Keep Production and Preview credentials separate. Remove any competing integration only with the project owner's approval.
 2. Set the `preview-provision` GitHub environment to admit only `main`.
-   Its secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` reads only the product's `<repo>-ci-preview` Environment.
+   Set the repository variable `PREVIEW_OPERATOR_ID` to the trusted operator's numeric GitHub account ID.
+   Only that account can dispatch or rerun a write, including cleanup.
+   The environment secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` reads only the product's `<repo>-ci-preview` Environment.
    That Environment holds the project-scoped `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`.
    The product's `scripts/secrets/environments.json` maps the Environment name to its ID.
 3. Check Vercel Authentication, fork protection, manual promotion and the absence of custom environments.
@@ -49,11 +51,12 @@ The run must come from the same repository's merge queue or a push or dispatch o
    For a new build it also sends `migration-input.json` to a separate runner.
    This runner receives the revisions, deployment ID, endpoint ID and ordered ledger. It has disposable Postgres and no provider credentials.
 3. The product command `npx --no-install tsx scripts/ci/migration-upgrade.ts --standing <input> <proof>` rehearses the upgrade.
-   The proof identifies the revisions, deployment, endpoint and a SHA-256 digest of the JSON array of ordered ledger pairs.
+   The proof identifies the revisions, deployment and endpoint. It includes `ledgerDigest` and `finalLedgerDigest`, the SHA-256 digests of the starting and final JSON arrays of ordered ledger pairs.
    Each pair contains a migration hash and decimal timestamp string.
    The runner must confirm `clean`, `upgrade` and `readsAndWrites`.
 4. Execution rechecks that evidence under the [migration lock](../migrate-locked/README.md).
    It requires a matching assignment and ledger, or an empty database for a first deployment.
+   Before releasing the lock it checks that the resulting ledger matches the final digest.
    The migration command receives the direct Preview connection and local process settings. It receives no provisioning tokens.
 5. The provisioner scopes sensitive connection URLs and the plain `PREVIEW_DATABASE_HOST`, `PREVIEW_MIGRATED_COMMIT` and `PREVIEW_OPERATION` values to the standing Preview.
    It checks the scopes and markers before sending a single deployment request.
