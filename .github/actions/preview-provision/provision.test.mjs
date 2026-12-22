@@ -27,6 +27,7 @@ import {
   execute,
   cleanupPreview,
   validateDispatch,
+  writeEvidence,
   ledgerDigest,
   inventory,
   SOURCES,
@@ -1233,6 +1234,24 @@ describe("API client", () => {
       return true;
     });
   });
+});
+
+it("persists only bounded Preview evidence and refuses an existing artifact", () => {
+  const dir = mkdtempSync(join(tmpdir(), "preview-evidence-"));
+  try {
+    const file = join(dir, "proof.json");
+    for (const invalid of [
+      { token: "secret" }, { deploymentId: "dpl_abc/other" }, { deployment_id: {} },
+      { ledger: [{ hash: "a".repeat(64), createdAt: "123", connection: "unsafe" }] },
+    ]) assert.throws(() => writeEvidence(file, invalid), /Invalid/);
+    const value = { candidate: SHA, endpointId: "ep-test", serving: null,
+      ledger: [{ hash: "a".repeat(64), createdAt: "123" }] };
+    writeEvidence(file, value);
+    assert.deepEqual(JSON.parse(readFileSync(file)), value);
+    assert.throws(() => writeEvidence(file, value), /EEXIST/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("trusted dispatch", () => {

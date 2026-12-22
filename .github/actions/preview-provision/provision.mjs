@@ -1071,6 +1071,44 @@ export function parseArgs(argv) {
   return { mode, selector, root, cli };
 }
 
+// Persist only bounded identifiers, never a provider response or connection string.
+const artifactFields = {
+  request_id: /^[0-9a-f-]{36}$/,
+  product: /^[a-z0-9-]{1,100}$/,
+  commit: SHA,
+  run_id: /^\d{1,20}$/,
+  run_attempt: /^\d{1,10}$/,
+  operation: /^[a-f0-9]{40}:\d{1,20}:\d{1,10}:[a-f0-9-]{36}$/,
+  deployment: /^dpl_[A-Za-z0-9]{1,80}$/,
+  deployment_id: /^dpl_[A-Za-z0-9]{1,80}$/,
+  branchId: /^br-[a-z0-9-]{1,100}$/,
+  endpointId: /^ep-[a-z0-9-]{1,100}$/,
+  serving: SHA,
+  candidate: SHA,
+  deploymentId: /^dpl_[A-Za-z0-9]{1,80}$/,
+  ledgerDigest: /^[a-f0-9]{64}$/,
+  decision: /^(created|joined|reused)$/,
+  failed_step: /^(prepare|execute|verify intent|verify rehearsal|locked migration|record operation|create deployment|wait for deployment|standing address)$/,
+};
+
+export function writeEvidence(file, data) {
+  for (const [field, value] of Object.entries(data)) {
+    if (field === "ledger") {
+      requireThat(Array.isArray(value) && value.every(row =>
+        Object.keys(row).length === 2 && typeof row.hash === "string" && /^[a-f0-9]{64}$/.test(row.hash) &&
+        typeof row.createdAt === "string" && /^\d{1,20}$/.test(row.createdAt)
+      ), "Invalid ledger in evidence");
+    } else {
+      requireThat(Object.hasOwn(artifactFields, field) &&
+        (value === null || (typeof value === "string" && artifactFields[field].test(value))),
+        "Invalid field in Preview evidence");
+    }
+  }
+  const content = JSON.stringify(data);
+  if (!/^[a-zA-Z0-9_ ,":{}[\]\-]+$/.test(content)) throw new ProvisionError("Unexpected evidence format");
+  writeFileSync(file, content, { mode: 0o600, flag: "wx" });
+}
+
 async function main(argv) {
   const { root, cli, mode, selector } = parseArgs(argv);
   const config = assertTrustedSources(root);
@@ -1106,7 +1144,7 @@ async function main(argv) {
   const request = validateDispatch(config, process.env);
   const result = { ...request, deployment_id: null, decision: null, failed_step: mode };
   const file = (name) => join(process.env.RUNNER_TEMP, name + ".json");
-  const write = (name, data) => writeFileSync(file(name), JSON.stringify(data), { mode: 0o600 });
+  const write = (name, data) => writeEvidence(file(name), data);
   const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
   try {
     const Client = loadClient(root);
