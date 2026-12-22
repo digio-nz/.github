@@ -105,10 +105,10 @@ const groupAlive = (pid) => liveMembers(pid).length > 0;
 // The script runs in its own process group, so that no process of it keeps migrating without the lock.
 // An abort sends SIGTERM to the group, then SIGKILL after graceMs, inside the runner's 7.5 s before its own SIGTERM. The promise settles only when the group is gone,
 // and fails loudly if any process outlives the SIGKILL.
-export function runScript(cwd, script, env, signal, graceMs = 5000) {
+export function runScript(cwd, script, env, signal, graceMs = 5000, stdio = "inherit") {
   if (signal?.aborted) return Promise.resolve(1);
   return new Promise((done, fail) => {
-    const child = spawn("npm", ["run", script], { cwd, stdio: "inherit", env, detached: true });
+    const child = spawn("npm", ["run", script], { cwd, stdio, env, detached: true });
     let killTimer;
     const kill = (sig) => {
       try {
@@ -151,7 +151,7 @@ export function runScript(cwd, script, env, signal, graceMs = 5000) {
   });
 }
 
-export async function migrateLocked({ env, cwd, Client, run = runScript, log = console.log, signal }) {
+export async function migrateLocked({ env, cwd, Client, run = runScript, log = console.log, signal, beforeMigrate, afterMigrate }) {
   const config = parseEnv(env);
   requireThat(existsSync(join(cwd, config.folder, "meta", "_journal.json")), `${config.folder}/meta/_journal.json is not in ${cwd}`, 2);
   const tags = migrationTags(cwd, config.folder);
@@ -205,6 +205,7 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
           await client.query("SELECT pg_advisory_lock($1::bigint)", [config.lockKey]);
           log(`lock held; running npm run ${config.script}`);
           before = new Set(await appliedHashes(client));
+          if (beforeMigrate) await beforeMigrate(client);
         })(),
         halted,
       ]);
@@ -217,6 +218,8 @@ export async function migrateLocked({ env, cwd, Client, run = runScript, log = c
     const code = await run(cwd, config.script, childEnv(env, config.url), stop.signal);
     requireThat(!stopped, `${stopped}, so npm run ${config.script} was stopped`);
     requireThat(code === 0, `npm run ${config.script} exited ${code}`);
+    if (afterMigrate) await afterMigrate(client);
+    requireThat(!stopped, "Lost the migration lock during verification");
     const applied = (await appliedHashes(client)).filter((hash) => !before.has(hash));
     if (applied.length === 0) log("nothing to apply");
     for (const hash of applied) log(`applied ${tags.get(hash) ?? hash}`);

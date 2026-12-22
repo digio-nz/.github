@@ -1,63 +1,206 @@
-# Trusted Preview provisioning and cleanup: no PR checkout, dependency install or Production write.
-# The shared action refuses a copy of this file that differs from its own, apart from the action pin.
 name: Preview provision
+run-name: Preview ${{ inputs.request_id }}
 
 on:
-  workflow_run:
-    workflows: [Standing Preview]
-    types: [completed]
-  pull_request_target:
-    types: [closed]
   workflow_dispatch:
     inputs:
-      selector:
-        description: "pr:<number>, standing-preview or branch:<name>"
+      request_id:
+        description: Unique request UUID
         required: true
-        default: standing-preview
+        type: string
+      target:
+        description: "standing-preview or branch:<closed branch> for explicit cleanup"
+        required: true
+        type: string
+      expected_commit:
+        description: The full commit on main
+        required: true
+        type: string
 
 permissions:
   contents: read
+  packages: read
+  actions: read
+  pull-requests: read
 
 concurrency:
-  group: preview-provision-${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && format('pr:{0}', github.event.pull_request.number) || format('skip:{0}', github.run_id)) || 'standing-preview' }}
+  group: preview-provision-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
-  provision:
-    # The provisioner proves CI through the API; these conditions only skip events that cannot qualify.
+  prepare:
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request_target' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.path == '.github/workflows/standing-preview.yml' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main'))
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      vars.PREVIEW_OPERATOR_ID != '' && github.actor_id == vars.PREVIEW_OPERATOR_ID &&
+      github.actor == github.triggering_actor
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     environment: preview-provision
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
+    outputs:
+      rehearse: ${{ steps.provision.outputs.rehearse }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+          registry-url: https://npm.pkg.github.com
+          scope: "@digio-nz"
           package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-      - name: Provision or clean up Preview
-        uses: digio-nz/.github/.github/actions/preview-provision@0000000000000000000000000000000000000000
+      - uses: digio-nz/.github/.github/actions/preview-provision@0000000000000000000000000000000000000000
+        id: provision
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          PREVIEW_OPERATOR_ID: ${{ vars.PREVIEW_OPERATOR_ID }}
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
         with:
-          mode: apply
-          selector: ${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref) || github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview' || 'no-selector' }}
+          mode: ${{ startsWith(inputs.target, 'branch:') && 'cleanup' || 'prepare' }}
+          target: ${{ inputs.target }}
+          request_id: ${{ inputs.request_id }}
+          expected_commit: ${{ inputs.expected_commit }}
+      - name: Persist the intent before execution
+        if: inputs.target == 'standing-preview'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preview-intent-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/preview-intent.json
+      - name: Provide only revisions and ledger data to the rehearsal
+        if: steps.provision.outputs.rehearse == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: migration-input-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/migration-input.json
+
+  rehearse:
+    needs: prepare
+    if: needs.prepare.outputs.rehearse == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      packages: read
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: e2e
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://npm.pkg.github.com
+          scope: "@digio-nz"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: migration-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - name: Rehearse on disposable Postgres
+        run: npx --no-install tsx scripts/ci/migration-upgrade.ts --standing "$RUNNER_TEMP/migration-input.json" "$RUNNER_TEMP/migration-proof.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: migration-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/migration-proof.json
+
+  execute:
+    needs: [prepare, rehearse]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      vars.PREVIEW_OPERATOR_ID != '' && github.actor_id == vars.PREVIEW_OPERATOR_ID &&
+      github.actor == github.triggering_actor &&
+      inputs.target == 'standing-preview' && needs.prepare.result == 'success' &&
+      ((needs.prepare.outputs.rehearse == 'true' && needs.rehearse.result == 'success') ||
+      (needs.prepare.outputs.rehearse == 'false' && needs.rehearse.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    environment: preview-provision
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://npm.pkg.github.com
+          scope: "@digio-nz"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: preview-intent-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - if: needs.prepare.outputs.rehearse == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: migration-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - uses: digio-nz/.github/.github/actions/preview-provision@0000000000000000000000000000000000000000
+        id: provision
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PREVIEW_OPERATOR_ID: ${{ vars.PREVIEW_OPERATOR_ID }}
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
+        with:
+          mode: execute
+          target: ${{ inputs.target }}
+          request_id: ${{ inputs.request_id }}
+          expected_commit: ${{ inputs.expected_commit }}
+      - if: always() && steps.provision.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preview-result-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/preview-result.json
+
+  report-failure:
+    needs: [prepare, rehearse, execute]
+    if: >-
+      always() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      inputs.target == 'standing-preview' && needs.execute.result == 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report missing preparation or rehearsal
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          STAGE: ${{ needs.prepare.result != 'success' && 'prepare' || 'rehearse' }}
+        run: |
+          jq -n '{request_id:env.REQUEST_ID,product:(env.GITHUB_REPOSITORY|split("/")[1]),commit:env.EXPECTED_COMMIT,
+            run_id:env.GITHUB_RUN_ID,run_attempt:env.GITHUB_RUN_ATTEMPT,deployment_id:null,decision:null,
+            failed_step:env.STAGE}' > "$RUNNER_TEMP/preview-result.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preview-result-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/preview-result.json
+      - run: echo "::error::Standing Preview execution skipped" >&2; exit 1
