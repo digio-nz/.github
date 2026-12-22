@@ -1306,6 +1306,33 @@ describe("trusted dispatch", () => {
     assert.throws(() => parseArgs(["cleanup", "standing-preview"]));
     assert.equal(parseArgs(["prepare", "standing-preview"]).selector, "standing-preview");
   });
+  it("reports an execution setup failure unless the action already published a result", (t) => {
+    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
+    const [execute, report] = workflow.split("\n  execute:")[1].split("\n  report-failure:");
+    assert.ok(execute.includes("result_upload: ${{ steps.upload.outcome }}"));
+    assert.match(execute, /- id: upload\n +if: always\(\) .*\n +uses: actions\/upload-artifact@/);
+    assert.match(report, /inputs.target == 'standing-preview' && needs.execute.outputs.result_upload != 'success'\n    runs-on:/);
+    assert.match(report, /needs.execute.result == 'skipped' && 'rehearse' \|\| 'execute'/);
+    assert.match(report, /permissions: \{\}/);
+    assert.doesNotMatch(report, /secrets\.|environment:/);
+    const dir = mkdtempSync(join(tmpdir(), "preview-report-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const command = report.split("run: |\n")[1].split("\n      - uses:")[0];
+    const run = spawnSync("bash", ["-ec", command], {
+      env: {
+        PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "org/product",
+        REQUEST_ID: "request", EXPECTED_COMMIT: "a".repeat(40), GITHUB_SHA: "b".repeat(40),
+        GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "2", STAGE: "execute",
+      },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "preview-result.json"), "utf8")), {
+      request_id: "request", product: "product", commit: "a".repeat(40), run_id: "42",
+      run_attempt: "2", deployment_id: null, decision: null, failed_step: "execute",
+    });
+  });
+
   it("only permits a dispatch, requires a saved intent, and separates product rehearsal from credentials", () => {
     const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
     assert.match(workflow, /^on:\n  workflow_dispatch:/m);

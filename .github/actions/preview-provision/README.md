@@ -67,6 +67,7 @@ The workflow names each artifact `<name>-<run_id>-<run_attempt>`.
 Read `preview-result.json` only from the matching `preview-result` artifact.
 It contains `request_id`, `product`, `commit`, `run_id`, `run_attempt`, `deployment_id`, `decision` and `failed_step`.
 The decision is `created`, `joined` or `reused`.
+If execution publishes no result, a job without credentials reports the failed stage against the requested commit.
 Missing evidence, a failed run or a non-null failed step prevents handoff.
 
 ## Reconciliation
