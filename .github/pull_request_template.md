@@ -41,7 +41,7 @@ None
 <!-- Target: about 3 lines. Defects that you saw and left, because the fix takes the work away from the task.
      Fix the others in this PR. One line each:
      - <repo>:<path>:<line> | <defect> | DIG-<n> or DIG-L-<n>
-     Write "no issue" in place of the identifier when no issue tracks it. Another repo's finding names that repo.
+     File an issue for each line before the merge, with the linear-issues skill. Another repo's finding names that repo.
      Delete this section when empty. -->
 
 ## Declarations
