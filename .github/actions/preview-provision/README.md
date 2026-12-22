@@ -12,6 +12,7 @@ Other versions retain their own triggers. Direct products do not use this action
 2. Set the `preview-provision` GitHub environment to admit only `main`.
    Set the repository variable `PREVIEW_OPERATOR_ID` to the trusted operator's numeric GitHub account ID.
    Only that account can dispatch or rerun a write, including cleanup.
+   If the workflow skips preparation, a job without credentials fails the request and reports the dispatch requirements.
    The environment secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` reads only the product's `<repo>-ci-preview` Environment.
    That Environment holds the project-scoped `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`.
    The product's `scripts/secrets/environments.json` maps the Environment name to its ID.

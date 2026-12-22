@@ -28,6 +28,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  reject:
+    needs: prepare
+    if: always() && needs.prepare.result == 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Refuse an unauthorized Preview request
+        run: |
+          echo "::error::Preview request refused. Dispatch on main as the configured Preview operator. Reruns require the same operator." >&2
+          exit 1
+
   prepare:
     if: >-
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
