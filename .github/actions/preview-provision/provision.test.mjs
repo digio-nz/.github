@@ -1306,6 +1306,17 @@ describe("trusted dispatch", () => {
     assert.throws(() => parseArgs(["cleanup", "standing-preview"]));
     assert.equal(parseArgs(["prepare", "standing-preview"]).selector, "standing-preview");
   });
+  it("fails a refused request without checking out code or reading credentials", () => {
+    const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
+    const reject = workflow.split("\n  reject:")[1].split(/\n  \S/)[0];
+    assert.match(reject, /permissions: \{\}/);
+    assert.doesNotMatch(reject, /environment:|secrets\.|uses:/);
+    const script = reject.split("run: |\n")[1];
+    const result = spawnSync("bash", ["-ec", script], { env: {}, encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /::error::Preview request refused/);
+  });
+
   it("reports an execution setup failure unless the action already published a result", (t) => {
     const workflow = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
     const [execute, report] = workflow.split("\n  execute:")[1].split("\n  report-failure:");
