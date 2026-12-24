@@ -22,6 +22,7 @@ The `org-versions` maintenance job of [digio-maintenance](https://github.com/dig
 `image/` holds the workbench image: every dev container and Codespace runs it, and `build-image.yml` builds it.
 Its tools are in `image/references/tools.tsv`. It checks against `main` of digio-skills, and the build record of each run names the commit.
 The image bakes in `hooks/`, the git hooks. `check-workspace.yml` tests `image/` and `hooks/`.
+`check-scripts.yml` runs ShellCheck on each shell script, with the settings of `.shellcheckrc`.
 
 `bench/` holds the test bench: the container `test-browser`, with one browser that a person watches, and the container `test-agent`, which drives that browser. Its [README](bench/README.md) states its parts and limits, and `check-bench.yml` builds and tests it.
 

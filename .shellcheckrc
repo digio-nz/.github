@@ -1,0 +1,7 @@
+# A sourced file is found beside the script that reads it.
+external-sources=true
+source-path=SCRIPTDIR
+# `a && b || c`: here b only prints, or c is the answer to a failure of a or of b.
+disable=SC2015
+# A literal $ in single quotes is a fixture, a pattern or the code of another shell.
+disable=SC2016
