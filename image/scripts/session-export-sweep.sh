@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # session-export-sweep: the workbench's entrypoint of digio-skills' session-export sweep.
 #
-#   session-export-sweep.sh once [<claude config dir>]   run one sweep and append it to the log; exit with the sweep's code
+#   session-export-sweep.sh once                         run one sweep and append it to the log; exit with the sweep's code
 #   session-export-sweep.sh start <skills-dir>           start the workbench's 60-minute loop for this user, once
 #
 # The sweep saves each Claude Code session the SessionEnd hook missed (a crash, a closed pane, a reboot) and keeps a
-# long-running session current. once sweeps one Claude Code logs directory, <claude config dir> else
+# long-running session current. once sweeps one Claude Code logs directory,
 # ${CLAUDE_CONFIG_DIR:-~/.claude}, with digio-skills at ${DIGIO_SKILLS_ROOT:-~/.digio/skills}. It writes the sweep's
 # output to SESSION_SWEEP_LOG (default ~/.local/state/session-export/sweep.log), between a start line and an exit line:
 #   2026-10-12T05:30:00Z sweep: start /home/digby/.claude
@@ -33,10 +33,10 @@ fail() {
 sweep_once() {
   local skills="${DIGIO_SKILLS_ROOT:-$HOME/.digio/skills}"
   local log="${SESSION_SWEEP_LOG:-$HOME/.local/state/session-export/sweep.log}"
-  local logs="${1:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}" d rc
-  export CLAUDE_CONFIG_DIR="$logs"
+  local d rc
+  export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   # A scheduler starts this with a bare PATH; node lives in one of these. A directory already on PATH keeps its place.
-  for d in /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/.nix-profile/bin"; do
+  for d in /usr/local/bin "$HOME/.local/bin" "$HOME/.nix-profile/bin"; do
     case ":$PATH:" in *":$d:"*) ;; *) [ -d "$d" ] && PATH="$d:$PATH" ;; esac
   done
   export PATH
@@ -45,7 +45,7 @@ sweep_once() {
     tail -n 2000 "$log" >"$log.tmp" && mv "$log.tmp" "$log"
   fi
   {
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) sweep: start $logs"
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) sweep: start $CLAUDE_CONFIG_DIR"
     if [ -n "${SESSION_SWEEP_CMD:-}" ]; then
       $SESSION_SWEEP_CMD
     else
@@ -139,8 +139,8 @@ start_scheduler() {
 
 case "${1:-}" in
   once)
-    [ "$#" -le 2 ] || fail "usage: $0 once [<claude config dir>]"
-    sweep_once "${2:-}"
+    [ "$#" -eq 1 ] || fail "usage: $0 once"
+    sweep_once
     ;;
   start)
     [ "$#" -eq 2 ] || fail "usage: $0 start <skills-dir>"
@@ -151,6 +151,6 @@ case "${1:-}" in
     run_loop "$2"
     ;;
   *)
-    fail "usage: $0 once [<claude config dir>] | start <skills-dir>"
+    fail "usage: $0 once | start <skills-dir>"
     ;;
 esac
