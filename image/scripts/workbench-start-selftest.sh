@@ -95,6 +95,9 @@ if [ "$1 $2" = "run --env-file" ] && [ -r "$3" ] && [ "$4" = -- ]; then
     [ "$n" -gt "${OP_RUN_FAILS:-0}" ] || { echo "op: cannot reach 1Password (attempt $n)" >&2; exit 1; }
     exit 0
   fi
+  # A real run fails before it starts the command while its count is at most OP_REAL_FAILS.
+  n=$(( $(cat "$OP_RUN_COUNT.real" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$OP_RUN_COUNT.real"
+  [ "$n" -gt "${OP_REAL_FAILS:-0}" ] || { echo "op: connection reset" >&2; exit 6; }
   FIXTURE_SECRET=loaded exec "$@"
 fi
 [ "$1 $2 $3" = "inject --force --out-file" ] || exit 2
@@ -533,13 +536,14 @@ grep -Fxq "t3 --no-browser --host 0.0.0.0 --port 3773 --auto-bootstrap-project-f
   || fail "workbench-start.sh started T3 with a project for its folder: $(cat "$h/order")"
 for _ in $(seq 50); do grep -q '^start: exit' "$h/.local/state/digio-workbench/start.log" 2>/dev/null && break; sleep 0.1; done
 # With a service account, a failed test run of op is retried; after 3 failures the start goes on and leaves the FAIL line.
-op_start() { # <home> <failed test runs>: run workbench-start.sh on a home that cmd_start has set up; waits for its log
+secret_line='echo "secret ${FIXTURE_SECRET:-none}" >> "$HOME/order"'
+op_start() { # <home> <failed test runs> [command]: run workbench-start.sh on a home that cmd_start has set up; waits for its log
   local h="$1" log="$1/.local/state/digio-workbench/start.log"
   mkdir -p "$h/.config/digio"; echo fixture-token > "$h/.config/digio/op-workbench"
   printf 'FIXTURE_SECRET=op://workbench/fixture/credential\n' > "$h/refs.env"
-  : > "$h/order"; rm -f "$h/op-runs" "$log"
+  : > "$h/order"; rm -f "$h/op-runs" "$h/op-runs.real" "$log"
   OP_RUN_FAILS="$2" OP_RUN_COUNT="$h/op-runs" WORKBENCH_OP_ENV="$h/refs.env" WORKBENCH_OP_RETRY_PAUSE=0 HOME="$h" \
-    bash "$DIR/workbench-start.sh" sh -c 'echo "secret ${FIXTURE_SECRET:-none}" >> "$HOME/order"' || return 1
+    bash "$DIR/workbench-start.sh" sh -c "${3:-$secret_line}" || return
   for _ in $(seq 50); do grep -q '^start: exit' "$log" 2>/dev/null && return 0; sleep 0.1; done
   fail "workbench-start.sh wrote no exit line with a service account: $(cat "$log" 2>/dev/null)"
 }
@@ -551,6 +555,37 @@ op_start "$h" 3
 [ "$(grep "^secret" "$h/order")" = "secret none" ] && [ "$(cat "$h/op-runs")" = 3 ] || fail "workbench-start.sh did not try op 3 times, then start: order $(cat "$h/order"), runs $(cat "$h/op-runs")"
 grep -Fq "FAIL: workbench: op did not read each reference of $h/refs.env in 3 attempts of 45 seconds each, so T3 and the start scripts have no credential: op: cannot reach 1Password (attempt 3)" \
   "$h/.local/state/digio-workbench/op-env.fail" || fail "workbench-start.sh did not leave the FAIL line after 3 failed op runs: $(cat "$h/.local/state/digio-workbench/op-env.fail" 2>/dev/null)"
+# A real op run that fails after its test passed is one failed attempt, and T3 starts in each case.
+OP_REAL_FAILS=1 op_start "$h" 0 || fail "workbench-start.sh ended with a failed real op run: exit $?"
+[ "$(grep "^secret" "$h/order")" = "secret loaded" ] && [ "$(cat "$h/op-runs.real")" = 2 ] && [ ! -e "$h/.local/state/digio-workbench/op-env.fail" ] \
+  || fail "workbench-start.sh did not try again after a failed real op run: order $(cat "$h/order")"
+OP_REAL_FAILS=9 op_start "$h" 0 || fail "workbench-start.sh ended with a failed real op run"
+[ "$(grep "^secret" "$h/order")" = "secret none" ] || fail "workbench-start.sh did not start its command with no values after 3 failed real op runs: order $(cat "$h/order")"
+grep -Fq "have no credential: op run passed its test, then exited 6 before it started the command" "$h/.local/state/digio-workbench/op-env.fail" \
+  || fail "workbench-start.sh did not leave the FAIL line after failed real op runs: $(cat "$h/.local/state/digio-workbench/op-env.fail" 2>/dev/null)"
+mkdir -p "$TEST_DIR/op-fail-home"; cp -R "$h/.local" "$TEST_DIR/op-fail-home/.local"; mkdir -p "$TEST_DIR/op-fail-home/.digio/michelin/.git"
+if HOME="$TEST_DIR/op-fail-home" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then fail "post-start exited 0 with an op-env.fail line"; fi
+grep -q '^FAIL: workbench: op did not read' "$TEST_DIR/out" || fail "post-start did not report the op-env.fail line: $(cat "$TEST_DIR/out")"
+# The exit code of the command comes back, and a command that failed does not start again with no values.
+code=0; op_start "$h" 0 "$secret_line; exit 7" || code=$?
+[ "$code" = 7 ] && [ "$(grep -c "^secret" "$h/order")" = 1 ] || fail "workbench-start.sh did not end with its command: exit $code, order $(cat "$h/order")"
+# A stop signal to the script reaches the command, and the input of the script is the input of the command.
+rm -f "$h/op-runs" "$h/op-runs.real"
+for signal in TERM INT; do
+  : > "$h/order"
+  # Python starts the script, because a background command of this shell ignores INT.
+  code=0; OP_RUN_COUNT="$h/op-runs" WORKBENCH_OP_ENV="$h/refs.env" HOME="$h" timeout 20 python3 - "$DIR/workbench-start.sh" "$h/order" "$signal" <<'PY' || code=$?
+import os, signal, subprocess, sys, time
+script, order, name = sys.argv[1:]
+command = 'trap "sleep 0.3; echo got-%s >> \\"$HOME/order\\"; exit 9" %s; read -r l; echo "input $l" >> "$HOME/order"; while :; do sleep 0.1; done' % (name, name)
+child = subprocess.Popen(["bash", script, "sh", "-c", command], stdin=subprocess.PIPE)
+child.stdin.write(b"typed\n"); child.stdin.flush()
+while "input typed" not in open(order).read(): time.sleep(0.05)
+child.send_signal(getattr(signal, "SIG" + name))
+sys.exit(child.wait())
+PY
+  [ "$code" = 9 ] && grep -Fxq "got-$signal" "$h/order" || fail "a $signal signal did not reach the command: exit $code, order $(cat "$h/order")"
+done
 grep -Fxq 'CMD ["/usr/local/bin/workbench-start.sh"]' "$DIR/../assets/image/Dockerfile" || fail "the image CMD is not workbench-start.sh"
 grep -Fq '"BASH_ENV": "/home/vscode/.digio/node-auth-token.sh"' "$DIR/../../.devcontainer/devcontainer.json" \
   || fail "devcontainer.json BASH_ENV no longer matches workbench-start.sh"
