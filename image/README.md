@@ -18,6 +18,9 @@ It fails a tool that is older than the version that it resolved from the channel
 The devcontainer CLI installs the features after the Dockerfile, and the image's last feature, `tools-record`, writes their lines.
 A feature keeps no note of the version that it resolved, so `tools-record` compares each with its channel at that time.
 
+To read the version of a tool in an image that you do not run, read the log of its build. The build record holds no tool version.
+`gh run view <id> -R digio-nz/.github --log | grep "codex present"` prints the version of `codex`.
+
 The image self-test and the image check of the Build image workflow run `tools.sh check --record`.
 The image check runs the pushed `linux/amd64` build with docker, and checks its user and home before its tools. Only then does `latest` move.
 The check fails a tool that is missing, that another build recorded, or whose version is not the recorded one.
@@ -54,7 +57,8 @@ It uses its own link script. The CLI in the image does not manage these links.
 
 The image holds [tailcat](https://github.com/tailscale/tailcat) in `/usr/local/bin`, which links two machines that share no tailnet.
 The two ends of a link need the same version, so `image/references/tailcat.tsv` pins the version and the checksum of the linux amd64 release archive.
-The Dockerfile installs from that file. `base/pkgs/tailcat.nix` of digio-nz/digio-machines gives each machine the same release, so change the two pins together.
+The Dockerfile installs from that file. `base/pkgs/tailcat.nix` of digio-nz/digio-machines reads the same file through the flake input `digio-github`, so a machine gets a new release when that input moves.
+That file needs the row names `version` and `amd64`.
 
 The image holds a single-user [nix](https://nix.dev/manual/nix/latest/), so an agent can check a flake before a commit.
 The Dockerfile pins its release and the checksum of its tarball, and the tarball stays in the image.

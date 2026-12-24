@@ -22,7 +22,7 @@ RUN curl -fsSL -o /usr/local/bin/skills-manager-cli "https://github.com/xingkong
 
 # tailcat links two machines that share no tailnet, and the two ends of a link need the same version. tools.tsv takes
 # only latest, so references/tailcat.tsv pins the release and the checksum of its archive, and the install is here.
-# digio-nz/digio-machines base/pkgs/tailcat.nix gives each machine the same release.
+# digio-nz/digio-machines base/pkgs/tailcat.nix reads the same file.
 COPY references/tailcat.tsv /opt/digio/tools/tailcat.tsv
 RUN arch="$(dpkg --print-architecture)" \
  && version="$(awk -F '\t' '$1 == "version" { print $2 }' /opt/digio/tools/tailcat.tsv)" \
