@@ -103,9 +103,10 @@ content_checkout_ready() {
     reason="has a detached HEAD"
   elif [ "$branch" != main ]; then
     reason="is on branch $branch, expected main"
-  elif ! status="$(git -C "$checkout" status --porcelain --untracked-files=normal)"; then
+  elif ! status="$(git -C "$checkout" status --porcelain=v2 --untracked-files=normal)"; then
     reason="cannot read its working tree status"
-  elif [ -n "$status" ]; then
+  # `.M SC..` is a submodule where only the commit differs, as after a pull with no installer. The installer moves it to the pin.
+  elif [ -n "$(sed '/^1 \.M SC\.\. /d' <<<"$status")" ]; then
     reason="has local changes"
   else
     return 0
