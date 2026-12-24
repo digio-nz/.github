@@ -45,7 +45,7 @@ There is no bypass secret and no other way through. If Vercel refuses the token,
 4. The shared checks and the product check reach the host through the proxy, at `DEPLOY_ORIGIN`.
    Their environments do not hold the token, the Vercel token or the variables that let a process mint a token.
    If GitHub gives no token, the check fails with that error, before the product check or after it. A product check that passes does not hide the error.
-   The product check runs as the same user as the action, so this is not a boundary. Keep the product check in the checkout of `main`.
+   The product check runs as the same user as the action, so this is not a boundary. Take the product check only from a reviewed commit of `main`, as [The product check](#the-product-check) says.
 
 The action never sends a token to a host that is not `*.vercel.app`. It refuses a `*.vercel.app` host with more than one label before `.vercel.app`. For a custom domain, it mints no token and asks no API.
 No command argument holds a token.
@@ -93,9 +93,11 @@ The action runs the file with these variables:
 The file must not send a request to `DEPLOY_HOST` directly, except a check of TLS, which needs no token.
 It has a maximum of 300 seconds.
 
-Keep the product check in the checkout of `main`, the default working directory.
-A rollback to an older commit then runs the current check.
-If the check needs a file of the released source, it reads the file from the checkout of the released commit.
+The path in `product-check` is relative to `working-directory`, so the caller selects the commit that the check comes from:
+
+- From the checkout of `main`, a rollback to an older commit runs the current check. Use this when the check holds for each older commit.
+- From the checkout of the released commit, a rollback runs the check of that commit. Use this when a later commit can add a check that an older one does not pass.
+  Check out the released commit into its own folder, and give the path in that folder. FC Dispatch checks it out into `released/` and gives `released/scripts/deploy/product-check.sh`, before and after the promotion.
 
 ## Proof
 
