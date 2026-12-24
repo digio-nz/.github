@@ -411,15 +411,20 @@ cat > "$tmp/no-mistakes-bin/curl" <<'SH'
 #!/bin/sh
 case "$*" in
   *github.com/kunchenguid/no-mistakes/releases/latest*) printf 'https://github.com/kunchenguid/no-mistakes/releases/tag/v1.2.3' ;;
-  *raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh*) printf '#!/bin/sh\nexit 0\n' ;;
+  *raw.githubusercontent.com/kunchenguid/no-mistakes/*/docs/install.sh*) printf '#!/bin/sh\nexit 0\n' ;;
   *) exit 22 ;;
 esac
 SH
 chmod +x "$tmp/no-mistakes-bin/curl"
-printf '# tool\tcommand\tsource\tpackage\tversion\tprobe\nno-mistakes\tno-mistakes\tinstaller\thttps://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh\tlatest\t--version\n' > "$tmp/fx/no-mistakes.tsv"
-out="$(PATH="$tmp/no-mistakes-bin:$PATH" bash "$TOOLS" --list "$tmp/fx/no-mistakes.tsv" apply --prefix "$tmp/no-mistakes-prefix" --sources installer 2>&1)"; code=$?
+nm_apply() { PATH="$tmp/no-mistakes-bin:$PATH" bash "$TOOLS" --list "$1" apply --prefix "$tmp/no-mistakes-prefix" --sources installer 2>&1; }
+grep '^no-mistakes' "$DIR/../references/tools.tsv" > "$tmp/fx/no-mistakes.tsv"
+out="$(nm_apply "$tmp/fx/no-mistakes.tsv")"; code=$?
 [ "$code" = 1 ] && grep -Fxq 'no-mistakes: the installer daemon restart changed; refusing to run it during an image build' <<<"$out" \
-  && pass "install_no_mistakes fails when its daemon restart guard no longer matches" || fail "no-mistakes daemon guard: exit $code $out"
+  && pass "install_no_mistakes takes the installer of tools.tsv, and fails when its daemon restart guard no longer matches" || fail "no-mistakes daemon guard: exit $code $out"
+sed -E 's#/[0-9a-f]{40}/#/main/#' "$tmp/fx/no-mistakes.tsv" > "$tmp/fx/no-mistakes-main.tsv"
+out="$(nm_apply "$tmp/fx/no-mistakes-main.tsv")"; code=$?
+[ "$code" = 1 ] && grep -Fq 'no-mistakes: the installer URL is not docs/install.sh at a full commit: https://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh' <<<"$out" \
+  && pass "install_no_mistakes refuses an installer from a branch" || fail "no-mistakes installer on main: exit $code $out"
 
 # apply --sources gh-release for uv: a stub curl serves the latest tag, the archive and its .sha256 file.
 case "$(uname -s)" in Linux) uv_os=unknown-linux-gnu ;; *) uv_os=apple-darwin ;; esac
