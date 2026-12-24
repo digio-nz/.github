@@ -95,6 +95,13 @@ describe("promote production", () => {
     await assert.rejects(run(fakeVercel({ promoteStatus: 409, patchSticks: false })), /\[promotion\].*; also \[auto-assign\]/);
   });
 
+  it("fails on a refused promotion that is not a conflict, and still sets the domain switch back to false", async () => {
+    const vercel = fakeVercel({ promoteStatus: 500 });
+    await assert.rejects(run(vercel), (error) => error.exitCode === 3);
+    assert.equal(vercel.state.target, "dpl_old");
+    assert.equal(vercel.state.autoAssign, false);
+  });
+
   it("fails loudly when the domain switch does not read back false, after a successful move", async () => {
     await assert.rejects(run(fakeVercel({ patchSticks: false })), /\[auto-assign\] .*full.example.nz/);
   });
