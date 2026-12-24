@@ -23,6 +23,8 @@
 #     `lib/finance-schema/drizzle/`). A renumbered or reissued migration once
 #     left a database ledger the tree no longer matched. New migrations,
 #     snapshots and entries stay legal; a repo with no `drizzle/` is unaffected.
+#     A SQL file in another subfolder, such as `drizzle/pending/`, is no
+#     migration, because the migrator never runs it.
 #     A folder of migrations may move unchanged, as a whole, to another
 #     `drizzle/` folder: each record keeps its path inside the folder. A move
 #     of part of the folder fails and names each record that stays behind,
@@ -73,6 +75,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 die3() { echo "::error::$*" >&2; exit 3; }
 
+# In a case pattern, * also matches a /. The migrator runs no file in a subfolder.
+directly_in_drizzle() {
+  local path="/$1"
+  case "${path##*/drizzle/}" in */*) return 1 ;; esac
+}
+
 cmd="${1:-}"; shift || true
 
 case "$cmd" in
@@ -111,7 +119,7 @@ case "$cmd" in
     rule="an applied migration is never rewritten; add a new migration instead."
     is_record() {
       case "$1" in
-        drizzle/*.sql|*/drizzle/*.sql) return 0 ;;
+        drizzle/*.sql|*/drizzle/*.sql) directly_in_drizzle "$1"; return ;;
         drizzle/meta/*_snapshot.json|*/drizzle/meta/*_snapshot.json) return 0 ;;
         drizzle/meta/_journal.json|*/drizzle/meta/_journal.json) return 0 ;;
       esac
@@ -274,7 +282,7 @@ PY
   - $1"; }
     is_migration() {
       case "$1" in
-        drizzle/*.sql|*/drizzle/*.sql) return 0 ;;
+        drizzle/*.sql|*/drizzle/*.sql) directly_in_drizzle "$1"; return ;;
       esac
       return 1
     }
