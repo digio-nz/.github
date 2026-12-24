@@ -91,14 +91,16 @@ fi
 # once: the sweep that the loop runs.
 once_log="$TEST_DIR/once.log"
 once() { SESSION_SWEEP_LOG="$once_log" DIGIO_SKILLS_ROOT="$HOME/.digio/skills" bash "$TEST_DIR/session-export-sweep.sh" once "$@"; }
+export CLAUDE_CONFIG_DIR="$TEST_DIR/logs"
 : > "$SWEEP_CALLS"
-once "$TEST_DIR/logs" || fail "once failed"
+once || fail "once failed"
 grep -Fxq -- "--experimental-strip-types $HOME/.digio/skills/skills/session-export/scripts/session-export.ts sweep" "$SWEEP_CALLS" \
   || fail "once used the wrong session-export command"
 grep -Eq "^[0-9TZ:-]+ sweep: start $TEST_DIR/logs\$" "$once_log" || fail "once did not log its start line"
 grep -Eq '^[0-9TZ:-]+ sweep: exit 0$' "$once_log" || fail "once did not log its exit line"
-SESSION_SWEEP_CMD="printenv CLAUDE_CONFIG_DIR" once "$TEST_DIR/logs" || fail "once failed with a logs directory"
+SESSION_SWEEP_CMD="printenv CLAUDE_CONFIG_DIR" once || fail "once failed with a logs directory"
 grep -Fxq "$TEST_DIR/logs" "$once_log" || fail "the logs directory did not reach the sweep as CLAUDE_CONFIG_DIR"
+if SESSION_SWEEP_CMD=true once "$TEST_DIR/logs" 2>/dev/null; then fail "once took an argument"; fi
 if SESSION_SWEEP_CMD=false once; then fail "a failed sweep exited 0"; fi
 tail -n1 "$once_log" | grep -Eq 'sweep: exit 1$' || fail "a failed sweep did not log exit 1"
 seq 5000 >> "$once_log"
