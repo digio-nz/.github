@@ -703,8 +703,9 @@ install_agy() {
 install_no_mistakes() {
   local version="$1" installer="$2" repo have want script restart_line restart_count
   [ "$version" = latest ] || { echo "no-mistakes: the installer takes only the latest release, not $version" >&2; return 1; }
-  [ "$installer" = https://raw.githubusercontent.com/kunchenguid/no-mistakes/main/docs/install.sh ] \
-    || { echo "no-mistakes: unknown installer: $installer" >&2; return 1; }
+  # The build runs this script, so a change of it needs a change of the commit in tools.tsv.
+  [[ "$installer" =~ ^https://raw\.githubusercontent\.com/kunchenguid/no-mistakes/[0-9a-f]{40}/docs/install\.sh$ ]] \
+    || { echo "no-mistakes: the installer URL is not docs/install.sh at a full commit: $installer" >&2; return 1; }
   repo="$(github_repo "$installer")" || { echo "no-mistakes: cannot resolve the repository from $installer" >&2; return 1; }
   want="$(latest_tag "$repo")" || { echo "no-mistakes: cannot read the latest release of $repo" >&2; return 3; }
   want="${want#v}"; RESOLVED="$want"
