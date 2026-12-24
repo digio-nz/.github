@@ -20,15 +20,35 @@ if command -v machine-id.sh >/dev/null; then machine-id.sh 2>"$state/machine-id.
 # With a service account, this script runs itself once more inside `op run`. The start scripts, T3 and each agent then have each
 # value of the reference file in their environment, and no value goes to a file. `op run` hides a value that a process prints.
 # A test with a time limit comes first, and it runs up to 3 times, because at boot the network can come up after this script.
+# This script waits for that run, because it can fail after its test passed. The inner script leaves op-env.loaded, so a run with
+# no such file never started the command, and it counts as a failed attempt.
 # When 1Password does not answer, the start goes on with no values, and post-start.sh reports the line in op-env.fail.
 refs="${WORKBENCH_OP_ENV:-/opt/digio/workbench-op.env}"
-if [ -z "${WORKBENCH_OP_ENV_LOADED:-}" ]; then
+if [ -n "${WORKBENCH_OP_ENV_LOADED:-}" ]; then
+  : > "$state/op-env.loaded"
+else
   rm -f "$state/op-env.fail"
   if [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ] && [ -r "$refs" ]; then
     attempts=3
     for attempt in $(seq "$attempts"); do
       if timeout 45 op run --env-file "$refs" -- true 2>"$state/op-run.err"; then
-        WORKBENCH_OP_ENV_LOADED=1 exec op run --env-file "$refs" -- "$0" "$@"
+        rm -f "$state/op-env.loaded"
+        stopped="" op_pid=""
+        # The container stops with a signal to this script, and T3 must get it. A shell starts a background command with INT and
+        # QUIT ignored and with no input, so the subshell puts both back.
+        for signal in TERM INT HUP; do
+          # shellcheck disable=SC2064 # the signal name expands now
+          trap "stopped=1; [ -z \"\$op_pid\" ] || kill -$signal \"\$op_pid\" 2>/dev/null" "$signal"
+        done
+        (trap - TERM INT HUP QUIT; WORKBENCH_OP_ENV_LOADED=1 exec op run --env-file "$refs" -- "$0" "$@") <&0 &
+        op_pid=$!
+        while :; do
+          wait "$op_pid"; code=$?
+          kill -0 "$op_pid" 2>/dev/null || break
+        done
+        trap - TERM INT HUP
+        if [ -n "$stopped" ] || [ -e "$state/op-env.loaded" ]; then exit "$code"; fi
+        echo "op run passed its test, then exited $code before it started the command" > "$state/op-run.err"
       fi
       [ "$attempt" -eq "$attempts" ] || sleep "${WORKBENCH_OP_RETRY_PAUSE:-10}"
     done
