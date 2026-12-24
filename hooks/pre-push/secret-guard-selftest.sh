@@ -11,6 +11,8 @@
 #
 # Fixture credentials are assembled at run time so this file never matches the
 # guard's own pattern; the factory must be able to push itself.
+#
+# shellcheck disable=SC2030,SC2031 # each run sets LC_ALL only in its own subshell
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"

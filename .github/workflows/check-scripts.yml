@@ -1,0 +1,31 @@
+name: Check Scripts
+
+on:
+  pull_request:
+    paths:
+      - "**/*.sh"
+      - "hooks/shims/**"
+      - "image/assets/image/systemctl"
+      - ".shellcheckrc"
+      - ".github/workflows/check-scripts.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check Out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Lint the Shell Scripts
+        shell: bash
+        run: |
+          shellcheck --version
+          git ls-files -z '*.sh' 'hooks/shims/*' image/assets/image/systemctl | xargs -0 shellcheck
