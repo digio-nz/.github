@@ -21,6 +21,9 @@ if [ $# = 2 ]; then
   real="$2"
 else
   real="$(command -v git)"
+  # In a workbench the git on PATH is the installed guard, and its real= line names the real git.
+  installed="$(LC_ALL=C sed -n 's|^real=\(/.*\)|\1|p' "$real")"
+  [ -z "$installed" ] || real="$installed"
   mkdir "$TEST_DIR/bin"
   sed "s|^real=.*|real='$real'|" "$DIR/git-worktree-guard.sh" > "$TEST_DIR/bin/git"
   chmod +x "$TEST_DIR/bin/git"
