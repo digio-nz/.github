@@ -94,6 +94,18 @@ describe("release proof", () => {
     await assert.rejects(prove({ ci }), /\[ci-green\].*6.*failure/);
   });
 
+  it("refuses when the newest CI run is still in progress, even after an older success, and names the run", async () => {
+    const ci = [ciRun({ id: 5 }), ciRun({ id: 6, status: "in_progress", conclusion: null, created_at: "2026-12-01T00:00:00Z" })];
+    await assert.rejects(prove({ ci }), /\[ci-green\].* 6, is in_progress/);
+  });
+
+  it("refuses a full-suite run with a required job still in progress, and names the run", async () => {
+    const api = fake({ jobs: { 1: [job("Full suite / Check"), { ...job("Full suite / E2E", null), status: "in_progress" }] } });
+    const log = [];
+    await assert.rejects(releaseProof({ github: api.github, vercel: api.vercel, env: ENV, log: (line) => log.push(line) }), /\[full-suite\]/);
+    assert.ok(log.some((line) => /'Full suite \/ E2E' of run 1 is in_progress/.test(line)), log.join("\n"));
+  });
+
   it("refuses CI from a pull request, a push to another branch, a fork or another workflow file", async () => {
     for (const ci of [
       [ciRun({ event: "pull_request" })],

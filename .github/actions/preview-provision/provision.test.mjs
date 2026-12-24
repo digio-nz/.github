@@ -35,6 +35,8 @@ import {
 } from "./provision.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+// NixOS has no coreutils in /usr/bin or /bin.
+const COREUTILS = dirname(spawnSync("bash", ["-c", "command -v dirname"], { encoding: "utf8" }).stdout.trim());
 const SHA = "a".repeat(40);
 const OTHER_SHA = "b".repeat(40);
 const FEATURE = "feature/example";
@@ -1196,7 +1198,7 @@ describe("action entry point", () => {
     return spawnSync("bash", [join(root, "run.sh")], {
       encoding: "utf8",
       env: {
-        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:${COREUTILS}:/usr/bin:/bin`,
         GITHUB_REPOSITORY: "example-org/demo",
         MODE: "prepare",
         TARGET: "standing-preview",

@@ -394,12 +394,23 @@ if HOME="$home" FAIL_codex_plugins=1 bash "$TEST_DIR/devcontainer/post-start.sh"
 fi
 grep -Fxq 'FAIL: codex-plugins: fixture' "$TEST_DIR/out" || fail "post-start did not print the fault of codex-plugins.sh: $(cat "$TEST_DIR/out")"
 grep -Fxq agy-plugins.sh "$CALLS" || fail "post-start did not run agy-plugins.sh"
-mv "$TEST_DIR/bin/agy" "$TEST_DIR/agy.off"
+# A workbench has its own agy on PATH, so a copy of links without agy takes the place of each folder that holds one.
+no_agy_path=""
+IFS=: read -ra path_dirs <<< "$PATH"
+for i in "${!path_dirs[@]}"; do
+  dir="${path_dirs[$i]}"
+  if [ -e "$dir/agy" ]; then
+    mkdir -p "$TEST_DIR/no-agy/$i"
+    ln -s "$dir"/* "$TEST_DIR/no-agy/$i/"
+    dir="$TEST_DIR/no-agy/$i"
+    rm "$dir/agy"
+  fi
+  no_agy_path="$no_agy_path${no_agy_path:+:}$dir"
+done
 : > "$CALLS"
-HOME="$home" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || true
+HOME="$home" PATH="$no_agy_path" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || true
 ! grep -Fxq agy-plugins.sh "$CALLS" || fail "post-start ran agy-plugins.sh in an image with no agy"
 grep -Fxq 'agy: this image has no agy, so Antigravity gets no plugin' "$TEST_DIR/out" || fail "post-start did not say that the image has no agy: $(cat "$TEST_DIR/out")"
-mv "$TEST_DIR/agy.off" "$TEST_DIR/bin/agy"
 if HOME="$home" FAIL_agy_plugins=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1; then
   fail "post-start exited 0 when Antigravity did not get the plugins"
 fi
