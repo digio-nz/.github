@@ -66,7 +66,7 @@ jobs:
         id: migrations
         continue-on-error: true
         if: ${{ !cancelled() && steps.range.outcome == 'success' }}
-        uses: digio-nz/.github/.github/actions/discipline/migrations@51916cfe2253db2cfe5a6cf9a024fde18e1dd58a
+        uses: digio-nz/.github/.github/actions/discipline/migrations@e06cb8cf5b4c3609cb2ebcde4bb9cc19b3145c78
         with:
           base: ${{ steps.pr.outputs.base }}
           head: ${{ steps.pr.outputs.head }}
@@ -74,7 +74,7 @@ jobs:
         id: append-only
         continue-on-error: true
         if: ${{ !cancelled() && steps.range.outcome == 'success' }}
-        uses: digio-nz/.github/.github/actions/discipline/append-only@76085286eb37807779e5234edaa444d7e6de285c
+        uses: digio-nz/.github/.github/actions/discipline/append-only@e06cb8cf5b4c3609cb2ebcde4bb9cc19b3145c78
         with:
           base: ${{ steps.pr.outputs.base }}
           head: ${{ steps.pr.outputs.head }}
