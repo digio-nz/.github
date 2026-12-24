@@ -35,6 +35,8 @@ printf '# Another decision\n\nStatus: Accepted\n' > "$repo/docs/adr/20260102-ano
 mkdir -p "$repo/drizzle/meta"
 printf 'CREATE TABLE a (id int);\n' > "$repo/drizzle/0000_first.sql"
 printf 'CREATE TABLE b (id int);\n' > "$repo/drizzle/0001_second.sql"
+mkdir -p "$repo/drizzle/pending"
+printf 'CREATE TABLE p (id int);\n' > "$repo/drizzle/pending/staged.sql"
 printf '{"id":"snap-0"}\n' > "$repo/drizzle/meta/0000_snapshot.json"
 printf '{"id":"snap-1"}\n' > "$repo/drizzle/meta/0001_snapshot.json"
 cat > "$repo/drizzle/meta/_journal.json" <<'JSON'
@@ -152,6 +154,19 @@ echo '{"id":"snap-2"}' > drizzle/meta/0002_snapshot.json
 jq '.entries += [{"idx":2,"version":"7","when":3000,"tag":"0002_third","breakpoints":true}]' "$journal" > "$journal.tmp" && mv "$journal.tmp" "$journal"
 commit_head "add a migration, snapshot and journal entry"
 run 0 "append-only: a new migration, snapshot and journal entry is legal" -- append-only "$base" "$head"
+reset_to_base
+
+echo "ALTER TABLE p ADD c int;" >> drizzle/pending/staged.sql; commit_head "edit a staged SQL file"
+run 0 "append-only: a SQL file in a subfolder of drizzle/ is no migration" -- append-only "$base" "$head"
+run 0 "migrations: a SQL file in a subfolder of drizzle/ edited" -- migrations "$base" "$head"
+reset_to_base
+
+printf 'CREATE TABLE q (id int);\n' > drizzle/pending/more.sql; commit_head "add a staged SQL file"
+run 0 "migrations: a new SQL file in a subfolder of drizzle/ needs no timestamp" -- migrations "$base" "$head"
+reset_to_base
+
+git mv drizzle/pending/staged.sql drizzle/staged.sql; commit_head "move a staged SQL file into drizzle/"
+run 1 "migrations: a SQL file that moves out of a subfolder is new and needs a timestamp" -- migrations "$base" "$head"
 reset_to_base
 
 nested=lib/db/drizzle
