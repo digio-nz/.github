@@ -8,8 +8,10 @@
 # secret-guard-selftest.sh beside it pins it.
 #
 # Flags only credential-shaped values: a Neon role password (npg_ and 8+
-# alphanumerics) or a URI whose password is 10+ alphanumerics. The fleet's
-# placeholder passwords (password, pw, e2e, <password>, ...) never match.
+# alphanumerics), a URI whose password is 10+ alphanumerics, or a GitHub,
+# Anthropic, OpenAI, 1Password, Slack or AWS credential in the form that its
+# issuer gives it. The fleet's placeholders (password, pw, <password>,
+# sk-ant-..., ghp_xxx, ...) never match.
 # tr maps NUL bytes to spaces so awk cannot drop a credential after a NUL.
 # One awk pass then extracts added hunk lines; one grep -a matches the
 # pattern. Exits 1 on a hit, 2 when a command on the scan path fails, 0
@@ -27,7 +29,15 @@ empty_tree=$(git hash-object -t tree /dev/null) || {
   echo "BLOCKED: secret guard could not hash the empty tree." >&2
   exit 2
 }
-pattern='npg_[A-Za-z0-9]{8,}|://[A-Za-z0-9._%+-]+:[A-Za-z0-9]{10,}@'
+# A letter or a digit before the prefix makes it a part of a word, such as task-.
+github='gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{36,}'
+anthropic='sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{20,}'
+openai='sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|sk-[A-Za-z0-9]{32,}'
+onepassword='ops_eyJ[A-Za-z0-9_-]{40,}'
+slack='(xox[abceoprs]|xapp)-[0-9][A-Za-z0-9-]{20,}'
+aws='A[KS]IA[0-9A-Z]{16}([^A-Za-z0-9]|$)'
+issued="$github|$anthropic|$openai|$onepassword|$slack|$aws"
+pattern="npg_[A-Za-z0-9]{8,}|://[A-Za-z0-9._%+-]+:[A-Za-z0-9]{10,}@|(^|[^A-Za-z0-9])($issued)"
 rule='Never commit a secret value.'
 
 diff_file=$(mktemp) || {
@@ -138,7 +148,10 @@ while read -r _local_ref local_sha remote_ref remote_sha || [ -n "$local_sha" ];
 
   echo >&2
   echo "BLOCKED: push to $remote_ref adds a line that looks like a real credential:" >&2
-  if ! sed -E -e 's#(://[^:]+:)[^@]{3}[^@]*@#\1<redacted>@#g' -e 's#npg_[A-Za-z0-9]{8,}#npg_<redacted>#g' -e 's/^/  /' "$added_file" >&2; then
+  # The redaction takes more than the pattern does, so no end of a value stays on the line.
+  if ! sed -E -e 's#(://[^:]+:)[^@]{3}[^@]*@#\1<redacted>@#g' -e 's#npg_[A-Za-z0-9]{8,}#npg_<redacted>#g' \
+    -e 's#(gh[pousr]_|github_pat_|sk-ant-|ops_|xox[a-z]-|xapp-|A[KS]IA)[A-Za-z0-9_.=+/-]{8,}#\1<redacted>#g' \
+    -e 's#sk-[A-Za-z0-9_.=+/-]{8,}#sk-<redacted>#g' -e 's/^/  /' "$added_file" >&2; then
     echo "BLOCKED: secret guard could not redact matching lines for $remote_ref." >&2
     status=2
     continue

@@ -216,6 +216,49 @@ if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -
   pass "a NUL immediately before a credential on the same added line is refused"
 else fail "nul before credential: rc=$rc err=[$err]"; fi
 
+# An issued credential of each kind, made up and assembled here, and text that only looks like one.
+alnum36='Ab3dEf7hJkLm9pQrSt2vWxYz4BcDe6gHiJk8'
+x='' # splits each prefix, so this file never matches the guard
+upper16='Q3RT7WXZ2BCD5FGH'
+issued_shapes="gh${x}p_$alnum36
+gh${x}s_$alnum36
+github_${x}pat_11ABCDEFG0${alnum36}_$alnum36
+sk-${x}ant-api03-$alnum36-$alnum36
+sk-${x}ant-oat01-${alnum36}_$alnum36
+sk-${x}proj-$alnum36-$alnum36
+sk-$x$alnum36
+ops_${x}eyJ$alnum36$alnum36
+xox${x}b-123456789012-1234567890123-$alnum36
+xapp$x-1-A0123456789-1234567890123-$alnum36
+AK${x}IA$upper16
+AS${x}IA$upper16"
+n=0
+while read -r value; do
+  n=$((n + 1))
+  # After a name, inside JSON quotes, and twice on one line. The guard prints each line for the tree and for the commit.
+  sha=$(git -C "$repo" checkout -q -b "issued-$n" "$base" && commit env.txt "TOKEN=$value
+{\"token\":\"$value\"}
+$value,$value")
+  run "$HOOK" "$(line "issued-$n" "$sha" "$base")"
+  tail8="${value: -8}"
+  if [ "$rc" -eq 1 ] && [ "$(grep -c '<redacted>' <<<"$err")" -eq 6 ] && ! grep -qF -e "$value" -e "$tail8" <<<"$err"; then
+    pass "issued credential $n (${value:0:4}) is refused and redacted in each place"
+  else fail "issued credential $n (${value:0:4}): rc=$rc, lines redacted $(grep -c '<redacted>' <<<"$err")"; fi
+done <<<"$issued_shapes"
+[ "$n" -eq 12 ] || fail "the issued credentials ran $n times, not 12"
+ordinary=$(git -C "$repo" checkout -q -b ordinary "$base" && commit notes.txt "GH_TOKEN=\${GH_TOKEN} and gh${x}p_xxxx and github_${x}pat_<token>
+ANTHROPIC_API_KEY=sk-${x}ant-... or sk-${x}ant-your-key-goes-here-and-stays-secret
+OPENAI_API_KEY=sk-${x}your-openai-key-goes-here-please-replace-me
+task-$alnum36 disk-$alnum36 risk-proj-$alnum36
+.sk-loading-spinner-container-with-a-long-class-name { }
+ops_report_of_the_week_with_a_long_file_name_and_more_words
+xox${x}b-your-slack-bot-token-goes-here
+op://workbench/GH_TOKEN/credential
+MAK${x}IA$upper16 AK${x}IA${upper16}XY
+sha512-$alnum36$alnum36== 89eae01ac912dc986c28a3f34089ec484a7e4498")
+run "$HOOK" "$(line ordinary "$ordinary" "$base")"
+if [ "$rc" -eq 0 ] && [ -z "$err" ]; then pass "placeholders, words and hashes that look like an issued credential pass"; else fail "ordinary text: rc=$rc err=[$err]"; fi
+
 run "$HOOK" "$(line placeholder "$with_placeholder" "$base")"
 if [ "$rc" -eq 0 ] && [ -z "$err" ]; then pass "a placeholder password passes"; else fail "placeholder: rc=$rc err=[$err]"; fi
 
