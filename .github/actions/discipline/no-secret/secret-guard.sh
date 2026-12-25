@@ -11,11 +11,16 @@
 # alphanumerics), a URI whose password is 10+ alphanumerics, or a GitHub,
 # Anthropic, OpenAI, 1Password, Slack or AWS credential in the form that its
 # issuer gives it. The fleet's placeholders (password, pw, <password>,
-# sk-ant-..., ghp_xxx, ...) never match.
+# sk-ant-..., ghp_xxx, ...) do not match.
+#
+# The refusal names the file, the line and the type, and the commit for a line
+# of the history. It prints no character of the line, because a CI log keeps
+# what it prints and a second credential can stand beside the match.
+#
 # tr maps NUL bytes to spaces so awk cannot drop a credential after a NUL.
-# One awk pass then extracts added hunk lines; one grep -a matches the
-# pattern. Exits 1 on a hit, 2 when a command on the scan path fails, 0
-# otherwise.
+# One awk pass then extracts the added hunk lines and where each one is; one
+# grep -a matches the pattern, and one for each type names the matches. Exits 1
+# on a hit, 2 when a command on the scan path fails, 0 otherwise.
 #
 # Deliberate exception: git push --no-verify
 
@@ -29,27 +34,47 @@ empty_tree=$(git hash-object -t tree /dev/null) || {
   echo "BLOCKED: secret guard could not hash the empty tree." >&2
   exit 2
 }
-# A letter or a digit before the prefix makes it a part of a word, such as task-.
-github='gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{36,}'
-anthropic='sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{20,}'
-openai='sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|sk-[A-Za-z0-9]{32,}'
-onepassword='ops_eyJ[A-Za-z0-9_-]{40,}'
-slack='(xox[abceoprs]|xapp)-[0-9][A-Za-z0-9-]{20,}'
-aws='A[KS]IA[0-9A-Z]{16}([^A-Za-z0-9]|$)'
-issued="$github|$anthropic|$openai|$onepassword|$slack|$aws"
-pattern="npg_[A-Za-z0-9]{8,}|://[A-Za-z0-9._%+-]+:[A-Za-z0-9]{10,}@|(^|[^A-Za-z0-9])($issued)"
+neon='npg_[A-Za-z0-9]{8,}'
+uri='://[A-Za-z0-9._%+-]+:[A-Za-z0-9]{10,}@'
+# A letter or a digit before an issued credential makes its prefix a part of a
+# word, such as task-. The letter of an escaped \n, \r or \t does not.
+start='(^|[^A-Za-z0-9]|\\[nrt])'
+github="$start(gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{36,})"
+anthropic="$start"'sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{20,}'
+# A file name can hold sk- and a hash of 32 or 40 characters.
+openai="$start"'(sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|sk-[A-Za-z0-9]{48,})'
+# The body can be base64 with + and /, which a URL writes as %2B and JSON as \/.
+op_service="$start"'ops_eyJ[A-Za-z0-9_+/.%\\-]{40,}'
+# A Connect token is a JWT with no prefix of its own, so its variable names it.
+op_connect='OP_CONNECT_TOKEN([^A-Za-z0-9]+value)?[^A-Za-z0-9]+eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}'
+slack="$start"'(xox[abceoprs]|xapp)-[0-9][A-Za-z0-9-]{20,}'
+aws="$start"'A[KS]IA[0-9A-Z]{16}([^A-Za-z0-9]|$)'
+pattern="$neon|$uri|$github|$anthropic|$openai|$op_service|$op_connect|$slack|$aws"
 rule='Never commit a secret value.'
 
-diff_file=$(mktemp) || {
-  echo "BLOCKED: secret guard could not create a temporary file." >&2
+work=$(mktemp -d) || {
+  echo "BLOCKED: secret guard could not create a temporary folder." >&2
   exit 2
 }
-added_file=$(mktemp) || {
-  echo "BLOCKED: secret guard could not create a temporary file." >&2
-  rm -f "$diff_file"
-  exit 2
+trap 'rm -rf "$work"' EXIT
+diff_file="$work/diff"
+text_file="$work/text"
+added_file="$work/added"
+where_file="$work/where"
+hits_file="$work/hits"
+type_file="$work/type"
+report_file="$work/report"
+
+# name_hits <type> <pattern>: adds "<file>:<line>: <type>" to the report for each hit of the pattern.
+name_hits() {
+  grep -a -E "$2" "$hits_file" > "$type_file"
+  case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  # A hit is "<number>:<line>", and line <number> of where_file says where it is.
+  awk -v type="$1" '
+    NR == FNR { sub(/:.*/, ""); hit[$0 + 0] = 1; next }
+    FNR in hit { print $0 ": " type }
+  ' "$type_file" "$where_file" >> "$report_file"
 }
-trap 'rm -f "$diff_file" "$added_file"' EXIT
 
 # is_zero <sha>: git's all-zero sha, in either object format.
 is_zero() { [ -z "$(printf '%s' "$1" | tr -d 0)" ]; }
@@ -79,8 +104,8 @@ while read -r _local_ref local_sha remote_ref remote_sha || [ -n "$local_sha" ];
 
   # Plain text whatever the user's or repo's diff config: colour, an external
   # diff, a textconv or a -diff attribute would otherwise hide added lines.
-  if ! git diff --no-color --no-ext-diff --no-textconv --text "$base" "$local_sha" \
-    -- ':(top)' ':(top,exclude).githooks/**' > "$diff_file"; then
+  if ! git -c diff.relative=false diff --no-color --no-ext-diff --no-textconv --text \
+    --src-prefix=a/ --dst-prefix=b/ "$base" "$local_sha" -- ':(top)' ':(top,exclude).githooks/**' > "$diff_file"; then
     echo "BLOCKED: secret guard could not diff $base..$local_sha for $remote_ref." >&2
     status=2
     continue
@@ -89,7 +114,8 @@ while read -r _local_ref local_sha remote_ref remote_sha || [ -n "$local_sha" ];
   # still sends the commit that adds it. Scan each commit the push introduces,
   # merges as a combined diff. --full-history keeps a merged side branch whose
   # net change is nothing, which a path-limited log would simplify away.
-  if ! git log --full-history --no-color --no-ext-diff --no-textconv --text -p --cc --format= \
+  if ! git -c diff.relative=false -c log.showRoot=true log --full-history --no-color --no-ext-diff \
+    --no-textconv --text --src-prefix=a/ --dst-prefix=b/ -p --cc --format='commit %H' \
     "$local_sha" "$@" -- ':(top)' ':(top,exclude).githooks/**' >> "$diff_file"; then
     echo "BLOCKED: secret guard could not read the commits in $local_sha for $remote_ref." >&2
     status=2
@@ -100,31 +126,46 @@ while read -r _local_ref local_sha remote_ref remote_sha || [ -n "$local_sha" ];
   # before the first NUL. Map NULs to spaces first so a credential after a
   # NUL on the same added line still reaches grep. A space keeps the line
   # and separates the prefix from the credential.
-  if ! tr '\000' ' ' < "$diff_file" > "$added_file"; then
+  if ! tr '\000' ' ' < "$diff_file" > "$text_file"; then
     echo "BLOCKED: secret guard could not translate the diff for $remote_ref." >&2
     status=2
     continue
   fi
   # diff --git / diff --cc starts a file header. Skip until the first @@ hunk
   # line. Inside a hunk, every line that starts with + is added content, so
-  # +++ or ++ inside a hunk is never a header. GNU grep would treat NUL bytes
-  # as binary; awk copies the added lines and grep -a matches the pattern.
-  if ! awk '
+  # +++ or ++ inside a hunk is never a header. A combined diff has one more @
+  # and one column for each parent; a - in any column is not in the new file.
+  # GNU grep would treat NUL bytes as binary; awk copies the added lines and
+  # grep -a matches the pattern.
+  if ! awk -v where="$where_file" '
+    BEGIN { printf "" > where }
+    /^commit / { commit = " in commit " $2; in_hunk = 0; next }
     /^diff / { in_hunk = 0; next }
-    /^@@/ { in_hunk = 1; next }
-    !in_hunk { next }
-    /^\+/ { print }
-  ' "$added_file" > "$diff_file"; then
+    /^@@/ {
+      in_hunk = 1
+      match($0, /^@+/); parents = RLENGTH - 1
+      match($0, /[+][0-9]+/); number = substr($0, RSTART + 1, RLENGTH - 1) + 0
+      next
+    }
+    !in_hunk && /^[+][+][+] / {
+      file = substr($0, 5)
+      sub(/\t$/, "", file)
+      if (!sub(/^"b\//, "\"", file)) sub(/^b\//, "", file)
+    }
+    !in_hunk || /^\\/ { next }
+    /^[+]/ { print; print file ":" number commit > where }
+    substr($0, 1, parents) !~ /-/ { number++ }
+  ' "$text_file" > "$added_file"; then
     echo "BLOCKED: secret guard could not scan $remote_ref." >&2
     status=2
     continue
   fi
-  if ! cat "$diff_file" >/dev/null; then
+  if ! cat "$added_file" >/dev/null; then
     echo "BLOCKED: secret guard could not read the added lines for $remote_ref." >&2
     status=2
     continue
   fi
-  hits=$(grep -a -E "$pattern" "$diff_file")
+  grep -a -n -E "$pattern" "$added_file" > "$hits_file"
   gs=$?
   if [ "$gs" -eq 1 ]; then
     continue
@@ -134,25 +175,29 @@ while read -r _local_ref local_sha remote_ref remote_sha || [ -n "$local_sha" ];
     status=2
     continue
   fi
-  if [ -z "$hits" ]; then
-    echo "BLOCKED: secret guard could not scan $remote_ref." >&2
-    status=2
-    continue
-  fi
 
-  if ! printf '%s\n' "$hits" > "$added_file"; then
-    echo "BLOCKED: secret guard could not write matching lines for $remote_ref." >&2
+  : > "$report_file"
+  if ! { name_hits 'Neon password' "$neon" &&
+    name_hits 'password in a URI' "$uri" &&
+    name_hits 'GitHub token' "$github" &&
+    name_hits 'Anthropic key' "$anthropic" &&
+    name_hits 'OpenAI key' "$openai" &&
+    name_hits '1Password service account token' "$op_service" &&
+    name_hits '1Password Connect token' "$op_connect" &&
+    name_hits 'Slack token' "$slack" &&
+    name_hits 'AWS access key ID' "$aws" &&
+    [ -s "$report_file" ]; }; then
+    echo "BLOCKED: secret guard found a credential in $remote_ref and could not name its line." >&2
     status=2
     continue
   fi
 
   echo >&2
   echo "BLOCKED: push to $remote_ref adds a line that looks like a real credential:" >&2
-  # The redaction takes more than the pattern does, so no end of a value stays on the line.
-  if ! sed -E -e 's#(://[^:]+:)[^@]{3}[^@]*@#\1<redacted>@#g' -e 's#npg_[A-Za-z0-9]{8,}#npg_<redacted>#g' \
-    -e 's#(gh[pousr]_|github_pat_|sk-ant-|ops_|xox[a-z]-|xapp-|A[KS]IA)[A-Za-z0-9_.=+/-]{8,}#\1<redacted>#g' \
-    -e 's#sk-[A-Za-z0-9_.=+/-]{8,}#sk-<redacted>#g' -e 's/^/  /' "$added_file" >&2; then
-    echo "BLOCKED: secret guard could not redact matching lines for $remote_ref." >&2
+  # A file name can hold a credential too.
+  if ! sed -E -e "\\!$pattern!s!^.*(:[0-9]+( in commit [0-9a-f]+)?: [^:]*)\$!<redacted file name>\\1!" \
+    -e 's/^/  /' "$report_file" >&2; then
+    echo "BLOCKED: secret guard could not print the matches for $remote_ref." >&2
     status=2
     continue
   fi

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Offline proof for pre-push/secret-guard.sh: real pre-push ref lists against
-# scratch repositories. Credentials are refused with the value redacted,
+# scratch repositories. Credentials are refused by file, line and type, and never printed,
 # placeholders and removals pass, new refs scan from the empty tree, deletions
 # are skipped, a credential plus a binary file is refused,
 # ++ and +++ hunk content is scanned, a NUL before a credential on the same added
 # line is refused even when awk truncates at NUL, invalid UTF-8 bytes under a
 # UTF-8 locale pass when they hold no credential and still block one, awk, tr,
-# the added-line read, grep, and each mktemp fail closed, and a guard whose
+# the added-line read, grep, and mktemp fail closed, and a guard whose
 # pattern matches nothing fails these cases.
 #
 # Fixture credentials are assembled at run time so this file never matches the
@@ -158,13 +158,13 @@ refused() {
 }
 
 run "$HOOK" "$(line uri "$with_uri" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'DATABASE_URL=postgres://app:<redacted>@host/db' <<<"$err" && ! grep -qF "$pw" <<<"$err"; then
-  pass "a URI with a twelve-character password is refused and the password redacted"
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:1: password in a URI' <<<"$err" && ! grep -qF "$pw" <<<"$err"; then
+  pass "a URI with a twelve-character password is refused and the password not printed"
 else fail "URI credential: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line npg "$with_npg" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
-  pass "an npg_ token is refused and the token redacted"
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+  pass "an npg_ token is refused and the token not printed"
 else fail "npg_ token: rc=$rc err=[$err]"; fi
 
 if grep -qF 'refs/heads/npg' <<<"$err" && grep -qF 'git push --no-verify' <<<"$err"; then
@@ -172,7 +172,7 @@ if grep -qF 'refs/heads/npg' <<<"$err" && grep -qF 'git push --no-verify' <<<"$e
 else fail "refusal text: err=[$err]"; fi
 
 run "$HOOK" "$(line with-bin "$with_bin" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err" && ! grep -qi 'binary file' <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err" && ! grep -qi 'binary file' <<<"$err"; then
   pass "a credential plus a binary file in one push is refused and the line named"
 else fail "credential plus binary: rc=$rc err=[$err]"; fi
 
@@ -187,70 +187,153 @@ if [ "$rc" -eq 0 ] && [ -z "$err" ]; then
 else fail "invalid-byte binary only: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line with-invalid "$with_invalid" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err" && ! grep -qi 'binary file' <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err" && ! grep -qi 'binary file' <<<"$err"; then
   pass "a credential plus invalid UTF-8 bytes is refused and the line named"
 else fail "credential plus invalid bytes: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line plusplus "$plusplus" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  odd.txt:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
   pass "an added line that starts with ++ and a credential is refused and the line named"
 else fail "plusplus header bypass: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line plusplus-space "$plusplus_space" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  odd.txt:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
   pass "an added line ++ PGPASSWORD= is refused and the line named"
 else fail "plusplus space bypass: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line hunk-triple "$hunk_triple" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  odd.txt:2: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
   pass "a +++ content line inside a hunk does not hide a credential"
 else fail "hunk triple plus: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line nul-before "$nul_before" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  fixture.bin:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
   pass "a NUL immediately before a credential on the same added line is refused"
 else fail "nul before credential: rc=$rc err=[$err]"; fi
 
-# An issued credential of each kind, made up and assembled here, and text that only looks like one.
+# A made-up credential of each kind, assembled here, and text that only looks like one.
 alnum36='Ab3dEf7hJkLm9pQrSt2vWxYz4BcDe6gHiJk8'
+alnum48="${alnum36}Nq5sTu8wXy2z"
+hex40='89eae01ac912dc986c28a3f34089ec484a7e4498'
 x='' # splits each prefix, so this file never matches the guard
 upper16='Q3RT7WXZ2BCD5FGH'
-issued_shapes="gh${x}p_$alnum36
-gh${x}s_$alnum36
-github_${x}pat_11ABCDEFG0${alnum36}_$alnum36
-sk-${x}ant-api03-$alnum36-$alnum36
-sk-${x}ant-oat01-${alnum36}_$alnum36
-sk-${x}proj-$alnum36-$alnum36
-sk-$x$alnum36
-ops_${x}eyJ$alnum36$alnum36
-xox${x}b-123456789012-1234567890123-$alnum36
-xapp$x-1-A0123456789-1234567890123-$alnum36
-AK${x}IA$upper16
-AS${x}IA$upper16"
+aws_secret='wJq7Rt2/K9mNxVb4+Zc8Ld5Fg1Hs6Pk3YtUe0aQo'
+
+# hides <text>: no run of eight characters of the text is in $err.
+hides() {
+  local i
+  for ((i = 0; i + 8 <= ${#1}; i++)); do
+    if grep -qF -e "${1:i:8}" <<<"$err"; then return 1; fi
+  done
+}
+# refuses <type> <value> <content>: the guard refuses the content, names the file, each line and the
+# type once for the tree and once for the commit, and prints no part of the value.
 n=0
-while read -r value; do
+refuses() {
+  local type="$1" value="$2" content="$3" sha i count want=''
   n=$((n + 1))
-  # After a name, inside JSON quotes, and twice on one line. The guard prints each line for the tree and for the commit.
-  sha=$(git -C "$repo" checkout -q -b "issued-$n" "$base" && commit env.txt "TOKEN=$value
-{\"token\":\"$value\"}
-$value,$value")
+  sha=$(git -C "$repo" checkout -q -b "issued-$n" "$base" && commit env.txt "$content")
+  count=$(grep -c '' <<<"$content")
+  for ((i = 1; i <= count; i++)); do
+    want+="  env.txt:$i: $type"$'\n'"  env.txt:$i in commit $sha: $type"$'\n'
+  done
   run "$HOOK" "$(line "issued-$n" "$sha" "$base")"
-  tail8="${value: -8}"
-  if [ "$rc" -eq 1 ] && [ "$(grep -c '<redacted>' <<<"$err")" -eq 6 ] && ! grep -qF -e "$value" -e "$tail8" <<<"$err"; then
-    pass "issued credential $n (${value:0:4}) is refused and redacted in each place"
-  else fail "issued credential $n (${value:0:4}): rc=$rc, lines redacted $(grep -c '<redacted>' <<<"$err")"; fi
-done <<<"$issued_shapes"
-[ "$n" -eq 12 ] || fail "the issued credentials ran $n times, not 12"
+  [ "$rc" -eq 1 ] && [ "$(grep '^  env' <<<"$err" | sort)" = "$(printf '%s' "$want" | sort)" ] && hides "$value"
+}
+
+while IFS='|' read -r type value; do
+  # After a name, inside JSON quotes, twice on one line, and after each escape of a JSON string.
+  if refuses "$type" "$value" "TOKEN=$value
+{\"token\":\"$value\"}
+$value,$value
+{\"env\":\"A=1\\n$value\"}
+{\"env\":\"A=1\\r$value\"}
+{\"env\":\"A=1\\t$value\"}"; then
+    pass "$type (${value:0:6}) is refused in each place, named and not printed"
+  else fail "$type (${value:0:6}): rc=$rc"; fi
+done <<EOF
+Neon password|npg_$alnum36
+password in a URI|postgres://app:$alnum36@host/db
+GitHub token|gh${x}p_$alnum36
+GitHub token|gh${x}o_$alnum36
+GitHub token|gh${x}u_$alnum36
+GitHub token|gh${x}s_$alnum36
+GitHub token|gh${x}r_$alnum36
+GitHub token|github_${x}pat_11ABCDEFG0${alnum36}_$alnum36
+Anthropic key|sk-${x}ant-api03-$alnum36-$alnum36
+Anthropic key|sk-${x}ant-oat01-${alnum36}_$alnum36
+OpenAI key|sk-${x}proj-$alnum36-$alnum36
+OpenAI key|sk-${x}svcacct-$alnum36-$alnum36
+OpenAI key|sk-${x}admin-$alnum36-$alnum36
+OpenAI key|sk-$x$alnum48
+1Password service account token|ops_${x}eyJ$alnum36$alnum36
+1Password service account token|ops_${x}eyJAb+3dEf/7hJk.Lm9$alnum36
+1Password service account token|ops_${x}eyJAb%2B3dEf%2F7hJk$alnum36%2BTailOfToken9
+1Password service account token|ops_${x}eyJAb\\/3dEf7hJk$alnum36\\/TailOfToken9
+1Password Connect token|OP_CONNECT_TOKEN=${x}eyJ$alnum36.eyJ$alnum36.$alnum36
+Slack token|xox${x}b-123456789012-1234567890123-$alnum36
+Slack token|xapp$x-1-A0123456789-1234567890123-$alnum36
+AWS access key ID|AK${x}IA$upper16
+AWS access key ID|AS${x}IA$upper16
+EOF
+
+jwt="${x}eyJ$alnum36.eyJ$alnum36.$alnum36"
+if refuses '1Password Connect token' "$jwt" "OP_CONNECT_TOKEN: $jwt
+export OP_CONNECT_TOKEN=\"$jwt\"
+{\"OP_CONNECT_TOKEN\": \"$jwt\"}
+{\"name\":\"OP_CONNECT_TOKEN\",\"value\":\"$jwt\"}"; then
+  pass "a 1Password Connect token is refused in YAML, a shell script and JSON"
+else fail "1Password Connect token forms: rc=$rc"; fi
+
+if refuses 'AWS access key ID' "$aws_secret" "AK${x}IA$upper16,$aws_secret
+{\"AccessKeyId\":\"AK${x}IA$upper16\",\"SecretAccessKey\":\"$aws_secret\"}"; then
+  pass "an AWS secret key on the line of its key ID is not printed"
+else fail "AWS secret key beside its key ID: rc=$rc"; fi
+
+sha=$(git -C "$repo" checkout -q -b two-types "$base" && commit env.txt "one
+two gh${x}p_$alnum36 npg_$alnum36")
+run "$HOOK" "$(line two-types "$sha" "$base")"
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:2: GitHub token' <<<"$err" && grep -qxF '  env.txt:2: Neon password' <<<"$err" && hides "$alnum36"; then
+  pass "two types on one line are both named"
+else fail "two types on one line: rc=$rc"; fi
+
+named="gh${x}p_$alnum36.txt"
+sha=$(git -C "$repo" checkout -q -b named "$base" && commit "$named" "PGPASSWORD=$npg")
+run "$HOOK" "$(line named "$sha" "$base")"
+if [ "$rc" -eq 1 ] && grep -qxF '  <redacted file name>:1: Neon password' <<<"$err" && hides "$named"; then
+  pass "a credential in the name of a refused file is not printed"
+else fail "credential in a file name: rc=$rc"; fi
+
+# The line number is the one in the new file, past context, removed lines and an earlier hunk.
+long=$(git -C "$repo" checkout -q -b long "$base" && commit 'my notes.txt' "$(seq 1 40)")
+sha=$(commit 'my notes.txt' "$(seq 1 40 | sed -e 2d -e 5d -e "30s/.*/PGPASSWORD=$npg/")")
+run "$HOOK" "$(line long "$sha" "$long")"
+if [ "$rc" -eq 1 ] && grep -qxF '  my notes.txt:28: Neon password' <<<"$err"; then
+  pass "the refusal names the line of the new file"
+else fail "line number: rc=$rc err=[$err]"; fi
+
+# A merge that adds the credential itself: only the combined diff of the merge commit shows it.
+git -C "$repo" checkout -q -b evil-a "$base"; commit both.txt "$(printf 'a\nb\nc')" >/dev/null
+git -C "$repo" checkout -q -b evil-b "$base"; commit both.txt "$(printf 'a\nx\nc')" >/dev/null
+git -C "$repo" merge -q evil-a >/dev/null 2>&1
+evil=$(commit both.txt "$(printf 'a\nb\nx\nPGPASSWORD=%s\nc' "$npg")")
+run "$HOOK" "$(line evil "$evil" "$base")"
+if [ "$rc" -eq 1 ] && grep -qxF "  both.txt:4 in commit $evil: Neon password" <<<"$err"; then
+  pass "a credential that a merge commit adds is named with its line"
+else fail "merge commit: rc=$rc err=[$err]"; fi
+
 ordinary=$(git -C "$repo" checkout -q -b ordinary "$base" && commit notes.txt "GH_TOKEN=\${GH_TOKEN} and gh${x}p_xxxx and github_${x}pat_<token>
 ANTHROPIC_API_KEY=sk-${x}ant-... or sk-${x}ant-your-key-goes-here-and-stays-secret
 OPENAI_API_KEY=sk-${x}your-openai-key-goes-here-please-replace-me
-task-$alnum36 disk-$alnum36 risk-proj-$alnum36
+task-$alnum48 disk-$alnum48 risk-proj-$alnum36 C:\\task-$alnum48
+assets/sk-${hex40:0:32}.js assets/sk-$hex40.js
 .sk-loading-spinner-container-with-a-long-class-name { }
 ops_report_of_the_week_with_a_long_file_name_and_more_words
+OP_CONNECT_TOKEN=\${OP_CONNECT_TOKEN} OP_CONNECT_TOKEN=eyJ... SESSION=$jwt
 xox${x}b-your-slack-bot-token-goes-here
 op://workbench/GH_TOKEN/credential
 MAK${x}IA$upper16 AK${x}IA${upper16}XY
-sha512-$alnum36$alnum36== 89eae01ac912dc986c28a3f34089ec484a7e4498")
+sha512-$alnum36$alnum36== $hex40")
 run "$HOOK" "$(line ordinary "$ordinary" "$base")"
 if [ "$rc" -eq 0 ] && [ -z "$err" ]; then pass "placeholders, words and hashes that look like an issued credential pass"; else fail "ordinary text: rc=$rc err=[$err]"; fi
 
@@ -264,7 +347,7 @@ run "$HOOK" "$(line uri "$later" "$with_uri")"
 if [ "$rc" -eq 0 ]; then pass "an existing ref scans only what the push adds"; else fail "incremental: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line uri "$later" "$zero")"
-if [ "$rc" -eq 1 ] && grep -qF '<redacted>' <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:1: password in a URI' <<<"$err"; then
   pass "a new ref scans from the empty tree and finds a credential in an earlier commit"
 else fail "new ref: rc=$rc err=[$err]"; fi
 
@@ -272,7 +355,7 @@ run "$HOOK" "$(line uri "$later" "$unknown")"
 if [ "$rc" -eq 1 ]; then pass "an unfetched remote tip scans from the empty tree"; else fail "unknown remote: rc=$rc err=[$err]"; fi
 
 run "$HOOK" "$(line deleted "$deleted" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF '<redacted>' <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF "  env.txt:1 in commit $with_uri: password in a URI" <<<"$err" && ! grep -qF 'env.txt:1:' <<<"$err"; then
   pass "a credential deleted in a later commit is refused: the push still sends the commit that adds it"
 else fail "added then deleted: rc=$rc err=[$err]"; fi
 
@@ -330,14 +413,13 @@ if [ "$rc" -eq 2 ] && grep -qF 'refs/heads/npg' <<<"$err"; then
   pass "an unreadable diff still exits 2 when a later ref has a hit"
 else fail "unreadable then hit: rc=$rc err=[$err]"; fi
 
-# Fail awk, tr, the added-line read, the credential grep, and each mktemp on
+# Fail awk, tr, the added-line read, the credential grep, and mktemp on
 # PATH. Each wrapper fails only its own command. The hook must exit 2 with
 # a diagnostic; a later command must still run if an earlier check is gone.
 # trunc-awk keeps the bytes before the first NUL in each record, like One True
 # Awk, then runs the real awk. The NUL-before-credential case must still refuse.
 real_awk=$(command -v awk)
 real_grep=$(command -v grep)
-real_mktemp=$(command -v mktemp)
 real_python=$(command -v python3)
 real_tr=$(command -v tr)
 if [ -z "$real_python" ]; then
@@ -399,7 +481,7 @@ PY
 EOF
 chmod +x "$tmp/trunc-awk/awk"
 run_path "$tmp/trunc-awk" "$(line nul-before "$nul_before" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  fixture.bin:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
   pass "a NUL immediately before a credential is refused when awk truncates at NUL"
 else fail "truncating awk: rc=$rc err=[$err]"; fi
 
@@ -441,7 +523,7 @@ if [ "$rc" -eq 0 ] && [ -z "$err" ]; then
   pass "a binary file with invalid UTF-8 bytes passes when tr is BSD-like"
 else fail "bsd-tr invalid-byte binary: rc=$rc err=[$err]"; fi
 run_path "$tmp/bsd-tr" "$(line with-invalid "$with_invalid" "$base")"
-if [ "$rc" -eq 1 ] && grep -qF 'PGPASSWORD=npg_<redacted>' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:1: Neon password' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
   pass "a credential plus invalid UTF-8 bytes is refused when tr is BSD-like"
 else fail "bsd-tr credential plus invalid bytes: rc=$rc err=[$err]"; fi
 
@@ -476,37 +558,32 @@ if [ "$rc" -eq 2 ] && grep -q 'simulated I/O failure' <<<"$err"; then
   pass "a failure in the credential grep blocks the push"
 else fail "credential grep failure: rc=$rc err=[$err]"; fi
 
-write_mktemp_nth() {
-  # write_mktemp_nth <bindir> <n> <countfile>: fail only the Nth mktemp call.
-  mkdir -p "$1"
-  cat > "$1/mktemp" <<EOF
+mkdir -p "$tmp/fail-mktemp"
+cat > "$tmp/fail-mktemp/mktemp" <<EOF
 #!/bin/sh
-c=0
-if [ -f '$3' ]; then
-  c=\$(cat '$3')
-fi
-c=\$((c + 1))
-printf '%s\n' "\$c" > '$3'
-if [ "\$c" -eq $2 ]; then
-  echo 'mktemp: simulated failure' >&2
-  exit 1
-fi
-exec '${real_mktemp}' "\$@"
+echo 'mktemp: simulated failure' >&2
+exit 1
 EOF
-  chmod +x "$1/mktemp"
-}
+chmod +x "$tmp/fail-mktemp/mktemp"
+run_path "$tmp/fail-mktemp"
+if [ "$rc" -eq 2 ] && grep -q 'could not create a temporary folder' <<<"$err"; then
+  pass "a failure creating the temporary folder blocks the push"
+else fail "mktemp failure: rc=$rc err=[$err]"; fi
 
-write_mktemp_nth "$tmp/fail-mk1" 1 "$tmp/mktemp-count-1"
-run_path "$tmp/fail-mk1"
-if [ "$rc" -eq 2 ] && grep -q 'could not create a temporary file' <<<"$err"; then
-  pass "a failure creating the first temporary file blocks the push"
-else fail "first mktemp failure: rc=$rc err=[$err]"; fi
-
-write_mktemp_nth "$tmp/fail-mk2" 2 "$tmp/mktemp-count-2"
-run_path "$tmp/fail-mk2"
-if [ "$rc" -eq 2 ] && grep -q 'could not create a temporary file' <<<"$err"; then
-  pass "a failure creating the second temporary file blocks the push"
-else fail "second mktemp failure: rc=$rc err=[$err]"; fi
+# The first grep finds the line, and the grep that names its type fails.
+mkdir -p "$tmp/fail-type"
+cat > "$tmp/fail-type/grep" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+  case "\$a" in npg_*'}') exit 2 ;; esac
+done
+exec '${real_grep}' "\$@"
+EOF
+chmod +x "$tmp/fail-type/grep"
+run_path "$tmp/fail-type"
+if [ "$rc" -eq 2 ] && grep -q 'could not name' <<<"$err" && ! grep -qF "$tok" <<<"$err"; then
+  pass "a failure naming the type blocks the push and prints no part of the line"
+else fail "type grep failure: rc=$rc"; fi
 
 # Diff settings that would hide added lines from a plain git diff.
 git -C "$repo" config color.ui always
@@ -518,7 +595,24 @@ git -C "$repo" config --unset color.ui
 git -C "$repo" config --unset diff.external
 rm -f "$repo/.gitattributes"
 
+# Settings that hide an added line from a diff in a subfolder, or from the log of a first commit.
+git -C "$repo" config diff.relative true
+git -C "$repo" config log.showRoot false
+git -C "$repo" config diff.noprefix true
 mkdir -p "$repo/sub"
+err=$(cd "$repo/sub" && line npg "$with_npg" "$base" | sh "$HOOK" 2>&1 >/dev/null)
+rc=$?
+if [ "$rc" -eq 1 ] && grep -qxF '  env.txt:1: Neon password' <<<"$err"; then pass "diff.relative does not hide a credential outside the folder"; else fail "diff.relative: rc=$rc err=[$err]"; fi
+git -C "$repo" checkout -q --orphan rootless "$base"
+root=$(commit env.txt "PGPASSWORD=$npg")
+sha=$(commit env.txt 'PGPASSWORD=from-the-secret-manager')
+run "$HOOK" "$(line rootless "$sha" "$zero")"
+if [ "$rc" -eq 1 ] && grep -qxF "  env.txt:1 in commit $root: Neon password" <<<"$err"; then pass "log.showRoot does not hide a credential in a first commit"; else fail "log.showRoot: rc=$rc err=[$err]"; fi
+git -C "$repo" config --unset diff.relative
+git -C "$repo" config --unset log.showRoot
+git -C "$repo" config --unset diff.noprefix
+git -C "$repo" checkout -q main
+
 err=$(cd "$repo/sub" && line uri "$with_uri" "$base" | sh "$HOOK" 2>&1 >/dev/null)
 rc=$?
 if [ "$rc" -eq 1 ]; then pass "run from a subdirectory, the whole tree is scanned"; else fail "subdirectory: rc=$rc err=[$err]"; fi
