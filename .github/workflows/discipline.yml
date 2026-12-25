@@ -81,7 +81,7 @@ jobs:
       - name: No commit adds a credential-shaped value
         id: no-secret
         if: ${{ !cancelled() && steps.range.outcome == 'success' }}
-        uses: digio-nz/.github/.github/actions/discipline/no-secret@51916cfe2253db2cfe5a6cf9a024fde18e1dd58a
+        uses: digio-nz/.github/.github/actions/discipline/no-secret@270dbc9538c168faa8c4b9b14dadc3e58ed41535
         with:
           base: ${{ steps.pr.outputs.base }}
           head: ${{ steps.pr.outputs.head }}
