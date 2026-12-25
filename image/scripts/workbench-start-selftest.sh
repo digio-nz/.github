@@ -341,6 +341,40 @@ for clone in michelin skills; do
   done
 done
 
+# A start that stopped between the pull and the installer leaves a submodule at its old pin.
+board="$TEST_DIR/board"
+board_git() { "$REAL_GIT" -C "$1" -c core.hooksPath=/dev/null -c commit.gpgsign=false -c protocol.file.allow=always \
+  -c user.name=Fixture -c user.email=fixture@example.invalid "${@:2}"; }
+"$REAL_GIT" init -q -b main "$board"
+echo one > "$board/file"
+board_git "$board" add file; board_git "$board" commit -qm one
+for state in clean edited; do
+  home="$(fixture_home "content-submodule-$state")"
+  cp -R "$TEST_DIR/skills-template" "$home/.digio/skills"
+  mkdir "$home/.digio/skills/.git"
+  init_content_checkout "$home/.digio/michelin"
+  init_content_checkout "$home/.digio/skills"
+  checkout="$home/.digio/skills"
+  board_git "$checkout" submodule --quiet add "$board" external/board
+  board_git "$checkout" commit -qm board
+  board_git "$board" commit -q --allow-empty -m next
+  board_git "$checkout" update-index --cacheinfo "160000,$("$REAL_GIT" -C "$board" rev-parse HEAD),external/board"
+  board_git "$checkout" commit -qm 'move the pin'
+  board_git "$checkout" push -q origin main
+  [ "$state" = clean ] || echo edit > "$checkout/external/board/file"
+  : > "$CALLS"
+  code=0
+  HOME="$home" REAL_CONTENT_GIT=1 bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 || code=$?
+  if [ "$state" = clean ]; then
+    [ "$code" = 0 ] || fail "post-start refused a clean submodule at its old pin: $(cat "$TEST_DIR/out")"
+    grep -Fq "install-skills $checkout apply factory" "$CALLS" || fail "post-start did not run the installer that moves a submodule to its pin"
+  else
+    [ "$code" != 0 ] || fail "post-start accepted an edit in a submodule"
+    grep -Fq "FAIL: digio-skills: $checkout has local changes" "$TEST_DIR/out" || fail "post-start did not name the clone with an edit in a submodule: $(cat "$TEST_DIR/out")"
+    grep -Fxq edit "$checkout/external/board/file" || fail "post-start lost an edit in a submodule"
+  fi
+done
+
 : > "$CALLS"
 home="$(fixture_home hooks-none)"
 if HOME="$home" GIT_SYSTEM_HOOKS='' \
