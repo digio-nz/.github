@@ -41,7 +41,7 @@ anthropic='sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{20,}'
 # A known prefix needs a capital letter, which a name such as sk-admin-panel
 # lacks. Any other form holds T3BlbkFJ, the base64 of OpenAI, or is exactly 48
 # characters, which a hash after sk- is not.
-openai='(sk-(proj|svcacct|admin)-[a-z0-9_-]*[A-Z][A-Za-z0-9_-]{31,}|sk-[A-Za-z0-9_-]*T3BlbkFJ[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{48}([^A-Za-z0-9]|$))'
+openai='(sk-(proj|svcacct|admin)-[a-z0-9_-]*[A-Z][A-Za-z0-9_-]{31,}|sk-[A-Za-z0-9_-]*T3BlbkFJ[A-Za-z0-9_-]+|sk-[A-Za-z0-9]{48}([^A-Za-z0-9]|$))'
 # The body can be base64 with + and /, which a URL writes as %2B and JSON as \/.
 op_service='ops_eyJ[A-Za-z0-9_+/.%\\-]{40,}'
 slack='(xox[abceoprs]|xapp)-[0-9][A-Za-z0-9-]{20,}'
@@ -56,7 +56,9 @@ issued="$github|$anthropic|$openai|$op_service|$slack|$aws"
 pattern="$neon|$uri|$start($issued)|$op_connect"
 # A file name or a ref name is hidden wherever a credential starts in it. Git
 # writes a byte of a file name as an escape that ends in a letter or a digit.
-name_pattern="$neon|$uri|$issued|$jwt"
+# In a name, a key can also stand directly before a letter or a digit.
+key_name='sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|sk-[A-Za-z0-9]{48}|A[KS]IA[0-9A-Z]{16}'
+name_pattern="$neon|$uri|$issued|$key_name|$jwt"
 rule='Never commit a secret value.'
 
 work=$(mktemp -d) || {
@@ -64,6 +66,8 @@ work=$(mktemp -d) || {
   exit 2
 }
 trap 'rm -rf "$work"' EXIT
+# awk reads a relative path that holds = as an assignment, and not as a file.
+case "$work" in /*) ;; *) work="$PWD/$work" ;; esac
 diff_file="$work/diff"
 text_file="$work/text"
 added_file="$work/added"

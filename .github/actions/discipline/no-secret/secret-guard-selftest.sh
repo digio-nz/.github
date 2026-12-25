@@ -218,6 +218,7 @@ hex40='89eae01ac912dc986c28a3f34089ec484a7e4498'
 hex64="${hex40}${hex40:0:24}"
 x='' # splits each prefix, so this file never matches the guard
 upper16='Q3RT7WXZ2BCD5FGH'
+lower20='qmzxvkwjhpbtnrdcgyfs'
 jwt="${x}eyJ$alnum36.eyJ$alnum36.$alnum36"
 aws_secret='wJq7Rt2/K9mNxVb4+Zc8Ld5Fg1Hs6Pk3YtUe0aQo'
 
@@ -271,6 +272,9 @@ OpenAI key|sk-$x$alnum48
 OpenAI key|sk-${x}proj-${alnum36:0:20}T3Blbk${x}FJ${alnum36:0:20}
 OpenAI key|sk-${x}None-${alnum36:0:20}T3Blbk${x}FJ${alnum36:0:20}
 OpenAI key|sk-${x}service-${alnum36}_-T3Blbk${x}FJ$alnum36
+OpenAI key|sk-${x}service-${alnum36:0:20}T3Blbk${x}FJ${alnum36:0:19}
+OpenAI key|sk-${x}proj-${lower20}T3Blbk${x}FJ${alnum36:0:19}
+OpenAI key|sk-${x}proj-${lower20}T3Blbk${x}FJ7
 1Password service account token|ops_${x}eyJ$alnum36$alnum36
 1Password service account token|ops_${x}eyJAb+3dEf/7hJk.Lm9$alnum36
 1Password service account token|ops_${x}eyJAb%2B3dEf%2F7hJk$alnum36%2BTailOfToken9
@@ -310,7 +314,7 @@ while IFS='|' read -r what name; do
   n=$((n + 1))
   sha=$(git -C "$repo" checkout -q -b "named-$n" "$base" && commit "$name" "PGPASSWORD=$npg")
   run "$HOOK" "$(line named "$sha" "$base")"
-  if [ "$rc" -eq 1 ] && grep -qxF '  - <redacted file name>:1: Neon password' <<<"$err" && hides "$alnum36"; then
+  if [ "$rc" -eq 1 ] && grep -qxF '  - <redacted file name>:1: Neon password' <<<"$err" && hides "$alnum36" && hides "$upper16" && hides "$lower20"; then
     pass "a credential in the name of a refused file is not printed: $what"
   else fail "credential in a file name, $what: rc=$rc"; fi
 done <<EOF
@@ -319,6 +323,10 @@ after an accent|caf\\0303\\0251gh${x}p_$alnum36.txt
 after a control character|a\\0001gh${x}p_$alnum36.txt
 after a word|taskgh${x}p_$alnum36.txt
 OpenAI, after an accent|\\0303\\0251sk-$x$alnum48.txt
+OpenAI, before a word|sk-$x${alnum48}backup.txt
+OpenAI, with a capital near the end|sk-${x}proj-${lower20}${lower20}${alnum36:0:10}.txt
+AWS key ID, before a word|AK${x}IA${upper16}backup.txt
+AWS key ID, before a capital|AS${x}IA${upper16}OLD.txt
 a JWT|$jwt.txt
 EOF
 
@@ -628,6 +636,13 @@ rc=$?
 if [ "$rc" -eq 1 ] && grep -qxF '  - env.txt:1: Neon password' <<<"$err"; then
   pass "a backslash in TMPDIR does not stop the scan"
 else fail "backslash in TMPDIR: rc=$rc err=[$err]"; fi
+
+mkdir -p "$tmp/relative/a=b"
+err=$(cd "$tmp/relative" && line npg "$with_npg" "$base" | GIT_DIR="$repo/.git" TMPDIR='a=b' sh "$HOOK" 2>&1 >/dev/null)
+rc=$?
+if [ "$rc" -eq 1 ] && grep -qxF '  - env.txt:1: Neon password' <<<"$err" && [ -z "$(ls "$tmp/relative/a=b")" ]; then
+  pass "a relative TMPDIR with an equals sign does not hide a credential"
+else fail "relative TMPDIR: rc=$rc err=[$err]"; fi
 
 # The first grep finds the line, and the grep that names its type fails.
 mkdir -p "$tmp/fail-type"
