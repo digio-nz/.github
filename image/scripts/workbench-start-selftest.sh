@@ -243,7 +243,7 @@ cp -R "$TEST_DIR/skills-template" "$home/.digio/skills"
 mkdir -p "$home/.digio/skills/.git"
 HOME="$home" bash "$TEST_DIR/devcontainer/post-start.sh" > "$TEST_DIR/out" 2>&1 \
   || fail "post-start failed with an existing checkout: $(cat "$TEST_DIR/out")"
-if ! { grep -Fxq "git -C $home/.digio/skills pull -q --ff-only origin main" "$CALLS" && ! grep -q '^git clone' "$CALLS"; }; then
+if ! { grep -Fxq "git -C $home/.digio/skills pull -q --ff-only --no-recurse-submodules origin main" "$CALLS" && ! grep -q '^git clone' "$CALLS"; }; then
   fail "post-start did not pull the existing skills checkout: $(cat "$CALLS")"
 fi
 

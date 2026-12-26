@@ -50,10 +50,8 @@ The script skips that checkout's pull and installers, continues the other start 
 The git hooks are the image's own copy of `hooks/`; `image/scripts/git-hooks.sh` fails a start when no pre-push hook is in effect.
 `DIGIO_SKILLS_ROOT` selects a different skills checkout.
 
-The image holds [skills-manager-cli](https://github.com/xingkongliang/skills-manager) in `/usr/local/bin`.
-The Dockerfile pins its version and the checksum of its release asset.
 The installer in digio-skills fetches the pinned submodules and links `factory` for Claude Code and Codex.
-It uses its own link script. The CLI in the image does not manage these links.
+It uses its own link script.
 
 The image holds [tailcat](https://github.com/tailscale/tailcat) in `/usr/local/bin`, which links two machines that share no tailnet.
 The two ends of a link need the same version, so `image/references/tailcat.tsv` pins the version and the checksum of the linux amd64 release archive.

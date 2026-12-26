@@ -43,7 +43,7 @@ Before the build:
    If not, move each plugin commit of `image/assets/image/claude-managed-settings.json` to its newest release, or to its `main` when it has no release.
    Check that the plugin version changes with the commit.
    If the version stays the same, Claude Code keeps the old copy and the startup check fails.
-   Move the `tailcat` release in `image/references/tailcat.tsv`, and each other download that the Dockerfile pins with a checksum (nix and the Skills Manager CLI), with their checksums.
+   Move the `tailcat` release in `image/references/tailcat.tsv`, and each other download that the Dockerfile pins with a checksum (nix), with their checksums.
    Run the self-test of each changed part, and put back a pin that fails.
    Open one PR on the branch `chore-weekly-pins` with a line for each pin, or change the open PR of the week before. When no pin moved, open no PR.
 2. Merge the PR when its checks pass, before the scheduled time of the build: the `cron` of `build-image.yml`. A PR that is too late for the build stays open.

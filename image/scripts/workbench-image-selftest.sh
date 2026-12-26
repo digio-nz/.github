@@ -79,10 +79,6 @@ after="$(jq -r '.installsAfter[]' "$feature_dir/devcontainer-feature.json" | sor
 features="$(grep -oE '"[a-z0-9.-]+\.[a-z]+/[^"]+"[[:space:]]*:' "$ROOT/image/assets/image/devcontainer.json" | sed 's/^"//; s/"[[:space:]]*:$//; s/:[^:/]*$//' | sort)"
 [ -n "$features" ] && [ "$after" = "$features" ] \
   && pass "the tools-record feature installs after each feature of devcontainer.json" || fail "installsAfter: '$after', features: '$features'"
-grep -qE '^RUN curl -fsSL -o /usr/local/bin/skills-manager-cli "https://github.com/xingkongliang/skills-manager/releases/download/v[0-9.]+/skills-manager-cli-Linux-x64" \\$' "$dockerfile" \
-  && grep -qE '^ && echo "[0-9a-f]{64}  /usr/local/bin/skills-manager-cli" \| sha256sum -c - \\$' "$dockerfile" \
-  && pass "the image installs the linux x64 skills-manager-cli with a pinned checksum" \
-  || fail "the skills-manager-cli install is not the linux x64 release with a pinned checksum"
 # The digio-machines flake reads the same rows with lib.splitString, so the form is exact.
 tailcat_rows="$(grep -v '^#' "$ROOT/image/references/tailcat.tsv")"
 [ "$(cut -f1 <<<"$tailcat_rows" | sort | paste -sd ' ' -)" = "amd64 version" ] \
@@ -167,16 +163,6 @@ printf 'RUN curl -fsSL https://example.com/install.sh | sh\n' >> "$tmp/fx/Docker
 out="$(lint "$tmp/fx/good.tsv")"; code=$?
 [ "$code" = 1 ] && grep -q "Dockerfile:7: installs a tool outside tools.sh: curl -fsSL https://example.com/install.sh" <<<"$out" && pass "an installer curl in the Dockerfile: lint names the line" || fail "dockerfile curl: exit $code $out"
 cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
-cli_download='curl -fsSL -o /usr/local/bin/skills-manager-cli "https://github.com/xingkongliang/skills-manager/releases/download/v1.44.0/$asset"'
-printf 'RUN %s && echo "$sum  /usr/local/bin/skills-manager-cli" | sha256sum -c -\n' "$cli_download" >> "$tmp/fx/Dockerfile"
-out="$(lint "$tmp/fx/good.tsv")"; code=$?
-[ "$code" = 0 ] && pass "the skills-manager-cli download with a checksum is allowed" || fail "skills-manager-cli download: exit $code $out"
-cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
-printf 'RUN %s\n' "$cli_download" >> "$tmp/fx/Dockerfile"
-out="$(lint "$tmp/fx/good.tsv")"; code=$?
-[ "$code" = 1 ] && grep -q "Dockerfile:7: installs a tool outside tools.sh: curl -fsSL -o /usr/local/bin/skills-manager-cli .* with no sha256sum -c$" <<<"$out" \
-  && pass "a skills-manager-cli download with no checksum is red" || fail "skills-manager-cli with no checksum: exit $code $out"
-cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
 tailcat_download='curl -fsSL -o /tmp/tailcat.tar.gz "https://github.com/tailscale/tailcat/releases/download/v$version/tailcat_${version}_linux_$arch.tar.gz"'
 printf 'RUN %s && echo "$sum  /tmp/tailcat.tar.gz" | sha256sum -c -\n' "$tailcat_download" >> "$tmp/fx/Dockerfile"
 out="$(lint "$tmp/fx/good.tsv")"; code=$?
@@ -197,7 +183,7 @@ out="$(lint "$tmp/fx/good.tsv")"; code=$?
 [ "$code" = 1 ] && grep -q "Dockerfile:7: installs a tool outside tools.sh: curl -fsSL -o /opt/digio/nix/nix.tar.xz .* with no sha256sum -c$" <<<"$out" \
   && pass "a nix download with no checksum is red" || fail "nix with no checksum: exit $code $out"
 cp "$tmp/fx/Dockerfile.good" "$tmp/fx/Dockerfile"
-printf 'RUN curl -fsSL -o /usr/local/bin/other "https://github.com/xingkongliang/skills-manager/releases/download/v1.44.0/other"\n' >> "$tmp/fx/Dockerfile"
+printf 'RUN curl -fsSL -o /usr/local/bin/other "https://example.com/tool" && echo "$sum  /usr/local/bin/other" | sha256sum -c -\n' >> "$tmp/fx/Dockerfile"
 out="$(lint "$tmp/fx/good.tsv")"; code=$?
 [ "$code" = 1 ] && grep -q "Dockerfile:7: installs a tool outside tools.sh: curl -fsSL -o /usr/local/bin/other " <<<"$out" \
   && pass "a download of another binary is red" || fail "another binary download: exit $code $out"

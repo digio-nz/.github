@@ -14,12 +14,6 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates build-essential gnupg libegl1 python3-pip python3-venv python3-yaml \
  && rm -rf /var/lib/apt/lists/*
 
-# skills-manager-cli links the skills of a preset into each agent's skills folder. tools.tsv takes only latest, and this
-# version is pinned with the checksum of its release asset, so the install is here.
-RUN curl -fsSL -o /usr/local/bin/skills-manager-cli "https://github.com/xingkongliang/skills-manager/releases/download/v1.44.0/skills-manager-cli-Linux-x64" \
- && echo "3be08b67e1ca1b035e948848242412ed7ff5b592a3c82cfb9e3728eede8b2a6a  /usr/local/bin/skills-manager-cli" | sha256sum -c - \
- && chmod 0755 /usr/local/bin/skills-manager-cli
-
 # tailcat links two machines that share no tailnet, and the two ends of a link need the same version. tools.tsv takes
 # only latest, so references/tailcat.tsv pins the release and the checksum of its archive, and the install is here.
 # digio-nz/digio-machines base/pkgs/tailcat.nix reads the same file.

@@ -30,9 +30,6 @@ NO_MISTAKES_BIN="$(command -v no-mistakes)" || fail "no-mistakes is not on PATH"
 "$NO_MISTAKES_BIN" --version >/dev/null \
   || fail "no-mistakes did not report a version"
 
-skills-manager-cli --version >/dev/null \
-  || fail "skills-manager-cli did not report a version"
-
 # The image's own copy, by its path: a home can hold another tailcat ahead of it on PATH.
 tailcat_version="$(awk -F '\t' '$1 == "version" { print $2 }' "$DIR/../references/tailcat.tsv")"
 [ -n "$tailcat_version" ] || fail "image/references/tailcat.tsv has no version row"

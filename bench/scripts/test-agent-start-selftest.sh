@@ -15,7 +15,7 @@ fail() {
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/skills/lib" "$TEST_DIR/michelin/scripts"
 cat > "$TEST_DIR/skills/lib/skill-links.sh" <<'STUB'
 echo "links $*" >> "$CALLS"
-[ "$2" != no-such-preset ]
+[ "$3" != no-such-preset ]
 STUB
 cat > "$TEST_DIR/michelin/scripts/install-briefs.sh" <<'STUB'
 echo "briefs $*" >> "$CALLS"
@@ -57,7 +57,7 @@ refused "the MCP server of test-browser at http://test-browser:8931/mcp did not 
 : > "$CALLS"
 out="$(TEST_AGENT_PRESET=test CLAUDE_CODE_OAUTH_TOKEN=selftest bash "$SCRIPT" echo started 2>&1)" || fail "a valid start failed: $out"
 grep -Fxq started <<< "$out" || fail "a valid start did not run the command: $out"
-grep -Fxq "links apply test claude_code" "$CALLS" || fail "the start did not link the preset for Claude Code: $(cat "$CALLS")"
+grep -Fxq "links apply --digio-only test claude_code" "$CALLS" || fail "the start did not link the preset for Claude Code: $(cat "$CALLS")"
 grep -Fxq "briefs apply --quiet" "$CALLS" || fail "the start did not write the brief: $(cat "$CALLS")"
 grep -Fq "curl " "$CALLS" || fail "the start did not check the MCP server"
 

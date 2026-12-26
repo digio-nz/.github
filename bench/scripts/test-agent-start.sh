@@ -24,7 +24,7 @@ done
 [ -f "$skills/lib/skill-links.sh" ] || fail "no digio-skills checkout at $skills"
 [ -f "$michelin/scripts/install-briefs.sh" ] || fail "no digio-michelin checkout at $michelin"
 
-bash "$skills/lib/skill-links.sh" apply "$preset" claude_code || fail "the skills of the preset $preset are not linked"
+bash "$skills/lib/skill-links.sh" apply --digio-only "$preset" claude_code || fail "the skills of the preset $preset are not linked"
 bash "$michelin/scripts/install-briefs.sh" apply --quiet || fail "the agent brief is not written"
 
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-agent-start","version":"0"}}}'
