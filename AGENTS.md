@@ -29,7 +29,7 @@ This public repo holds the org PR template, the shared workflows and actions, th
 
 ## Weekly update of the pins
 
-Two scheduled tasks of T3 Code start the steps of `.github` in the digio-os process `processes/factory/move-the-pins.md`.
+Two scheduled tasks of T3 Code start the steps of `.github` in the digio-os process `processes/factory/dependency-updates.md`.
 The run is the newest `Build image` run of `main` that is not a trial: its name ends in its type, and a trial's type is `trial`.
 Each run that made a version uploads the artifact `build-record` ([image README](image/README.md)).
 
