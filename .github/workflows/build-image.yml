@@ -55,6 +55,7 @@ jobs:
           token: ${{ secrets.DIGIO_SKILLS_READ_TOKEN }}
           path: .digio-skills
           persist-credentials: false
+          submodules: true
       - name: Read the Skills Commit
         id: skills-commit
         shell: bash

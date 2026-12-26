@@ -159,7 +159,7 @@ skills_ready=0
 if [ -e "$SKILL_REPO/.git" ]; then
   if content_checkout_ready digio-skills "$SKILL_REPO"; then
     skills_ready=1
-    git -C "$SKILL_REPO" pull -q --ff-only origin main || { echo "FAIL: digio-skills refresh failed; the start uses the existing checkout" >&2; failed=1; }
+    git -C "$SKILL_REPO" pull -q --ff-only --no-recurse-submodules origin main || { echo "FAIL: digio-skills refresh failed; the start uses the existing checkout" >&2; failed=1; }
   else
     failed=1
   fi
