@@ -60,7 +60,7 @@ After the build:
    The PR names the run, the old tag and the new tag.
 
 digio-machines holds step 6 in its AGENTS.md; no other repo holds a step.
-The `org-versions` maintenance job of digio-maintenance moves `image/references/versions.tsv`, and these steps do not.
+The `tool-versions` maintenance job of digio-maintenance moves `image/references/versions.tsv`, and these steps do not.
 
 ## Read
 
