@@ -39,6 +39,16 @@ if [ -n "$check_at" ] && [ -n "$latest_at" ] && [ "$check_at" -lt "$latest_at" ]
   && ! grep -q 'continue-on-error' <<<"$publish_job"; then
   pass "the publish job checks the image before it moves latest"; else fail "publish job: check at line '${check_at}', latest at line '${latest_at}'"; fi
 grep -q 'cancel-in-progress: false' "$ROOT/.github/workflows/build-image.yml" && pass "a run never cancels another, so two runs never move latest at the same time" || fail "cancel-in-progress"
+# This repo is public, and any signed-in user can download an artifact or a cache of a public repo. digio-skills is private.
+# So a workflow that checks out digio-skills stores nothing, except the one build record of build-image.yml.
+stores=""
+for file in "$ROOT"/.github/workflows/*.yml; do
+  grep -q 'digio-nz/digio-skills' "$file" || continue
+  want=0; [ "$file" != "$wf" ] || want=1
+  [ "$(grep -cE 'upload-artifact|actions/cache' "$file")" = "$want" ] || stores="$stores ${file##*/}"
+done
+[ -z "$stores" ] && grep -qE '^ +path: build-record\.json$' "$wf" \
+  && pass "a workflow that checks out digio-skills uploads only the build record" || fail "a workflow that checks out digio-skills has another artifact or cache step:$stores"
 out="$(bash "$CLI" publish --dry-run)"; grep -q -- '-f type=release$' <<<"$out" && pass "publish defaults to a release" || fail "publish defaults: $out"
 # The publish job checks the linux/amd64 build, so the workflow builds that architecture and no other.
 [ "$(grep -c 'platform' "$wf")" = 1 ] && grep -qx '          platform: linux/amd64' "$wf" && ! grep -qiE 'qemu|arm64' "$wf" \
