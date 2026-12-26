@@ -41,40 +41,15 @@ env:
   IMAGE: ghcr.io/digio-nz/workbench
 
 jobs:
-  skills:
-    name: Image Skills
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      commit: ${{ steps.skills-commit.outputs.commit }}
-    steps:
-      - name: Check Out Skills
-        uses: actions/checkout@v7
-        with:
-          repository: digio-nz/digio-skills
-          token: ${{ secrets.DIGIO_SKILLS_READ_TOKEN }}
-          path: .digio-skills
-          persist-credentials: false
-          submodules: true
-      - name: Read the Skills Commit
-        id: skills-commit
-        shell: bash
-        run: echo "commit=$(git -C .digio-skills rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Upload Skills
-        uses: actions/upload-artifact@v7
-        with:
-          name: image-skills
-          path: .digio-skills
-          include-hidden-files: true
   build:
     name: Build
-    needs: skills
     runs-on: ubuntu-latest
     # A healthy build takes under half an hour; past this the job fails instead of running for hours.
     timeout-minutes: 90
     outputs:
       version: ${{ steps.tag.outputs.version }}
       type: ${{ steps.tag.outputs.type }}
+      skills_commit: ${{ steps.skills-commit.outputs.commit }}
     steps:
       # The hosted runner's disk can fill during the build ("No space left on device", digio-workbench run 37809163243). Remove the preinstalled toolchains this build never uses: about 30 GB.
       - name: Free Disk Space on the Hosted Runner
@@ -89,11 +64,19 @@ jobs:
           # The version counts the day's tags, so the tags must be here.
           fetch-depth: 0
           persist-credentials: false
-      - name: Download Skills
-        uses: actions/download-artifact@v8
+      # digio-skills is private and this repo is public, so the checkout stays in this job: any signed-in user can download an artifact of a public repo.
+      - name: Check Out Skills
+        uses: actions/checkout@v7
         with:
-          name: image-skills
+          repository: digio-nz/digio-skills
+          token: ${{ secrets.DIGIO_SKILLS_READ_TOKEN }}
           path: .digio-skills
+          persist-credentials: false
+          submodules: true
+      - name: Read the Skills Commit
+        id: skills-commit
+        shell: bash
+        run: echo "commit=$(git -C .digio-skills rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Stage the Git Hooks
         shell: bash
         run: |
@@ -196,7 +179,7 @@ jobs:
   # A run that made a version uploads its record, also when the build or the publish failed after the tag.
   record:
     name: Build Record
-    needs: [skills, build, publish]
+    needs: [build, publish]
     if: always() && needs.build.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -209,7 +192,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           TYPE: ${{ needs.build.outputs.type }}
           LATEST_MOVED: ${{ needs.publish.outputs.latest_moved == 'true' }}
-          SKILLS_COMMIT: ${{ needs.skills.outputs.commit }}
+          SKILLS_COMMIT: ${{ needs.build.outputs.skills_commit }}
         run: |
           jq -n --arg version "$VERSION" --arg type "$TYPE" --argjson latest_moved "$LATEST_MOVED" \
             --arg skills_commit "$SKILLS_COMMIT" --arg github_commit "$GITHUB_SHA" \

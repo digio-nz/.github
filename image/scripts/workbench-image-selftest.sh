@@ -39,6 +39,9 @@ if [ -n "$check_at" ] && [ -n "$latest_at" ] && [ "$check_at" -lt "$latest_at" ]
   && ! grep -q 'continue-on-error' <<<"$publish_job"; then
   pass "the publish job checks the image before it moves latest"; else fail "publish job: check at line '${check_at}', latest at line '${latest_at}'"; fi
 grep -q 'cancel-in-progress: false' "$ROOT/.github/workflows/build-image.yml" && pass "a run never cancels another, so two runs never move latest at the same time" || fail "cancel-in-progress"
+# This repo is public, and any signed-in user can download an artifact of a public repo.
+uploads="$(grep -A4 'uses: actions/upload-artifact@' "$wf" | sed -n 's/^ *path: //p')"
+[ "$uploads" = build-record.json ] && pass "the workflow uploads only the build record as an artifact" || fail "the workflow uploads as an artifact: $uploads"
 out="$(bash "$CLI" publish --dry-run)"; grep -q -- '-f type=release$' <<<"$out" && pass "publish defaults to a release" || fail "publish defaults: $out"
 # The publish job checks the linux/amd64 build, so the workflow builds that architecture and no other.
 [ "$(grep -c 'platform' "$wf")" = 1 ] && grep -qx '          platform: linux/amd64' "$wf" && ! grep -qiE 'qemu|arm64' "$wf" \
