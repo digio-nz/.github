@@ -117,8 +117,8 @@ it("rehearses a read-only Git checkout and runs nested npm without HOME", (t) =>
     import { execFileSync } from "node:child_process";
     import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
     import assert from "node:assert/strict";
-    const [, , flag, input, output] = process.argv;
-    assert.equal(flag, "--standing");
+    const [, , , input, output] = process.argv;
+    assert.deepEqual(process.argv.slice(2), ["--standing", "/input.json", "/tmp/proof.json"]);
     assert.notEqual(process.getuid(), 0);
     assert.equal(JSON.parse(readFileSync(input)).fixture, true);
     assert.throws(() => appendFileSync("package.json", " "), { code: "EROFS" });

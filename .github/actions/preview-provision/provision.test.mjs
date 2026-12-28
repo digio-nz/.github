@@ -1127,6 +1127,14 @@ describe("trusted sources", () => {
     return root;
   }
 
+  it("rejects a different running commit at the entry point before requesting credentials", () => {
+    const result = spawnSync(process.execPath, [join(HERE, "provision.mjs"), "prepare", "standing-preview"], {
+      cwd: product(), env: { ACTION_COMMIT: OTHER_SHA }, encoding: "utf8",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /differs from the workflow pin/);
+  });
+
   it("requires the running commit to match all three pins and refuses missing references", () => {
     const root = product();
     assert.deepEqual(assertTrustedSources(root, ACTION_COMMIT), twoVariables);
@@ -1576,10 +1584,8 @@ describe("trusted dispatch", () => {
   it("only permits a dispatch, requires a saved intent, and separates product rehearsal from credentials", () => {
     const workflow = readWorkflow();
     assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["request_id", "target", "expected_commit"]);
+    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs).sort(), ["expected_commit", "request_id", "target"]);
     const { prepare, rehearse, execute } = workflow.jobs;
-    const rehearsal = rehearse.steps.find((step) => step.run?.includes("migration-upgrade.ts"));
-    assert.match(rehearsal.run, /npx --no-install tsx scripts\/ci\/migration-upgrade\.ts --standing \/input.json \/tmp\/proof.json >&2/);
     assert.equal(rehearse.environment, undefined);
     assert.doesNotMatch(JSON.stringify(rehearse), /secrets\.|OP_SERVICE/);
     assert.match(execute.if, /needs\.prepare\.result == 'success'/);
