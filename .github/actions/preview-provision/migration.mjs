@@ -50,17 +50,19 @@ export async function migratePreview(options) {
     );
     return await migrateLocked({
       ...options,
-      async run(_cwd, script, env, signal) {
+      env: { ...options.env, NPM_SCRIPT: "db:migrate" },
+      async run(_cwd, _script, env, signal) {
         try {
-          const { DATABASE_URL, GITHUB_ACTIONS, FCD_MIGRATION_TARGET } = env;
+          const child = { DATABASE_URL: env.DATABASE_URL, GITHUB_ACTIONS: env.GITHUB_ACTIONS };
+          if (env.FCD_MIGRATION_TARGET === "preview") child.FCD_MIGRATION_TARGET = "preview";
           await docker(
             [
               "exec", "--workdir", "/home/node/app",
-              "--env", "DATABASE_URL", "--env", "GITHUB_ACTIONS", "--env", "FCD_MIGRATION_TARGET",
-              name, "node", "/actions/preview-provision/run-migration.mjs", script,
+              ...Object.keys(child).flatMap((key) => ["--env", key]),
+              name, "node", "/actions/preview-provision/run-migration.mjs",
             ],
             signal,
-            { DATABASE_URL, GITHUB_ACTIONS, FCD_MIGRATION_TARGET },
+            child,
           );
           return 0;
         } finally {

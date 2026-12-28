@@ -37,8 +37,10 @@ jobs:
     permissions: {}
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
+      action_commit: ${{ steps.driver.outputs.action_commit }}
     steps:
       - uses: digio-nz/.github/.github/actions/preview-provision/driver@0000000000000000000000000000000000000000
+        id: driver
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -68,6 +70,7 @@ jobs:
     timeout-minutes: 3
     environment: preview-provision
     outputs:
+      action_commit: ${{ steps.provision.outputs.action_commit }}
       rehearse: ${{ steps.provision.outputs.rehearse }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,6 +190,7 @@ jobs:
     timeout-minutes: 16
     environment: preview-provision
     outputs:
+      action_commit: ${{ steps.provision.outputs.action_commit }}
       result_upload: ${{ steps.upload.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,11 +255,16 @@ jobs:
         env:
           REQUEST_ID: ${{ inputs.request_id }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          DRIVER_COMMIT: ${{ needs.driver.outputs.action_commit }}
+          PREPARE_COMMIT: ${{ needs.prepare.outputs.action_commit }}
+          EXECUTE_COMMIT: ${{ needs.execute.outputs.action_commit }}
           DRIVER_RESULT: ${{ needs.driver.result }}
           PREPARE_RESULT: ${{ needs.prepare.result }}
           EXECUTE_RESULT: ${{ needs.execute.result }}
         run: |
           jq -n '{request_id:env.REQUEST_ID,product:(env.GITHUB_REPOSITORY|split("/")[1]),commit:env.EXPECTED_COMMIT,
+            action_commit:([env.EXECUTE_COMMIT,env.PREPARE_COMMIT,env.DRIVER_COMMIT]
+              | map(select(test("^[a-f0-9]{40}$"))) | first),
             run_id:env.GITHUB_RUN_ID,run_attempt:env.GITHUB_RUN_ATTEMPT,deployment_id:null,decision:null,
             failed_step:(if env.DRIVER_RESULT != "success" then "driver"
               elif env.PREPARE_RESULT != "success" then "prepare"

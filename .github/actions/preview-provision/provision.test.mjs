@@ -39,12 +39,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const COREUTILS = dirname(spawnSync("bash", ["-c", "command -v dirname"], { encoding: "utf8" }).stdout.trim());
 const SHA = "a".repeat(40);
 const OTHER_SHA = "b".repeat(40);
+const ACTION_COMMIT = "c".repeat(40);
 const FEATURE = "feature/example";
 
 const threeVariables = {
   schema: 1,
   migrationLockKey: "42",
-  repo: "digio-nz/full-three",
+  repo: "digio-nz/fcdispatch",
   vercel: {
     standingHost: "fixture-standing.vercel.app",
     project: "prj_three",
@@ -142,7 +143,10 @@ function fixture(config) {
     value: "withheld",
     updatedAt: 1,
   };
+  const checks = config === twoVariables ? ["Check"] : ["Check", "E2E"];
   const state = {
+    declaration: { deploymentPath: "gated", requiredChecks: checks },
+    jobs: checks.map((name) => ({ name, conclusion: "success", head_sha: SHA })),
     parent,
     child,
     project,
@@ -212,7 +216,13 @@ function fixture(config) {
       if (state.driftOnDelete) state.production.updatedAt = 4;
       return {};
     }
-    if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
+    if (service === "github" && path === `/repos/${repo}/contents/.digio.json?ref=${SHA}`) {
+      result = {
+        type: "file",
+        encoding: "base64",
+        content: Buffer.from(state.rawDeclaration ?? JSON.stringify(state.declaration)).toString("base64"),
+      };
+    } else if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
       const query = new URLSearchParams(path.split("?")[1]);
       const sha = query.get("head_sha");
       const size = Number(query.get("per_page"));
@@ -221,10 +231,7 @@ function fixture(config) {
       result = { workflow_runs: runs.filter((run) => run.head_sha === sha).slice(start, start + size) };
     } else if (service === "github" && path === `/repos/${repo}/actions/runs/555`) result = state.ciRun;
     else if (service === "github" && path.includes("/attempts/1/jobs?"))
-      result = {
-        jobs:
-          state.jobs ?? ["Check", "E2E"].map((name) => ({ name, conclusion: "success", head_sha: SHA })),
-      };
+      result = { jobs: state.jobs };
     else if (service === "github" && path.startsWith(`/repos/${repo}/pulls?`))
       result = path.includes("state=closed")
         ? (state.closedPulls ?? [{ ...pr, state: "closed" }])
@@ -324,6 +331,7 @@ for (const config of CONFIGS) {
     const request = {
       request_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
       commit: SHA,
+      action_commit: ACTION_COMMIT,
       run_id: "1",
       run_attempt: "1",
       product: config.repo.split("/")[1],
@@ -351,6 +359,7 @@ for (const config of CONFIGS) {
         async migrate({ beforeMigrate, afterMigrate, env }) {
           assert.equal(env.VERCEL_PREVIEW_TOKEN, undefined);
           assert.equal(env.NEON_PREVIEW_API_KEY, undefined);
+          assert.equal(env.FCD_MIGRATION_TARGET, config.repo === "digio-nz/fcdispatch" ? "preview" : undefined);
           await beforeMigrate(new Client());
           state.migrated = true;
           state.rows = finalRows;
@@ -378,9 +387,11 @@ for (const config of CONFIGS) {
       const plan = await f.prepareRun();
       assert.deepEqual(f.writes(), []);
       assert.equal(plan.input.serving, null);
+      assert.equal(plan.intent.action_commit, ACTION_COMMIT);
       const result = await f.run(plan);
       assert.equal(f.state.migrated, true);
       assert.equal(result.decision, "created");
+      assert.equal(result.action_commit, ACTION_COMMIT);
       assert.equal(result.deployment_id, "dpl_TEST");
       assert.equal(result.failed_step, null);
       assert.deepEqual(
@@ -404,8 +415,54 @@ for (const config of CONFIGS) {
       f.calls.length = 0;
       const repeat = await f.prepareRun();
       assert.equal(repeat.input, undefined);
-      assert.equal((await f.run(repeat)).decision, "reused");
+      const reused = await f.run(repeat);
+      assert.equal(reused.decision, "reused");
+      assert.equal(reused.action_commit, ACTION_COMMIT);
       assert.deepEqual(f.writes(), []);
+    });
+
+    it("requires the selected product's jobs exactly once on one successful attempt", async () => {
+      const f = standing();
+      const { jobs } = f.state;
+      const last = jobs.at(-1);
+      for (const replacement of [
+        [], [last, last], [{ ...last, head_sha: OTHER_SHA }],
+        [{ ...last, conclusion: "failure" }], [{ ...last, conclusion: "skipped" }],
+      ]) {
+        f.state.jobs = [...jobs.slice(0, -1), ...replacement];
+        await assert.rejects(f.prepareRun(), new RegExp("No successful .*" + last.name));
+      }
+      f.state.declaration.requiredChecks = ["Product build"];
+      f.state.jobs = [{ ...last, name: "Product build" }];
+      const plan = await f.prepareRun();
+      f.state.jobs = jobs;
+      await assert.rejects(f.run(plan), /No successful .*Product build/);
+      assert.ok(!f.state.migrated);
+      assert.ok(f.calls.every((call) => call.service === "github" || call.method === "GET"));
+    });
+
+    it("rejects invalid declarations before contacting a provider", async () => {
+      const f = standing();
+      for (const invalid of [undefined, null, "Check", [], [""], [42], ["Check", "Check"], [" Check"], ["a\nb"]]) {
+        f.state.declaration.requiredChecks = invalid;
+        await assert.rejects(f.prepareRun(), /requiredChecks/);
+      }
+      f.state.declaration = { deploymentPath: "direct", requiredChecks: ["Check"] };
+      await assert.rejects(f.prepareRun(), /gated deploymentPath/);
+      f.state.rawDeclaration = "{";
+      await assert.rejects(f.prepareRun(), /Invalid .digio.json/);
+      assert.ok(f.calls.every((call) => call.service === "github"));
+    });
+
+    it("rejects an intent from another action version before checking providers", async () => {
+      const f = standing();
+      const plan = await f.prepareRun();
+      f.calls.length = 0;
+      for (const action_commit of [undefined, null, OTHER_SHA]) {
+        plan.intent.action_commit = action_commit;
+        await assert.rejects(f.run(plan), /another request/);
+      }
+      assert.deepEqual(f.calls, []);
     });
 
     it("refuses a successful migration with the wrong final ledger", async () => {
@@ -509,6 +566,7 @@ for (const config of CONFIGS) {
         },
       );
       assert.equal(joined.decision, "joined");
+      assert.equal(joined.action_commit, ACTION_COMMIT);
       assert.equal(f.writes().filter((w) => w.path.startsWith("/v13/deployments?")).length, 1);
     });
 
@@ -596,6 +654,7 @@ for (const config of CONFIGS) {
       await assert.rejects(f.run(await f.prepareRun(), result), /dpl_TEST failed/);
       assert.equal(result.deployment_id, "dpl_TEST");
       assert.equal(result.failed_step, "wait for deployment");
+      assert.equal(result.action_commit, ACTION_COMMIT);
       assert.equal(f.writes().filter((c) => c.path.startsWith("/v13/deployments?")).length, 1);
     });
 
@@ -1039,6 +1098,7 @@ const dispatch = {
   GITHUB_REPOSITORY: twoVariables.repo,
   GITHUB_WORKFLOW_REF: `${twoVariables.repo}/.github/workflows/preview-provision.yml@refs/heads/main`,
   GITHUB_SHA: SHA,
+  ACTION_COMMIT,
   EXPECTED_COMMIT: SHA,
   GITHUB_RUN_ID: "901",
   GITHUB_RUN_ATTEMPT: "2",
@@ -1057,7 +1117,7 @@ describe("trusted sources", () => {
     copyFileSync(join(HERE, "guard.mjs"), join(root, SOURCES.guard));
     writeFileSync(
       join(root, SOURCES.workflow),
-      readFileSync(join(HERE, "trusted-workflow.yml"), "utf8").replaceAll(/0{40}/g, "c".repeat(40)),
+      readFileSync(join(HERE, "trusted-workflow.yml"), "utf8").replaceAll(/0{40}/g, ACTION_COMMIT),
     );
     writeFileSync(join(root, SOURCES.config), JSON.stringify(twoVariables));
     writeFileSync(
@@ -1067,8 +1127,18 @@ describe("trusted sources", () => {
     return root;
   }
 
-  it("accepts identical copies with any action pin", () => {
-    assert.deepEqual(assertTrustedSources(product()), twoVariables);
+  it("requires the running commit to match all three pins and refuses missing references", () => {
+    const root = product();
+    assert.deepEqual(assertTrustedSources(root, ACTION_COMMIT), twoVariables);
+    assert.throws(() => assertTrustedSources(root, OTHER_SHA), /differs from the workflow pin/);
+    const path = join(root, SOURCES.workflow);
+    const workflow = readFileSync(path, "utf8");
+    for (const ref of ["driver@", "preview-provision@"]) {
+      writeFileSync(path, workflow.replace(ref + ACTION_COMMIT, ref + "main"));
+      assert.throws(() => assertTrustedSources(root), /pins differ or are missing/);
+    }
+    writeFileSync(path, workflow.replaceAll(ACTION_COMMIT, "0".repeat(40)));
+    assert.throws(() => assertTrustedSources(root), /workflow pin/);
   });
 
   it("requires the driver and provisioner to use the same action commit", () => {
@@ -1097,6 +1167,9 @@ describe("trusted sources", () => {
     const loaded = run();
     assert.equal(loaded.status, 1);
     assert.equal(loaded.stdout, "provider\n");
+    const failure = JSON.parse(readFileSync(join(temp, "preview-result.json")));
+    assert.equal(failure.action_commit, ACTION_COMMIT);
+    assert.equal(failure.failed_step, "prepare");
     rmSync(join(temp, "preview-driver"), { recursive: true });
     rmSync(join(temp, "preview-result.json"));
     const absent = run();
@@ -1200,6 +1273,8 @@ describe("action entry point", () => {
       env: {
         PATH: `${join(root, "bin")}:${dirname(process.execPath)}:${COREUTILS}:/usr/bin:/bin`,
         GITHUB_REPOSITORY: "example-org/demo",
+        ACTION_COMMIT,
+        GITHUB_OUTPUT: join(root, "output"),
         MODE: "prepare",
         TARGET: "standing-preview",
         ROOT: root,
@@ -1207,6 +1282,41 @@ describe("action entry point", () => {
       },
     });
   }
+
+  it("reports the running action version even if a later setup step fails", () => {
+    const { driver, prepare, execute } = readWorkflow().jobs;
+    const root = mkdtempSync(join(tmpdir(), "preview-version-"));
+    roots.push(root);
+    const driverAction = readWorkflow("driver/action.yml");
+    const provision = readWorkflow("action.yml");
+    const [version] = driverAction.runs.steps;
+    const [step] = provision.runs.steps;
+    for (const [action, first, jobs] of [[driverAction, version, [driver]], [provision, step, [prepare, execute]]]) {
+      assert.equal(first.env.ACTION_COMMIT, "${{ github.action_ref }}");
+      assert.equal(action.outputs.action_commit.value, "${{ steps." + first.id + ".outputs.action_commit }}");
+      for (const job of jobs) {
+        const shared = job.steps.find((item) => item.uses?.includes("digio-nz/.github/"));
+        assert.equal(job.outputs.action_commit, "${{ steps." + shared.id + ".outputs.action_commit }}");
+      }
+    }
+    const output = join(root, "output");
+    const run = spawnSync("bash", ["-ec", version.run], {
+      env: { ACTION_COMMIT, GITHUB_OUTPUT: output }, encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(readFileSync(output, "utf8"), "action_commit=" + ACTION_COMMIT + "\n");
+    const failed = entry(null, { GITHUB_OUTPUT: output, OP_SERVICE_ACCOUNT_TOKEN: "fixture" });
+    assert.equal(failed.status, 2);
+    assert.equal(readFileSync(output, "utf8"), ("action_commit=" + ACTION_COMMIT + "\n").repeat(2));
+  });
+
+  it("rejects an unpinned write before looking up credentials", () => {
+    for (const ACTION_COMMIT of ["", "main", "0".repeat(40)]) {
+      const run = entry(null, { ACTION_COMMIT, OP_SERVICE_ACCOUNT_TOKEN: "fixture" });
+      assert.equal(run.status, 2);
+      assert.match(run.stderr, /full commit pin/);
+    }
+  });
 
   it("reads the credentials from the product's ci-preview Environment and drops the 1Password token", () => {
     const run = entry(
@@ -1296,6 +1406,13 @@ it("persists only bounded Preview evidence and refuses an existing artifact", ()
       { token: "secret" }, { deploymentId: "dpl_abc/other" }, { deployment_id: {} },
       { ledger: [{ hash: "a".repeat(64), createdAt: "123", connection: "unsafe" }] },
     ]) assert.throws(() => writeEvidence(file, invalid), /Invalid/);
+    for (const action_commit of [undefined, null, OTHER_SHA, "0".repeat(40)]) {
+      assert.throws(() => writeEvidence(file, { failed_step: null, action_commit }, ACTION_COMMIT), /action commit/);
+    }
+    const result = { failed_step: null, action_commit: ACTION_COMMIT, decision: "created", deployment_id: "dpl_1" };
+    const resultFile = join(dir, "preview-result.json");
+    writeEvidence(resultFile, result, ACTION_COMMIT);
+    assert.deepEqual(JSON.parse(readFileSync(resultFile)), result);
     const value = { candidate: SHA, endpointId: "ep-test", serving: null,
       ledger: [{ hash: "a".repeat(64), createdAt: "123" }] };
     writeEvidence(file, value);
@@ -1311,6 +1428,7 @@ describe("trusted dispatch", () => {
   it("binds the request to the selected commit and run attempt", () => {
     assert.deepEqual(validateDispatch(twoVariables, env), {
       product: "full-two",
+      action_commit: ACTION_COMMIT,
       commit: SHA,
       request_id: env.REQUEST_ID,
       run_id: "901",
@@ -1329,6 +1447,9 @@ describe("trusted dispatch", () => {
     ["GITHUB_WORKFLOW_REF", "unrelated"],
     ["GITHUB_REPOSITORY", "outside/repository"],
     ["EXPECTED_COMMIT", OTHER_SHA],
+    ["ACTION_COMMIT", ""],
+    ["ACTION_COMMIT", "main"],
+    ["ACTION_COMMIT", "0".repeat(40)],
     ["REQUEST_ID", "malformed"],
     ["GITHUB_RUN_ATTEMPT", "0"],
   ])
@@ -1383,15 +1504,18 @@ describe("trusted dispatch", () => {
     const dir = mkdtempSync(join(tmpdir(), "preview-report-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const step = report.steps.find((step) => step.run?.includes("preview-result.json"));
-    for (const [driver, prepare, execute, expected] of [
+    for (const [driver, prepare, execute, expected, version] of [
       ["skipped", "skipped", "skipped", "driver"],
       ["cancelled", "skipped", "skipped", "driver"],
-      ["failure", "skipped", "skipped", "driver"],
-      ["success", "failure", "skipped", "prepare"],
-      ["success", "success", "skipped", "rehearse"],
-      ["success", "success", "failure", "execute"],
+      ["failure", "skipped", "skipped", "driver", ACTION_COMMIT],
+      ["success", "failure", "skipped", "prepare", ACTION_COMMIT],
+      ["success", "success", "skipped", "rehearse", OTHER_SHA],
+      ["success", "success", "failure", "execute", SHA],
     ]) {
       const values = {
+        "needs.driver.outputs.action_commit": version ? ACTION_COMMIT : "",
+        "needs.prepare.outputs.action_commit": prepare === "success" ? OTHER_SHA : "",
+        "needs.execute.outputs.action_commit": execute === "failure" ? SHA : "",
         "needs.driver.result": driver, "needs.prepare.result": prepare, "needs.execute.result": execute,
         "inputs.request_id": "request", "inputs.expected_commit": "a".repeat(40),
       };
@@ -1406,7 +1530,7 @@ describe("trusted dispatch", () => {
       assert.equal(run.status, 0, run.stderr);
       assert.deepEqual(JSON.parse(readFileSync(join(dir, "preview-result.json"), "utf8")), {
         request_id: "request", product: "product", commit: "a".repeat(40), run_id: "42",
-        run_attempt: "2", deployment_id: null, decision: null, failed_step: expected,
+        run_attempt: "2", action_commit: version ?? null, deployment_id: null, decision: null, failed_step: expected,
       });
     }
   });
@@ -1452,7 +1576,10 @@ describe("trusted dispatch", () => {
   it("only permits a dispatch, requires a saved intent, and separates product rehearsal from credentials", () => {
     const workflow = readWorkflow();
     assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["request_id", "target", "expected_commit"]);
     const { prepare, rehearse, execute } = workflow.jobs;
+    const rehearsal = rehearse.steps.find((step) => step.run?.includes("migration-upgrade.ts"));
+    assert.match(rehearsal.run, /npx --no-install tsx scripts\/ci\/migration-upgrade\.ts --standing \/input.json \/tmp\/proof.json >&2/);
     assert.equal(rehearse.environment, undefined);
     assert.doesNotMatch(JSON.stringify(rehearse), /secrets\.|OP_SERVICE/);
     assert.match(execute.if, /needs\.prepare\.result == 'success'/);

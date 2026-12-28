@@ -21,6 +21,9 @@ inputs:
     required: false
     default: "."
 outputs:
+  action_commit:
+    description: Commit of the running Preview action
+    value: ${{ steps.provision.outputs.action_commit }}
   rehearse:
     description: Whether the deployment needs a migration rehearsal
     value: ${{ steps.provision.outputs.rehearse }}
@@ -30,6 +33,7 @@ runs:
     - id: provision
       shell: bash
       env:
+        ACTION_COMMIT: ${{ github.action_ref }}
         MODE: ${{ inputs.mode }}
         TARGET: ${{ inputs.target }}
         REQUEST_ID: ${{ inputs.request_id }}
