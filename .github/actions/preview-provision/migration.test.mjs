@@ -48,7 +48,7 @@ case "$*" in
   *run-migration.mjs*)
     touch started
     if [ -e wait ]; then exec sleep 15; fi
-    exec node "${join(import.meta.dirname, "run-migration.mjs")}" "\${!#}" ;;
+    exec node "${join(import.meta.dirname, "run-migration.mjs")}" different-script ;;
   "rm --force "*)
     if [ -e fail-start ]; then echo "No such container" >&2; exit 1; fi
     if [ -e fail-remove ]; then exit 1; fi
@@ -75,7 +75,7 @@ esac
       return { rows: [{ ledger: null }] };
     }
   }
-  const run = (signal) =>
+  const run = (signal, overrides = {}) =>
     migratePreview({
       signal,
       Client,
@@ -86,6 +86,7 @@ esac
         LOCK_KEY: "42",
         FCD_MIGRATION_TARGET: "preview",
         GITHUB_ACTIONS: "true",
+        ...overrides,
       },
       beforeMigrate() {
         events.push("checked");
@@ -121,6 +122,17 @@ it("runs the product dependency with only the direct URL and closes the containe
   assert.ok(options(start, "--security-opt").includes("no-new-privileges"));
   const migration = commands.find((args) => args.includes("/actions/preview-provision/run-migration.mjs"));
   assert.deepEqual(options(migration, "--env").sort(), ["DATABASE_URL", "FCD_MIGRATION_TARGET", "GITHUB_ACTIONS"]);
+});
+
+it("keeps db:migrate fixed and omits the FC target for other products", async (t) => {
+  const { cwd, run } = fixture(t, 'test -z "${FCD_MIGRATION_TARGET+x}" && touch ran');
+  await run(undefined, { FCD_MIGRATION_TARGET: undefined, NPM_SCRIPT: "different-script" });
+  assert.ok(existsSync(join(cwd, "ran")));
+  const calls = readFileSync(join(cwd, "calls"), "utf8");
+  assert.doesNotMatch(calls, /FCD_MIGRATION_TARGET|different-script/);
+  const commands = calls.trim().split("\n").map((line) => JSON.parse(line));
+  const migration = commands.find((args) => args.includes("/actions/preview-provision/run-migration.mjs"));
+  assert.equal(migration.at(-1), "/actions/preview-provision/run-migration.mjs");
 });
 
 it("removes a failed migration before closing the session without verifying success", async (t) => {

@@ -1,8 +1,20 @@
 name: Preview database driver
 description: Prepare the pinned PostgreSQL client without a product checkout.
+outputs:
+  action_commit:
+    description: Commit of the shared driver action
+    value: ${{ steps.version.outputs.action_commit }}
 runs:
   using: composite
   steps:
+    - id: version
+      shell: bash
+      env:
+        ACTION_COMMIT: ${{ github.action_ref }}
+      run: |
+        if [[ "$ACTION_COMMIT" =~ ^[a-f0-9]{40}$ && ! "$ACTION_COMMIT" =~ ^0{40}$ ]]; then
+          echo "action_commit=$ACTION_COMMIT" >> "$GITHUB_OUTPUT"
+        fi
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: "26"

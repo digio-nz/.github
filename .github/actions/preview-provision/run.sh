@@ -3,6 +3,14 @@
 # With a 1Password service account token, the Preview credentials come from the product's <repo>-ci-preview Environment.
 set -euo pipefail
 
+if [[ "$MODE" == prepare || "$MODE" == execute || "$MODE" == cleanup ]]; then
+  if [[ ! "${ACTION_COMMIT:-}" =~ ^[a-f0-9]{40}$ || "$ACTION_COMMIT" =~ ^0{40}$ ]]; then
+    echo "preview-provision: the running action needs a full commit pin" >&2
+    exit 2
+  fi
+  echo "action_commit=$ACTION_COMMIT" >> "$GITHUB_OUTPUT"
+fi
+
 here="$(cd "$(dirname "$0")" && pwd)"
 args=("$MODE")
 [ -z "${TARGET:-}" ] || args+=("$TARGET")

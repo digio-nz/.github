@@ -17,6 +17,7 @@ const BRANCH = "branch:";
 const MIGRATED = "PREVIEW_MIGRATED_COMMIT";
 const OPERATION = "PREVIEW_OPERATION";
 const SHA = /^[a-f0-9]{40}$/;
+const ACTION_SHA = /^(?!0{40}$)[a-f0-9]{40}$/;
 const CI_PATH = ".github/workflows/ci.yml";
 const PROVISIONER = "v1";
 const BUILD_STATES = ["QUEUED", "INITIALIZING", "BUILDING"];
@@ -87,22 +88,27 @@ export function parseConfig(config) {
 const managedKeys = (config) => [...config.variables.pooled, ...config.variables.direct, MARKER];
 const targets = (env) => [env.target ?? []].flat();
 
-export function assertTrustedSources(root) {
+export function assertTrustedSources(root, actionCommit) {
   const read = (path) => readFileSync(join(root, path), "utf8");
   const pin = /(preview-provision(?:\/driver)?@)([0-9a-f]{40})\b/g;
-  const pins = [...read(SOURCES.workflow).matchAll(pin)];
+  const workflow = read(SOURCES.workflow);
+  const pins = [...workflow.matchAll(pin)];
   requireThat(
-    pins.length && pins.every((match) => match[2] === pins[0][2]),
-    "Preview provision action pins differ",
+    pins.length === 3 && pins.every((match) => match[2] === pins[0][2]),
+    "Preview provision action pins differ or are missing",
   );
-  const pinless = (text) => text.replace(pin, "$1PIN");
+  const version = pins[0][2];
+  requireThat(
+    ACTION_SHA.test(version) && (actionCommit === undefined || version === actionCommit),
+    "Running Preview action differs from the workflow pin",
+  );
   requireThat(
     read(SOURCES.guard) === readFileSync(join(HERE, "guard.mjs"), "utf8"),
     `${SOURCES.guard} differs from the shared guard at this action's commit`,
   );
   requireThat(
-    pinless(read(SOURCES.workflow)) ===
-      pinless(readFileSync(join(HERE, "trusted-workflow.yml"), "utf8")),
+    workflow ===
+      readFileSync(join(HERE, "trusted-workflow.yml"), "utf8").replace(pin, (_, prefix) => prefix + version),
     `${SOURCES.workflow} differs from the shared trusted workflow at this action's commit`,
   );
   const enabled = JSON.parse(read(SOURCES.vercel)).git?.deploymentEnabled ?? {};
@@ -130,7 +136,34 @@ function isCiProof(run, repo, sha, events) {
   );
 }
 
+async function requiredChecks(api, repo, sha) {
+  const file = await api("github", `/repos/${repo}/contents/.digio.json?ref=${sha}`);
+  requireThat(
+    file?.type === "file" && file.encoding === "base64" && typeof file.content === "string",
+    "Missing .digio.json at the selected commit",
+  );
+  let policy;
+  try {
+    policy = JSON.parse(Buffer.from(file.content, "base64").toString("utf8"));
+  } catch {
+    throw new ProvisionError("Invalid .digio.json at the selected commit");
+  }
+  requireThat(policy?.deploymentPath === "gated", "Expected gated deploymentPath in .digio.json");
+  const checks = policy.requiredChecks;
+  requireThat(
+    Array.isArray(checks) &&
+      checks.length > 0 &&
+      new Set(checks).size === checks.length &&
+      checks.every((name) =>
+        typeof name === "string" && name !== "" && name.trim() === name && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)
+      ),
+    "Invalid .digio.json requiredChecks: expected distinct, nonempty job names",
+  );
+  return checks;
+}
+
 async function requireCiProof(api, repo, sha, events) {
+  const checks = await requiredChecks(api, repo, sha);
   // GitHub's status filter can omit successful runs. Check the conclusion in isCiProof.
   const pageSize = 100;
   const query = new URLSearchParams({ head_sha: sha, per_page: String(pageSize) });
@@ -152,7 +185,7 @@ async function requireCiProof(api, repo, sha, events) {
         if (result.jobs.length < pageSize) break;
       }
       if (
-        ["Check", "E2E"].every((name) => {
+        checks.every((name) => {
           const matching = jobs.filter((job) => job.name === name);
           return (
             matching.length === 1 && matching[0].head_sha === sha && matching[0].conclusion === "success"
@@ -163,7 +196,9 @@ async function requireCiProof(api, repo, sha, events) {
     }
     if (runs.length < pageSize) break;
   }
-  throw new ProvisionError(`No successful ${CI_PATH} run (${events.join(" or ")}) proves ${sha}`);
+  throw new ProvisionError(
+    `No successful ${CI_PATH} run (${events.join(" or ")}) proves ${sha} for ${checks.join(", ")}`,
+  );
 }
 
 /** Refuses main, the standing branch, a merge-queue branch and a ref alias before any request. */
@@ -855,7 +890,12 @@ export function validateDispatch(config, env) {
     /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(env.REQUEST_ID),
     "Invalid request identifier",
   );
+  requireThat(
+    ACTION_SHA.test(env.ACTION_COMMIT),
+    "Missing or invalid running Preview action commit",
+  );
   return {
+    action_commit: env.ACTION_COMMIT,
     request_id: env.REQUEST_ID,
     product: config.repo.split("/")[1],
     commit: env.EXPECTED_COMMIT,
@@ -897,11 +937,13 @@ export async function execute(
   result,
   { Client, cwd, migrate = migratePreview, sleep = delay, now = Date.now, signal },
 ) {
+  result.action_commit = request.action_commit;
   result.failed_step = "verify intent";
   requireThat(
-    Object.entries(request).every(([key, value]) => intent[key] === value) &&
+    ACTION_SHA.test(request.action_commit) &&
+      Object.entries(request).every(([key, value]) => intent[key] === value) &&
       intent.operation === operationFor(request),
-    "Intent belongs to another request or run attempt",
+    "Intent belongs to another request, action commit or run attempt",
   );
   const state = await inspect(api, config, request.commit);
   const { selection, before, branch, endpoint } = state;
@@ -937,7 +979,7 @@ export async function execute(
       env: {
         GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
         MIGRATE_DATABASE_URL: connections.direct,
-        FCD_MIGRATION_TARGET: "preview",
+        ...(config.repo === "digio-nz/fcdispatch" && { FCD_MIGRATION_TARGET: "preview" }),
         LOCK_KEY: config.migrationLockKey,
       },
       cwd,
@@ -1076,6 +1118,7 @@ const artifactFields = {
   request_id: /^[0-9a-f-]{36}$/,
   product: /^[a-z0-9-]{1,100}$/,
   commit: SHA,
+  action_commit: ACTION_SHA,
   run_id: /^\d{1,20}$/,
   run_attempt: /^\d{1,10}$/,
   operation: /^[a-f0-9]{40}:\d{1,20}:\d{1,10}:[a-f0-9-]{36}$/,
@@ -1091,7 +1134,13 @@ const artifactFields = {
   failed_step: /^(prepare|execute|verify intent|verify rehearsal|locked migration|record operation|create deployment|wait for deployment|standing address)$/,
 };
 
-export function writeEvidence(file, data) {
+export function writeEvidence(file, data, actionCommit) {
+  if (data.failed_step === null) {
+    requireThat(
+      ACTION_SHA.test(actionCommit) && data.action_commit === actionCommit,
+      "Missing or mismatched action commit in successful Preview result",
+    );
+  }
   for (const [field, value] of Object.entries(data)) {
     if (field === "ledger") {
       requireThat(Array.isArray(value) && value.every(row =>
@@ -1111,7 +1160,7 @@ export function writeEvidence(file, data) {
 
 async function main(argv) {
   const { root, cli, mode, selector } = parseArgs(argv);
-  const config = assertTrustedSources(root);
+  const config = assertTrustedSources(root, process.env.ACTION_COMMIT || undefined);
   if (mode === "test") return runTests(root);
   const api = apiClient(cli);
   if (mode === "list") return console.log(JSON.stringify(await inventory(api, config)));
@@ -1144,7 +1193,7 @@ async function main(argv) {
   const request = validateDispatch(config, process.env);
   const result = { ...request, deployment_id: null, decision: null, failed_step: mode };
   const file = (name) => join(process.env.RUNNER_TEMP, name + ".json");
-  const write = (name, data) => writeEvidence(file(name), data);
+  const write = (name, data) => writeEvidence(file(name), data, request.action_commit);
   const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
   try {
     const driver = join(process.env.RUNNER_TEMP, "preview-driver/node_modules/pg");

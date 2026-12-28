@@ -1,8 +1,9 @@
 # Standing Preview provision
 
-The operator requests the checked commit on `main`. A mirror update, a pull request and a merge start no deployment.
-Only products pinned to this version of the action and its workflow use this contract.
-Other versions retain their own triggers. Direct products do not use this action.
+The operator requests the checked commit on `main`. A change to the mirror, a pull request and a merge start no deployment.
+Each product adopts the workflow, driver and provisioner together at one reviewed commit.
+A product on an earlier commit keeps that version's triggers and result format until it adopts this contract.
+Direct products do not use this action.
 
 ## Product prerequisites
 
@@ -13,19 +14,26 @@ Other versions retain their own triggers. Direct products do not use this action
    Set the repository variable `PREVIEW_OPERATOR_ID` to the trusted operator's numeric GitHub account ID.
    Only that account can dispatch or rerun a write, including cleanup.
    If the workflow skips preparation, a job without credentials fails the request and reports the dispatch requirements.
+
    The environment secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` reads only the product's `<repo>-ci-preview` Environment.
    That Environment holds the project-scoped `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`.
    The product's `scripts/secrets/environments.json` maps the Environment name to its ID.
 3. Check Vercel Authentication, fork protection, manual promotion and the absence of custom environments.
    In `vercel.json`, set `git.deploymentEnabled["**"]` to false and declare the `main` rule.
-   Disable every other Git deployment. Keep the standing mirror as a Git update only.
+   Disable every other Git deployment. Keep the standing mirror in Git only.
 4. Keep the identifiers in `scripts/preview/provision.json` in the product.
    The schema uses the keys below. The fixtures in `provision.test.mjs` give synthetic examples.
 5. Copy `guard.mjs` to `scripts/preview/database-guard.mjs`. Run the guard before the build.
-   Require `PREVIEW_MIGRATED_COMMIT` to match the exact standing commit. The provisioner runs the migration before the build.
+   Stop the build unless `PREVIEW_MIGRATED_COMMIT` matches the exact standing commit. The provisioner runs the migration before the build.
 6. Copy `trusted-workflow.yml` to `.github/workflows/preview-provision.yml`.
-   Replace each placeholder with the same reviewed commit of this repository.
-   The provisioner compares the copies before API access.
+   Replace exactly three placeholders with the same full commit of this repository.
+   The driver and both provision steps must use that commit.
+   The operator compares the product workflow with that template before dispatch.
+   The provisioner checks the workflow and guard against its own version before provider access.
+7. Set `deploymentPath` to `gated` in the product's `.digio.json`.
+   Declare the job names in `requiredChecks` as a nonempty list of distinct strings.
+   Use one name per job without outer whitespace or control characters.
+   The operator checks this list against the approved checks for the product.
 
 | Key | Value |
 | --- | --- |
@@ -53,6 +61,8 @@ The container has read-only access to the two archives and the shared actions.
 It runs as an unprivileged user without access to the runner's processes, home directory or Docker socket.
 
 Under the lock, the provisioner gives `npm run db:migrate` the verified direct connection and the Preview settings.
+Only `digio-nz/fcdispatch` receives `FCD_MIGRATION_TARGET=preview`.
+A request cannot change the rehearsal command, the migration command or the check names.
 The provisioner discards command output and removes the container before it verifies the final ledger.
 If the lock connection fails or the run stops, the provisioner forces removal of the container.
 
@@ -63,7 +73,10 @@ The run name is `Preview <request_id>`. One workflow at a time owns the product.
 If GitHub replaces a pending run, select the commit again. A replacement has its own request and evidence.
 
 The action verifies the exact commit of `main`, its mirror and a successful run of `.github/workflows/ci.yml` on that revision.
-The run must come from the same repository's merge queue or a push or dispatch on `main`. Both `Check` and `E2E` must pass on that attempt.
+The run must come from the same repository's merge queue or a push or dispatch on `main`.
+The provisioner reads `.digio.json` at that exact revision during preparation and again before writes.
+Each required job must appear once and succeed with the same `run_id` and `run_attempt` for that commit.
+For example, `["Check"]` requires one job. With `["Check", "E2E"]`, both jobs must pass.
 
 1. Preparation reads the Vercel assignment, project protection, Neon ancestry, endpoint and existing deployments.
    It checks the provider's deployment metadata against the stored operation.
@@ -75,27 +88,35 @@ The run must come from the same repository's merge queue or a push or dispatch o
 3. The product command `npx --no-install tsx scripts/ci/migration-upgrade.ts --standing <input> <proof>` rehearses the upgrade.
    The proof identifies the revisions, deployment and endpoint. It includes `ledgerDigest` and `finalLedgerDigest`, the SHA-256 digests of the starting and final JSON arrays of ordered ledger pairs.
    Each pair contains a migration hash and decimal timestamp string.
-   The runner must confirm `clean`, `upgrade` and `readsAndWrites`.
+   The runner must set `clean`, `upgrade` and `readsAndWrites` to `true`.
 4. Execution rechecks that evidence under the [migration lock](../migrate-locked/README.md).
    It requires a matching assignment and ledger, or an empty database for a first deployment.
    Before releasing the lock it checks that the resulting ledger matches the final digest.
 5. The provisioner scopes sensitive connection URLs and the plain `PREVIEW_DATABASE_HOST`, `PREVIEW_MIGRATED_COMMIT` and `PREVIEW_OPERATION` values to the standing Preview.
    It checks the scopes and markers before sending a single deployment request.
-   The operation identifier binds the commit, workflow run, attempt and request to the provider record.
+   The operation identifier links the commit, `run_id`, `run_attempt` and request to the provider record.
 6. The action checks the deployment and address through the Vercel API. The operator checks the protected health endpoint and browser sign-in separately.
 
 The workflow names each artifact `<name>-<run_id>-<run_attempt>`.
 Read `preview-result.json` only from the matching `preview-result` artifact.
-It contains `request_id`, `product`, `commit`, `run_id`, `run_attempt`, `deployment_id`, `decision` and `failed_step`.
+It contains `request_id`, `product`, `commit`, `action_commit`, `run_id`, `run_attempt`, `deployment_id`, `decision` and `failed_step`.
+
+The `commit` field identifies the product revision.
+The `action_commit` field identifies the shared action that ran.
+The provisioner records that version in the intent and checks it again during execution.
 The decision is `created`, `joined` or `reused`.
+
 If execution publishes no result, a job without credentials reports the failed stage against the requested commit.
+It uses the last available action commit, or `null` if no action reported a version.
+The operator rejects a success with a missing or different action commit.
 Missing evidence, a failed run or a non-null failed step prevents handoff.
 
 ## Reconciliation
 
 The branch marker survives expiration of a workflow artifact.
 If the provider has no matching record for a saved operation, stop. Check the operation against the provider inventory before authorizing any repair.
-A timeout or lost response alone cannot confirm failure.
+A timeout or lost response alone cannot prove failure.
+
 If a matching deployment reached an error or cancellation, a new request can build again.
 If an address points elsewhere after the deadline, report the assignment and deployment. No automatic rollback changes the address.
 
