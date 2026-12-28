@@ -603,7 +603,7 @@ async function assertClosed(api, config, branch) {
   }
 }
 
-export async function cleanupPreview(api, config, mode, branch) {
+export async function cleanupPreview(api, config, mode, branch, expectedCommit) {
   assertEligibleRef(branch);
   await assertClosed(api, config, branch);
   await assertRoot(api, config);
@@ -634,6 +634,8 @@ export async function cleanupPreview(api, config, mode, branch) {
       "Repository changed before cleanup",
     );
     await assertClosed(api, config, branch);
+    const main = await api("github", `/repos/${config.repo}/git/ref/heads/main`);
+    requireThat(SHA.test(expectedCommit) && main.object?.sha === expectedCommit, "Main changed before cleanup");
     try {
       await api(deletion.service, deletion.path, undefined, "DELETE");
     } catch {
@@ -1192,6 +1194,7 @@ async function main(argv) {
           config,
           mode === "cleanup" ? mode : "check",
           selector.slice(BRANCH.length),
+          request?.commit,
         ),
       ),
     );

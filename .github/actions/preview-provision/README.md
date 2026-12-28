@@ -145,7 +145,7 @@ Only the cleanup operator can dispatch the workflow with `target=branch:<name>` 
 Use a fresh request ID and the current commit on `main`.
 
 The action verifies a closed pull request from this repository.
-Before each deletion it checks again for an open pull request against any base and confirms resource ownership.
+Before each deletion it checks for an open pull request against any base, confirms resource ownership and verifies that `main` still matches the request.
 It protects the standing branch, Production, the root and unrelated entries.
 It reads back each inventory after cleanup. Repeating a completed cleanup has no effect.
 

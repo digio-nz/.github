@@ -775,7 +775,7 @@ for (const config of CONFIGS) {
     it("deletes the branch's deployments, branch-scoped variables and Neon branch, in that order", async () => {
       const f = closed();
       const ids = mine(f).map((env) => env.id);
-      const result = await cleanupPreview(f.api, config, "cleanup", CLEANUP);
+      const result = await cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA);
       assert.deepEqual(
         f.writes().map((call) => [call.method, call.service, call.path.split("?")[0]]),
         [
@@ -805,9 +805,9 @@ for (const config of CONFIGS) {
 
     it("succeeds with no write when the branch's resources are already gone, and check then passes", async () => {
       const f = closed();
-      await cleanupPreview(f.api, config, "cleanup", CLEANUP);
+      await cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA);
       f.calls.length = 0;
-      const again = await cleanupPreview(f.api, config, "cleanup", CLEANUP);
+      const again = await cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA);
       assert.deepEqual(again.deleted, []);
       assert.deepEqual(await cleanupPreview(f.api, config, "check", CLEANUP), {
         branch: FEATURE,
@@ -831,7 +831,7 @@ for (const config of CONFIGS) {
     it("keeps a branch that has an open PR into main", async () => {
       const f = closed();
       f.state.openPulls = [{ number: 9 }];
-      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP), /open PR/);
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA), /open PR/);
       assert.deepEqual(f.writes(), []);
     });
 
@@ -839,11 +839,24 @@ for (const config of CONFIGS) {
       const f = closed();
       f.state.failDelete = ["dpl_MINE"];
       await assert.rejects(
-        cleanupPreview(f.api, config, "cleanup", CLEANUP),
+        cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA),
         /Could not delete Vercel deployment dpl_MINE/,
       );
       assert.equal(f.writes().length, 1);
     });
+
+    for (const allowed of [0, 1]) {
+      it(`stops when main changes after ${allowed} deletions`, async () => {
+        const f = closed();
+        const api = async (...args) => {
+          if (args[0] === "github" && args[1].endsWith("/git/ref/heads/main") && f.writes().length === allowed)
+            return { object: { sha: OTHER_SHA } };
+          return f.api(...args);
+        };
+        await assert.rejects(cleanupPreview(api, config, "cleanup", CLEANUP, SHA), /Main changed/);
+        assert.equal(f.writes().length, allowed);
+      });
+    }
 
     it("checks every base again before the next deletion", async () => {
       const f = closed();
@@ -852,7 +865,7 @@ for (const config of CONFIGS) {
         if (args[3] === "DELETE") f.state.openPulls = [{ number: 8, base: { ref: "other" } }];
         return result;
       };
-      await assert.rejects(cleanupPreview(api, config, "cleanup", FEATURE), /open PR/);
+      await assert.rejects(cleanupPreview(api, config, "cleanup", FEATURE, SHA), /open PR/);
       assert.equal(f.writes().length, 1);
       for (const call of f.calls.filter((c) => c.path.includes("/pulls?")))
         assert.ok(!call.path.includes("base="));
@@ -863,17 +876,17 @@ for (const config of CONFIGS) {
       f.state.branches = [f.state.parent];
       const listed = await inventory(f.api, config);
       assert.equal(listed.deployments.find((d) => d.id === "dpl_MINE").branch, FEATURE);
-      await cleanupPreview(f.api, config, "cleanup", FEATURE);
-      assert.deepEqual((await cleanupPreview(f.api, config, "cleanup", FEATURE)).deleted, []);
+      await cleanupPreview(f.api, config, "cleanup", FEATURE, SHA);
+      assert.deepEqual((await cleanupPreview(f.api, config, "cleanup", FEATURE, SHA)).deleted, []);
     });
 
     it("keeps unproven branches and refuses a partial inventory", async () => {
       const f = closed();
       f.state.closedPulls = [];
-      await assert.rejects(cleanupPreview(f.api, config, "cleanup", FEATURE), /confirmed closed/);
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", FEATURE, SHA), /confirmed closed/);
       delete f.state.closedPulls;
       f.state.envPagination = { next: 1 };
-      await assert.rejects(cleanupPreview(f.api, config, "cleanup", FEATURE), /pagination/);
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", FEATURE, SHA), /pagination/);
       assert.deepEqual(f.writes(), []);
     });
 
@@ -886,7 +899,7 @@ for (const config of CONFIGS) {
         }
         return result;
       };
-      const result = await cleanupPreview(api, config, "cleanup", CLEANUP);
+      const result = await cleanupPreview(api, config, "cleanup", CLEANUP, SHA);
       assert.ok(result.deleted.includes("Vercel deployment dpl_MINE"));
     });
 
@@ -900,7 +913,7 @@ for (const config of CONFIGS) {
         }
         return f.api(service, path, body, method);
       };
-      const result = await cleanupPreview(api, config, "cleanup", CLEANUP);
+      const result = await cleanupPreview(api, config, "cleanup", CLEANUP, SHA);
       assert.ok(result.deleted.includes("Vercel deployment dpl_MINE"));
       assert.ok(f.calls.some((call) => call.path.includes("until=1700")));
     });
@@ -910,7 +923,7 @@ for (const config of CONFIGS) {
       f.state.deployments[0].detail = {
         gitSource: { type: "github", repoId: 43, ref: FEATURE, sha: SHA },
       };
-      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP), /dpl_MINE/);
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA), /dpl_MINE/);
       assert.deepEqual(f.writes(), []);
     });
 
@@ -918,7 +931,7 @@ for (const config of CONFIGS) {
       const f = closed();
       f.state.driftOnDelete = true;
       await assert.rejects(
-        cleanupPreview(f.api, config, "cleanup", CLEANUP),
+        cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA),
         /Production configuration changed/,
       );
     });
@@ -933,7 +946,7 @@ for (const config of CONFIGS) {
     })) {
       it(`refuses ${kind} before any API request`, async () => {
         const f = closed();
-        await assert.rejects(cleanupPreview(f.api, config, "cleanup", ref), finding);
+        await assert.rejects(cleanupPreview(f.api, config, "cleanup", ref, SHA), finding);
         assert.deepEqual(f.calls, []);
       });
     }
@@ -994,7 +1007,7 @@ for (const config of CONFIGS) {
     it("refuses the whole cleanup before any delete when one planned deletion fails the guard", async () => {
       const f = closed();
       f.state.envs.find((env) => env.id === "mine-0").configurationId = "icfg_coupled";
-      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP), /mine-0/);
+      await assert.rejects(cleanupPreview(f.api, config, "cleanup", CLEANUP, SHA), /mine-0/);
       assert.deepEqual(f.writes(), []);
     });
   });
@@ -1564,14 +1577,12 @@ describe("trusted dispatch", () => {
   it("requires authorization in the driver for this attempt before either provider job", (t) => {
     const { driver, prepare, rehearse, execute } = readWorkflow().jobs;
     const action = readWorkflow("driver/action.yml");
-    const step = action.runs.steps.find((s) => s.id === "authorize");
-    assert.equal(step.if, "steps.version.outputs.action_commit != ''");
-    assert.equal(step.env.ACTION_COMMIT, "${{ steps.version.outputs.action_commit }}");
-    for (const name of ["mode", "attempt"]) {
-      assert.equal(action.outputs[name].value, "${{ steps.authorize.outputs." + name + " }}");
-      assert.equal(driver.outputs[name], "${{ steps.driver.outputs." + name + " }}");
-    }
     const shared = (job) => job.steps.find((s) => s.uses?.startsWith("digio-nz/.github/"));
+    const step = action.runs.steps.find((s) => s.run?.includes("authorize.mjs"));
+    for (const name of ["mode", "attempt"]) {
+      assert.equal(action.outputs[name].value, "${{ steps." + step.id + ".outputs." + name + " }}");
+      assert.equal(driver.outputs[name], "${{ steps." + shared(driver).id + ".outputs." + name + " }}");
+    }
     for (const job of [driver, prepare, execute]) {
       assert.equal(shared(job).env.PREVIEW_REQUESTER_ID, "${{ vars.PREVIEW_REQUESTER_ID }}");
       assert.equal(shared(job).env.PREVIEW_OPERATOR_ID, job === execute ? undefined : "${{ vars.PREVIEW_OPERATOR_ID }}");
@@ -1683,19 +1694,22 @@ describe("trusted dispatch", () => {
     const dir = mkdtempSync(join(tmpdir(), "preview-report-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const step = report.steps.find((step) => step.run?.includes("preview-result.json"));
-    for (const [driver, prepare, execute, expected, version] of [
+    for (const [driver, prepare, execute, expected, version, rehearse] of [
       ["skipped", "skipped", "skipped", "driver"],
       ["cancelled", "skipped", "skipped", "driver"],
       ["failure", "skipped", "skipped", "driver", ACTION_COMMIT],
       ["success", "failure", "skipped", "prepare", ACTION_COMMIT],
-      ["success", "success", "skipped", "rehearse", OTHER_SHA],
+      ["success", "success", "skipped", "rehearse", OTHER_SHA, "failure"],
+      ["success", "success", "skipped", "rehearse", OTHER_SHA, "cancelled"],
+      ["success", "success", "skipped", "execute", OTHER_SHA, "success"],
+      ["success", "success", "skipped", "execute", OTHER_SHA, "skipped"],
       ["success", "success", "failure", "execute", SHA],
     ]) {
       const values = {
         "needs.driver.outputs.action_commit": version ? ACTION_COMMIT : "",
         "needs.prepare.outputs.action_commit": prepare === "success" ? OTHER_SHA : "",
         "needs.execute.outputs.action_commit": execute === "failure" ? SHA : "",
-        "needs.driver.result": driver, "needs.prepare.result": prepare, "needs.execute.result": execute,
+        "needs.driver.result": driver, "needs.prepare.result": prepare, "needs.rehearse.result": rehearse ?? "skipped",
         "inputs.request_id": "request", "inputs.expected_commit": "a".repeat(40),
       };
       const env = { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "org/product",
