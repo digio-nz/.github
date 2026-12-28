@@ -205,13 +205,14 @@ async function requireCiProof(api, repo, sha, events) {
 function assertEligibleRef(ref) {
   requireThat(
     typeof ref === "string" &&
-      ref !== "main" &&
-      ref !== STANDING &&
+      ref.toLowerCase() !== "main" &&
+      ref.toLowerCase() !== STANDING &&
       !/^(gh-readonly-queue|refs|heads)\//i.test(ref),
     "Ref is not an eligible PR branch",
   );
   requireThat(
-    ref.length > 0 && ref.length <= 180 && !/[\x00-\x20\x7f]/.test(ref),
+    ref.length > 0 && ref.length <= 180 && !ref.startsWith("-") && !ref.includes("\0") &&
+      spawnSync("git", ["check-ref-format", `refs/heads/${ref}`], { env: { PATH: process.env.PATH } }).status === 0,
     "Invalid Preview ref",
   );
 }
@@ -863,12 +864,27 @@ export function ledgerDigest(rows) {
     .digest("hex");
 }
 
-export function validateDispatch(config, env) {
+export function validateDispatch(config, env, mode, selector) {
+  requireThat(["prepare", "execute", "cleanup"].includes(mode), "Invalid Preview write mode", 2);
+  parseArgs([mode, selector]);
+  const requester = env.PREVIEW_REQUESTER_ID;
+  const account = (id) => typeof id === "string" && /^[1-9][0-9]*$/.test(id);
+  requireThat(account(requester), "Missing or invalid PREVIEW_REQUESTER_ID");
+  if (mode === "cleanup") {
+    const operator = env.PREVIEW_OPERATOR_ID;
+    requireThat(
+      account(operator) && operator !== requester && env.GITHUB_ACTOR_ID === operator,
+      "Only a distinct Preview operator can clean up a branch",
+    );
+  } else {
+    requireThat(
+      env.GITHUB_ACTOR_ID === requester,
+      "Only the configured Preview requester can build the standing Preview",
+    );
+  }
   requireThat(
-    /^[1-9][0-9]*$/.test(env.PREVIEW_OPERATOR_ID) &&
-      env.GITHUB_ACTOR_ID === env.PREVIEW_OPERATOR_ID &&
-      Boolean(env.GITHUB_ACTOR) && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR,
-    "Only the configured Preview operator can dispatch or rerun provisioning",
+    Boolean(env.GITHUB_ACTOR) && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR,
+    "Only the original account can rerun a Preview request",
   );
   requireThat(
     env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
@@ -1104,12 +1120,13 @@ export function parseArgs(argv) {
     ? args.length === 0
     : args.length === 1 &&
       ((selector === STANDING && (readOnly || ["prepare", "execute"].includes(mode))) ||
-        (selector.startsWith(BRANCH) && (readOnly || mode === "cleanup")));
+        (selector?.startsWith(BRANCH) && (readOnly || mode === "cleanup")));
   requireThat(
     root && valid && (!cli || readOnly || mode === "list"),
     "Invalid Preview operation or target",
     2,
   );
+  if (selector?.startsWith(BRANCH)) assertEligibleRef(selector.slice(BRANCH.length));
   return { mode, selector, root, cli };
 }
 
@@ -1162,9 +1179,11 @@ async function main(argv) {
   const { root, cli, mode, selector } = parseArgs(argv);
   const config = assertTrustedSources(root, process.env.ACTION_COMMIT || undefined);
   if (mode === "test") return runTests(root);
+  const request = ["list", "check", "export"].includes(mode)
+    ? null
+    : validateDispatch(config, process.env, mode, selector);
   const api = apiClient(cli);
   if (mode === "list") return console.log(JSON.stringify(await inventory(api, config)));
-  if (mode === "cleanup") validateDispatch(config, process.env);
   if (selector.startsWith(BRANCH)) {
     return console.log(
       JSON.stringify(
@@ -1190,7 +1209,6 @@ async function main(argv) {
       }),
     );
   }
-  const request = validateDispatch(config, process.env);
   const result = { ...request, deployment_id: null, decision: null, failed_step: mode };
   const file = (name) => join(process.env.RUNNER_TEMP, name + ".json");
   const write = (name, data) => writeEvidence(file(name), data, request.action_commit);

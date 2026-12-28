@@ -30,17 +30,28 @@ jobs:
   driver:
     if: >-
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
-      vars.PREVIEW_OPERATOR_ID != '' && github.actor_id == vars.PREVIEW_OPERATOR_ID &&
-      github.actor == github.triggering_actor
+      github.actor == github.triggering_actor &&
+      vars.PREVIEW_REQUESTER_ID != '' &&
+      ((inputs.target == 'standing-preview' && github.actor_id == vars.PREVIEW_REQUESTER_ID) ||
+      (startsWith(inputs.target, 'branch:') && vars.PREVIEW_OPERATOR_ID != '' &&
+      vars.PREVIEW_OPERATOR_ID != vars.PREVIEW_REQUESTER_ID && github.actor_id == vars.PREVIEW_OPERATOR_ID))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       action_commit: ${{ steps.driver.outputs.action_commit }}
+      mode: ${{ steps.driver.outputs.mode }}
+      attempt: ${{ steps.driver.outputs.attempt }}
     steps:
       - uses: digio-nz/.github/.github/actions/preview-provision/driver@0000000000000000000000000000000000000000
         id: driver
+        env:
+          PREVIEW_REQUESTER_ID: ${{ vars.PREVIEW_REQUESTER_ID }}
+          PREVIEW_OPERATOR_ID: ${{ vars.PREVIEW_OPERATOR_ID }}
+          TARGET: ${{ inputs.target }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -50,22 +61,27 @@ jobs:
 
   reject:
     needs: [driver, prepare]
-    if: always() && needs.prepare.result == 'skipped' && needs.driver.result == 'skipped'
+    if: >-
+      always() && needs.prepare.result == 'skipped' &&
+      needs.driver.result != 'failure' && needs.driver.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
     steps:
       - name: Refuse an unauthorized Preview request
         run: |
-          echo "::error::Preview request refused. Dispatch on main as the configured Preview operator. Reruns require the same operator." >&2
+          echo "::error::Preview request refused. Dispatch on main as the requester for a standing build or a distinct operator for cleanup. Reruns require the original account." >&2
           exit 1
 
   prepare:
     needs: driver
     if: >-
       github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
-      vars.PREVIEW_OPERATOR_ID != '' && github.actor_id == vars.PREVIEW_OPERATOR_ID &&
-      github.actor == github.triggering_actor
+      github.actor == github.triggering_actor && needs.driver.outputs.attempt == github.run_attempt &&
+      ((needs.driver.outputs.mode == 'prepare' && inputs.target == 'standing-preview' &&
+      github.actor_id == vars.PREVIEW_REQUESTER_ID) ||
+      (needs.driver.outputs.mode == 'cleanup' && startsWith(inputs.target, 'branch:') &&
+      vars.PREVIEW_OPERATOR_ID != vars.PREVIEW_REQUESTER_ID && github.actor_id == vars.PREVIEW_OPERATOR_ID))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: preview-provision
@@ -91,10 +107,11 @@ jobs:
         id: provision
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          PREVIEW_REQUESTER_ID: ${{ vars.PREVIEW_REQUESTER_ID }}
           PREVIEW_OPERATOR_ID: ${{ vars.PREVIEW_OPERATOR_ID }}
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
         with:
-          mode: ${{ startsWith(inputs.target, 'branch:') && 'cleanup' || 'prepare' }}
+          mode: ${{ needs.driver.outputs.mode }}
           target: ${{ inputs.target }}
           request_id: ${{ inputs.request_id }}
           expected_commit: ${{ inputs.expected_commit }}
@@ -114,8 +131,10 @@ jobs:
           path: ${{ runner.temp }}/migration-input.json
 
   rehearse:
-    needs: prepare
-    if: needs.prepare.outputs.rehearse == 'true'
+    needs: [driver, prepare]
+    if: >-
+      github.actor == github.triggering_actor && needs.driver.outputs.attempt == github.run_attempt &&
+      needs.driver.outputs.mode == 'prepare' && needs.prepare.outputs.rehearse == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -181,8 +200,9 @@ jobs:
     needs: [driver, prepare, rehearse]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
-      vars.PREVIEW_OPERATOR_ID != '' && github.actor_id == vars.PREVIEW_OPERATOR_ID &&
-      github.actor == github.triggering_actor &&
+      github.actor == github.triggering_actor && needs.driver.result == 'success' &&
+      needs.driver.outputs.attempt == github.run_attempt && needs.driver.outputs.mode == 'prepare' &&
+      vars.PREVIEW_REQUESTER_ID != '' && github.actor_id == vars.PREVIEW_REQUESTER_ID &&
       inputs.target == 'standing-preview' && needs.prepare.result == 'success' &&
       ((needs.prepare.outputs.rehearse == 'true' && needs.rehearse.result == 'success') ||
       (needs.prepare.outputs.rehearse == 'false' && needs.rehearse.result == 'skipped'))
@@ -227,7 +247,7 @@ jobs:
         id: provision
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PREVIEW_OPERATOR_ID: ${{ vars.PREVIEW_OPERATOR_ID }}
+          PREVIEW_REQUESTER_ID: ${{ vars.PREVIEW_REQUESTER_ID }}
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
         with:
           mode: execute

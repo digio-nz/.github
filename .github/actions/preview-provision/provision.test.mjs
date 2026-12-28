@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 
 import { readWorkflow } from "./workflow-fixture.mjs";
 import { assertPreviewDatabase } from "./guard.mjs";
@@ -1089,10 +1090,11 @@ describe("configuration", () => {
 });
 
 const dispatch = {
-  GITHUB_ACTOR: "operator",
-  GITHUB_TRIGGERING_ACTOR: "operator",
+  GITHUB_ACTOR: "requester",
+  GITHUB_TRIGGERING_ACTOR: "requester",
   GITHUB_ACTOR_ID: "12",
-  PREVIEW_OPERATOR_ID: "12",
+  PREVIEW_REQUESTER_ID: "12",
+  PREVIEW_OPERATOR_ID: "13",
   GITHUB_EVENT_NAME: "workflow_dispatch",
   GITHUB_REF: "refs/heads/main",
   GITHUB_REPOSITORY: twoVariables.repo,
@@ -1133,6 +1135,21 @@ describe("trusted sources", () => {
     });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /differs from the workflow pin/);
+  });
+
+  it("rejects direct writes by the wrong account before loading provider credentials", () => {
+    const cwd = product();
+    for (const [mode, target, id, error] of [
+      ["cleanup", "branch:topic", "12", /distinct Preview operator/],
+      ["prepare", "standing-preview", "13", /configured Preview requester/],
+      ["execute", "standing-preview", "13", /configured Preview requester/],
+    ]) {
+      const run = spawnSync(process.execPath, [join(HERE, "provision.mjs"), mode, target], {
+        cwd, env: { ...dispatch, PATH: process.env.PATH, GITHUB_ACTOR_ID: id }, encoding: "utf8",
+      });
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, error);
+    }
   });
 
   it("requires the running commit to match all three pins and refuses missing references", () => {
@@ -1254,7 +1271,7 @@ describe("action entry point", () => {
   const roots = [];
   after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
-  // A fake op and a fake node, which print their arguments and whether they hold the 1Password token.
+  // Replace only the provider call and the final provisioner process.
   function entry(map, env) {
     const root = mkdtempSync(join(tmpdir(), "preview-provision-entry-"));
     roots.push(root);
@@ -1275,13 +1292,15 @@ describe("action entry point", () => {
       'node "$here/provision.mjs"',
       "provisioner x",
     );
+    symlinkSync(join(HERE, "authorize.mjs"), join(root, "authorize.mjs"));
     writeFileSync(join(root, "run.sh"), text);
     return spawnSync("bash", [join(root, "run.sh")], {
       encoding: "utf8",
       env: {
         PATH: `${join(root, "bin")}:${dirname(process.execPath)}:${COREUTILS}:/usr/bin:/bin`,
+        ...dispatch,
         GITHUB_REPOSITORY: "example-org/demo",
-        ACTION_COMMIT,
+        GITHUB_WORKFLOW_REF: "example-org/demo/.github/workflows/preview-provision.yml@refs/heads/main",
         GITHUB_OUTPUT: join(root, "output"),
         MODE: "prepare",
         TARGET: "standing-preview",
@@ -1323,6 +1342,31 @@ describe("action entry point", () => {
       const run = entry(null, { ACTION_COMMIT, OP_SERVICE_ACCOUNT_TOKEN: "fixture" });
       assert.equal(run.status, 2);
       assert.match(run.stderr, /full commit pin/);
+    }
+  });
+
+  it("checks each write before reading the 1Password Environment", () => {
+    const map = { environments: { "demo-ci-preview": "env-preview" } };
+    for (const [MODE, TARGET, GITHUB_ACTOR_ID, allowed] of [
+      ["prepare", "standing-preview", "13", false],
+      ["execute", "standing-preview", "13", false],
+      ["execute", "standing-preview", "12", true],
+      ["cleanup", "branch:topic", "12", false],
+      ["cleanup", "branch:topic", "13", true],
+      ["prepare", "branch:topic", "12", false],
+      ["cleanup", "standing-preview", "13", false],
+      ["Cleanup", "branch:topic", "12", false],
+      ["recover", "standing-preview", "12", false],
+    ]) {
+      const run = entry(map, { MODE, TARGET, GITHUB_ACTOR_ID, OP_SERVICE_ACCOUNT_TOKEN: "fixture" });
+      if (allowed) {
+        assert.equal(run.status, 0, run.stderr);
+        assert.match(run.stdout, /environment=env-preview/);
+      } else {
+        assert.notEqual(run.status, 0, MODE + " " + TARGET);
+        assert.equal(run.stdout, "");
+        assert.match(run.stderr, /Preview request refused|Invalid Preview mode/);
+      }
     }
   });
 
@@ -1434,7 +1478,7 @@ it("persists only bounded Preview evidence and refuses an existing artifact", ()
 describe("trusted dispatch", () => {
   const env = dispatch;
   it("binds the request to the selected commit and run attempt", () => {
-    assert.deepEqual(validateDispatch(twoVariables, env), {
+    assert.deepEqual(validateDispatch(twoVariables, env, "prepare", "standing-preview"), {
       product: "full-two",
       action_commit: ACTION_COMMIT,
       commit: SHA,
@@ -1444,7 +1488,7 @@ describe("trusted dispatch", () => {
     });
   });
   for (const [key, value] of [
-    ["PREVIEW_OPERATOR_ID", ""],
+    ["PREVIEW_REQUESTER_ID", ""],
     ["GITHUB_ACTOR_ID", "13"],
     ["GITHUB_TRIGGERING_ACTOR", "other"],
     ["GITHUB_EVENT_NAME", "pull_request_target"],
@@ -1462,7 +1506,51 @@ describe("trusted dispatch", () => {
     ["GITHUB_RUN_ATTEMPT", "0"],
   ])
     it(`rejects ${key}=${value}`, () =>
-      assert.throws(() => validateDispatch(twoVariables, { ...env, [key]: value })));
+      assert.throws(() => validateDispatch(twoVariables, { ...env, [key]: value }, "prepare", "standing-preview")));
+
+  const operator = { ...env, GITHUB_ACTOR: "operator", GITHUB_TRIGGERING_ACTOR: "operator", GITHUB_ACTOR_ID: "13" };
+  const standing = "standing-preview";
+  const branch = "branch:" + FEATURE;
+  const invalidIds = ["", "0", "012", "-1", "12.0", "1e2", " 12", "12\n", "abc"];
+  const authorize = (actor, mode, target) => validateDispatch(twoVariables, actor, mode, target);
+
+  it("allows only the requester to prepare and execute even when cleanup is disabled", () => {
+    for (const mode of ["prepare", "execute"]) {
+      for (const PREVIEW_OPERATOR_ID of [...invalidIds, env.PREVIEW_REQUESTER_ID, undefined]) {
+        authorize({ ...env, PREVIEW_OPERATOR_ID }, mode, standing);
+      }
+      assert.throws(() => authorize(operator, mode, standing));
+      for (const id of invalidIds) {
+        assert.throws(() => authorize({ ...env, PREVIEW_REQUESTER_ID: id, GITHUB_ACTOR_ID: id }, mode, standing));
+      }
+    }
+  });
+
+  it("allows only a distinct operator to clean up an eligible branch", () => {
+    authorize(operator, "cleanup", branch);
+    assert.throws(() => authorize(env, "cleanup", branch));
+    assert.throws(() => authorize({ ...env, PREVIEW_OPERATOR_ID: "12" }, "cleanup", branch));
+    assert.throws(() => authorize({ ...operator, GITHUB_TRIGGERING_ACTOR: "requester" }, "cleanup", branch));
+    for (const id of invalidIds) {
+      assert.throws(() => authorize({ ...operator, PREVIEW_OPERATOR_ID: id, GITHUB_ACTOR_ID: id }, "cleanup", branch));
+      assert.throws(() => authorize({ ...operator, PREVIEW_REQUESTER_ID: id }, "cleanup", branch));
+    }
+  });
+
+  it("rejects unrecognized and mismatched write modes and targets for either account", () => {
+    for (const [mode, target] of [
+      ["cleanup", standing], ["prepare", branch], ["execute", branch], ["cleanup", "Branch:topic"],
+      ["cleanup", "branch:"], ["cleanup", "branch:MaIn"], ["cleanup", "branch:STANDING-preview"],
+      ["cleanup", "branch:refs/heads/topic"], ["cleanup", "branch:bad..branch"], ["cleanup", "branch:one:two"],
+      ["prepare", "Standing-Preview"], ["prepare", "production"], ["prepare", "pr:42"],
+      ["recover", standing], ["apply", standing], ["Execute", standing], ["CLEANUP", branch],
+    ]) {
+      assert.throws(() => parseArgs([mode, target]), mode + " " + target);
+      for (const actor of [env, operator]) {
+        assert.throws(() => authorize(actor, mode, target), mode + " " + target);
+      }
+    }
+  });
 
   it("removes all direct builds and PR targets", () => {
     for (const mode of ["prepare", "execute", "check", "export", "cleanup", "apply"]) {
@@ -1473,6 +1561,88 @@ describe("trusted dispatch", () => {
     assert.throws(() => parseArgs(["cleanup", "standing-preview"]));
     assert.equal(parseArgs(["prepare", "standing-preview"]).selector, "standing-preview");
   });
+  it("requires authorization in the driver for this attempt before either provider job", (t) => {
+    const { driver, prepare, rehearse, execute } = readWorkflow().jobs;
+    const action = readWorkflow("driver/action.yml");
+    const step = action.runs.steps.find((s) => s.id === "authorize");
+    assert.equal(step.if, "steps.version.outputs.action_commit != ''");
+    assert.equal(step.env.ACTION_COMMIT, "${{ steps.version.outputs.action_commit }}");
+    for (const name of ["mode", "attempt"]) {
+      assert.equal(action.outputs[name].value, "${{ steps.authorize.outputs." + name + " }}");
+      assert.equal(driver.outputs[name], "${{ steps.driver.outputs." + name + " }}");
+    }
+    const shared = (job) => job.steps.find((s) => s.uses?.startsWith("digio-nz/.github/"));
+    for (const job of [driver, prepare, execute]) {
+      assert.equal(shared(job).env.PREVIEW_REQUESTER_ID, "${{ vars.PREVIEW_REQUESTER_ID }}");
+      assert.equal(shared(job).env.PREVIEW_OPERATOR_ID, job === execute ? undefined : "${{ vars.PREVIEW_OPERATOR_ID }}");
+    }
+    assert.equal(shared(driver).env.TARGET, "${{ inputs.target }}");
+    assert.equal(shared(driver).env.EXPECTED_COMMIT, "${{ inputs.expected_commit }}");
+    assert.equal(shared(driver).env.REQUEST_ID, "${{ inputs.request_id }}");
+    assert.equal(shared(prepare).with.mode, "${{ needs.driver.outputs.mode }}");
+    assert.equal(shared(execute).with.mode, "execute");
+    const dir = mkdtempSync(join(tmpdir(), "preview-authorization-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const output = join(dir, "output");
+    for (const [actor, target, allowed] of [
+      [env, standing, "prepare"], [{ ...env, PREVIEW_OPERATOR_ID: "" }, standing, "prepare"],
+      [{ ...env, PREVIEW_OPERATOR_ID: "bad" }, standing, "prepare"],
+      [{ ...env, PREVIEW_OPERATOR_ID: "12" }, standing, "prepare"],
+      [operator, branch, "cleanup"], [operator, standing], [env, branch],
+      [{ ...env, PREVIEW_OPERATOR_ID: "12" }, branch], [{ ...operator, PREVIEW_OPERATOR_ID: "" }, branch],
+      [{ ...env, PREVIEW_REQUESTER_ID: "" }, standing], [{ ...env, GITHUB_TRIGGERING_ACTOR: "other" }, standing],
+      [{ ...env, GITHUB_REF: "refs/heads/Main" }, standing], [{ ...env, GITHUB_EVENT_NAME: "push" }, standing],
+      [{ ...env, GITHUB_ACTOR_ID: "0", PREVIEW_REQUESTER_ID: "0" }, standing],
+      [{ ...operator, GITHUB_ACTOR_ID: "013", PREVIEW_OPERATOR_ID: "013" }, branch],
+      [env, "Standing-preview"], [operator, "BRANCH:topic"], [operator, "branch:main"],
+      [env, "pr:1"], [env, "recovery"], [env, "production"],
+    ]) {
+      const github = {
+        actor_id: actor.GITHUB_ACTOR_ID, actor: actor.GITHUB_ACTOR, triggering_actor: actor.GITHUB_TRIGGERING_ACTOR,
+        ref: actor.GITHUB_REF.toLowerCase(), event_name: actor.GITHUB_EVENT_NAME, run_attempt: actor.GITHUB_RUN_ATTEMPT,
+      };
+      const needs = {
+        driver: { result: "success", outputs: {} },
+        prepare: { result: "success", outputs: { rehearse: "true" } },
+        rehearse: { result: "success" },
+      };
+      // Actions compares strings without regard to case. The driver receives the original target.
+      const runs = (job) => runInNewContext(job.if, {
+        needs, github, vars: actor, inputs: { target: target.toLowerCase() },
+        startsWith: (value, prefix) => value.startsWith(prefix), cancelled: () => false,
+      });
+      if (runs(driver)) {
+        writeFileSync(output, "");
+        const run = spawnSync("bash", ["-ec", step.run], {
+          env: { ...actor, PATH: process.env.PATH, TARGET: target, GITHUB_OUTPUT: output,
+            GITHUB_ACTION_PATH: join(HERE, "driver") }, encoding: "utf8",
+        });
+        if (!allowed) {
+          assert.equal(run.status, 1, target);
+          assert.match(run.stderr, /Preview request refused/);
+          assert.equal(readFileSync(output, "utf8"), "");
+        } else {
+          assert.equal(run.status, 0, run.stderr);
+          const lines = readFileSync(output, "utf8").trim().split("\n");
+          needs.driver.outputs = Object.fromEntries(lines.map((line) => line.split("=")));
+          assert.deepEqual(needs.driver.outputs, { mode: allowed, attempt: github.run_attempt });
+        }
+      }
+      assert.equal(runs(prepare), Boolean(allowed), target);
+      assert.equal(runs(rehearse), allowed === "prepare", target);
+      assert.equal(runs(execute), allowed === "prepare", target);
+      if (allowed) {
+        needs.prepare.outputs.rehearse = "false";
+        needs.rehearse.result = "skipped";
+        assert.equal(runs(execute), allowed === "prepare", target);
+        needs.prepare.outputs.rehearse = "true";
+        needs.rehearse.result = "success";
+        github.run_attempt = "3";
+        for (const job of [prepare, rehearse, execute]) assert.equal(runs(job), false, target);
+      }
+    }
+  });
+
   it("refuses a skipped authorization without mistaking driver failure or cancellation for refusal", () => {
     const { reject } = readWorkflow().jobs;
     assert.deepEqual(reject.permissions, {});
@@ -1492,6 +1662,7 @@ describe("trusted dispatch", () => {
     assert.equal(refused("skipped", "skipped"), true);
     for (const result of ["failure", "cancelled"]) assert.equal(refused(result, "skipped"), false);
     assert.equal(refused("success", "success"), false);
+    assert.equal(refused("success", "skipped"), true);
     assert.ok(reject.steps.every((step) => !step.uses && step.run));
     const result = spawnSync("bash", ["-ec", reject.steps.map((step) => step.run).join("\n")], { env: {}, encoding: "utf8" });
     assert.equal(result.status, 1);
