@@ -1,6 +1,7 @@
 # Standing Preview provision
 
-The operator requests the checked commit on `main`. A change to the mirror, a pull request and a merge start no deployment.
+The requester can build the standing Preview of the checked commit on `main`.
+A change to the mirror, a pull request and a merge start no deployment.
 Each product adopts the workflow, driver and provisioner together at one reviewed commit.
 A product on an earlier commit keeps that version's triggers and result format until it adopts this contract.
 Direct products do not use this action.
@@ -11,9 +12,11 @@ Direct products do not use this action.
    Check an independent `preview` root and one existing `preview/standing-preview` child with a dedicated writable endpoint.
    Keep Production and Preview credentials separate. Remove any competing integration only with the project owner's approval.
 2. Set the `preview-provision` GitHub environment to admit only `main`.
-   Set the repository variable `PREVIEW_OPERATOR_ID` to the trusted operator's numeric GitHub account ID.
-   Only that account can dispatch or rerun a write, including cleanup.
-   If the workflow skips preparation, a job without credentials fails the request and reports the dispatch requirements.
+   Set the repository variable `PREVIEW_REQUESTER_ID` to the requester's positive decimal GitHub account ID.
+   For branch cleanup, set `PREVIEW_OPERATOR_ID` to a different GitHub account ID.
+   Cleanup requires two positive decimal IDs without leading zeros.
+   A missing, invalid or identical operator ID disables cleanup and leaves standing builds available.
+   Neither permission allows recovery or a Production release.
 
    The environment secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` reads only the product's `<repo>-ci-preview` Environment.
    That Environment holds the project-scoped `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`.
@@ -28,7 +31,7 @@ Direct products do not use this action.
 6. Copy `trusted-workflow.yml` to `.github/workflows/preview-provision.yml`.
    Replace exactly three placeholders with the same full commit of this repository.
    The driver and both provision steps must use that commit.
-   The operator compares the product workflow with that template before dispatch.
+   For a link or test, the operator compares the product workflow with that template before dispatch.
    The provisioner checks the workflow and guard against its own version before provider access.
 7. Set `deploymentPath` to `gated` in the product's `.digio.json`.
    Declare the job names in `requiredChecks` as a nonempty list of distinct strings.
@@ -72,6 +75,12 @@ Dispatch **Preview provision** on `main` with `target=standing-preview`, a uniqu
 The run name is `Preview <request_id>`. One workflow at a time owns the product.
 If GitHub replaces a pending run, select the commit again. A replacement has its own request and evidence.
 
+The driver checks the account, exact target and selected commit before any job can read provider credentials.
+The action repeats the check for its operation before it reads the Preview Environment.
+Only the original account can rerun the workflow.
+Rerun all jobs so that the driver checks the new `run_attempt`.
+If GitHub skips preparation after an authorization refusal, a job without credentials reports the failure.
+
 The action verifies the exact commit of `main`, its mirror and a successful run of `.github/workflows/ci.yml` on that revision.
 The run must come from the same repository's merge queue or a push or dispatch on `main`.
 The provisioner reads `.digio.json` at that exact revision during preparation and again before writes.
@@ -95,7 +104,13 @@ For example, `["Check"]` requires one job. With `["Check", "E2E"]`, both jobs mu
 5. The provisioner scopes sensitive connection URLs and the plain `PREVIEW_DATABASE_HOST`, `PREVIEW_MIGRATED_COMMIT` and `PREVIEW_OPERATION` values to the standing Preview.
    It checks the scopes and markers before sending a single deployment request.
    The operation identifier links the commit, `run_id`, `run_attempt` and request to the provider record.
-6. The action checks the deployment and address through the Vercel API. The operator checks the protected health endpoint and browser sign-in separately.
+6. The action checks the deployment and address through the Vercel API.
+
+A standalone request can start a billable build.
+The build result contains no evidence of browser access or sign-in.
+For a link or test, the operator checks the dependencies and browser availability before dispatch.
+The operator checks the protected health endpoint and the commit that it serves.
+The operator verifies browser sign-in before sharing a link or starting a test.
 
 The workflow names each artifact `<name>-<run_id>-<run_attempt>`.
 Read `preview-result.json` only from the matching `preview-result` artifact.
@@ -126,9 +141,11 @@ Use `list` to read the independent Neon, Vercel environment and Vercel deploymen
 Check every page, including resources without a counterpart on another provider.
 A partial inventory stops cleanup. Preserve unidentified resources.
 
-For one retired branch, dispatch the same workflow with `target=branch:<name>`, a fresh request ID and the current main commit.
+Only the cleanup operator can dispatch the workflow with `target=branch:<name>` for one retired branch.
+Use a fresh request ID and the current commit on `main`.
+
 The action verifies a closed pull request from this repository.
-Before each deletion it checks again for an open pull request against any base and confirms resource ownership.
+Before each deletion it checks for an open pull request against any base, confirms resource ownership and verifies that `main` still matches the request.
 It protects the standing branch, Production, the root and unrelated entries.
 It reads back each inventory after cleanup. Repeating a completed cleanup has no effect.
 

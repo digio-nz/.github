@@ -4,6 +4,12 @@ outputs:
   action_commit:
     description: Commit of the shared driver action
     value: ${{ steps.version.outputs.action_commit }}
+  mode:
+    description: Authorized first operation for the current dispatch
+    value: ${{ steps.authorize.outputs.mode }}
+  attempt:
+    description: Run attempt that passed authorization
+    value: ${{ steps.authorize.outputs.attempt }}
 runs:
   using: composite
   steps:
@@ -19,6 +25,12 @@ runs:
       with:
         node-version: "26"
         package-manager-cache: false
+    - id: authorize
+      if: steps.version.outputs.action_commit != ''
+      shell: bash
+      env:
+        ACTION_COMMIT: ${{ steps.version.outputs.action_commit }}
+      run: node "$GITHUB_ACTION_PATH/../authorize.mjs"
     - shell: bash
       run: |
         cd "$GITHUB_ACTION_PATH"
