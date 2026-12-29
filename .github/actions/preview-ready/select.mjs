@@ -120,10 +120,11 @@ export async function readRequest(env, event, gh) {
 /** Tells whether the pull request returned to draft or closed after a time, also if it is open and ready again. */
 export async function leftReady(gh, repo, pr, since) {
   const timeline = await gh.list(`/repos/${repo}/issues/${pr}/timeline`);
-  return timeline.some(
-    ({ event, created_at }) =>
-      ["convert_to_draft", "converted_to_draft", "closed"].includes(event) && Date.parse(created_at) >= Date.parse(since),
-  );
+  return timeline.some(({ event, created_at }) => {
+    if (!["convert_to_draft", "converted_to_draft", "closed"].includes(event)) return false;
+    requireThat(Number.isFinite(Date.parse(created_at)), `Invalid withdrawal history for #${pr}`);
+    return Date.parse(created_at) >= Date.parse(since);
+  });
 }
 
 /** Reads the live pull request, and stops unless it may hold the address. */
@@ -248,19 +249,21 @@ async function awaitChecks(gh, repo, { pr, head, branch, mergeBase, base, checks
       const recordedBase = run.pull_requests.find(link => link.number === pr).base.sha;
       if (recordedBase !== base) {
         const comparison = await gh.get(`/repos/${repo}/compare/${recordedBase}...${base}`);
-        requireThat(comparison.merge_base_commit?.sha === recordedBase, "CI base is outside main");
+        if (comparison.merge_base_commit?.sha !== recordedBase) {
+          if ((await branchTip(gh, repo, "main")) !== base) return false;
+          throw new ReleaseError("CI base is outside main");
+        }
       }
       const jobs = await gh.list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs");
-      const verified = jobs.some(job => checks.includes(job.name) && job.head_sha === head &&
-        job.steps?.some(step => step.name === `Verify source ${head}` && step.conclusion === "success"));
-      if (!verified && run.status === "completed") failed.push("CI did not verify the selected source commit");
-      if (!verified && run.status !== "completed") waiting.push("waiting for source verification");
       for (const name of checks) {
         const matches = jobs.filter((job) => job.name === name && job.head_sha === head);
         if (matches.length === 0) (run.status === "completed" ? failed : waiting).push(`${name} is missing`);
         for (const job of matches) {
           if (job.status !== "completed") waiting.push(`${name} is ${job.status}`);
           else if (job.conclusion !== "success") failed.push(`${name} ended with ${job.conclusion}`);
+          else if (!job.steps?.some(step => step.name === `Verify source ${head}` && step.conclusion === "success")) {
+            failed.push(`${name} did not verify the selected source commit`);
+          }
         }
       }
     }
@@ -270,7 +273,7 @@ async function awaitChecks(gh, repo, { pr, head, branch, mergeBase, base, checks
     if (failed.length > 0 && !newerRunMayAppear) {
       throw new ReleaseError(`Required checks failed for ${head} in run ${run.id}: ${failed.join(", ")}`);
     }
-    if (failed.length === 0 && waiting.length === 0) return;
+    if (failed.length === 0 && waiting.length === 0) return true;
     requireThat(clock.now() < deadline, `Timed out for ${head}: ${[...failed, ...waiting].join(", ")}`);
     await clock.sleep(10_000);
   }
@@ -311,7 +314,7 @@ export async function select(gh, repo, { pr, head: expected, since }, clock = re
     const policy = await readPolicy(gh, repo, base);
     const { mergeBase, reason } = await exclusion(gh, repo, { base, ...pull });
     if (!reason) {
-      await awaitChecks(gh, repo, { pr, ...pull, mergeBase, base, checks: policy.checks, since }, clock);
+      if (!await awaitChecks(gh, repo, { pr, ...pull, mergeBase, base, checks: policy.checks, since }, clock)) continue;
       if (policy.reviewRequired) await requireReview(gh, repo, pr, head);
     }
     await readyPull(gh, repo, { pr, head, since });

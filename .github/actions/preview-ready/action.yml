@@ -22,7 +22,7 @@ outputs:
     value: ${{ steps.commit.outputs.reason || steps.plan.outputs.reason }}
   outcome:
     description: written or not-written. Empty if no write was in question or the outcome is unknown
-    value: ${{ steps.commit.outputs.outcome }}
+    value: ${{ steps.commit.outputs.outcome || steps.skipped.outputs.outcome }}
   pr:
     description: The pull request that the action selected. It can differ from pr-number
     value: ${{ steps.plan.outputs.pr }}
@@ -67,7 +67,7 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         PR_NUMBER: ${{ inputs.pr-number }}
         FAILED_RUN_ID: ${{ inputs.failed-run-id }}
-      run: node "$GITHUB_ACTION_PATH/standing.mjs" commit
+      run: exec node "$GITHUB_ACTION_PATH/standing.mjs" commit
     - name: Record a Skipped Write
       id: skipped
       if: always() && steps.plan.outputs.tip != '' && steps.commit.outputs.outcome == ''

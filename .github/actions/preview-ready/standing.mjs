@@ -294,12 +294,11 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     throw new ReleaseError("The selection kept changing");
   }
 
-  async function moveBranch({ priorTip, tip }) {
+  async function moveBranch({ priorTip, tip }, repositoryId) {
     if (priorTip === null) {
       await gh.post(`/repos/${repo}/git/refs`, { ref: `refs/heads/${STANDING}`, sha: tip });
       return;
     }
-    const { node_id: repositoryId } = await gh.get(`/repos/${repo}`);
     // updateRefs compares the tip before the write. The REST endpoint checks only for a fast-forward.
     await gh.graphql(
       `mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }`,
@@ -321,7 +320,12 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
 
   /** Checks each input again, then writes once. `record` receives the outcome when it is known. */
   async function commit({ decision, intent, currentTip, since, displaced }, record, markAttempt) {
+    let repositoryId;
     try {
+      if (decision === "write" && currentTip !== null) {
+        repositoryId = (await gh.get(`/repos/${repo}`)).node_id;
+        requireThat(repositoryId, "Missing repository identity");
+      }
       const { pr, head } = intent;
       const again = await select(gh, repo, { pr, head, since }, clock);
       requireThat(!again.excluded, `#${pr} became excluded`);
@@ -342,7 +346,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     markAttempt();
     let failure = null;
     try {
-      await moveBranch(intent);
+      await moveBranch(intent, repositoryId);
     } catch (error) {
       failure = error;
     }

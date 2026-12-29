@@ -573,6 +573,38 @@ describe("required checks", () => {
     stopped(await world.request(7), /its own checks cannot prove/);
   });
 
+  it("rejects a CI base outside main", async () => {
+    const world = new World();
+    world.pull(7);
+    world.runs[0].pull_requests[0].base.sha = world.tip("task-7");
+    stopped(await world.request(7), /CI base is outside main/);
+  });
+
+  it("resolves a newer main when CI starts after the selection", async () => {
+    const world = new World();
+    world.pull(7, undefined, {ci:false});
+    world.onSleep = () => {
+      world.onSleep = null;
+      world.commit("main", {"other.js":"new"});
+      world.ci(7);
+    };
+    assert.equal(ok(await world.request(7)).intent.base, world.tip("main"));
+  });
+
+  it("checks the tested source in every required job", async () => {
+    const world = new World({policy:{requiredChecks:["check","e2e"]}});
+    world.pull(7);
+    world.runs[0].jobs.push({name:"e2e", status:"completed", conclusion:"success"});
+    stopped(await world.request(7), /e2e did not verify/);
+  });
+
+  it("refuses incomplete withdrawal history", async () => {
+    const world = new World();
+    world.pull(7);
+    world.pulls.get(7).timeline.push({event:"convert_to_draft"});
+    stopped(await world.request(7), /Invalid withdrawal history/);
+  });
+
   it("accepts a PR opened after main advanced beyond the fork", async () => {
     const world = new World();
     world.pull(7,undefined,{ci:false});
@@ -721,6 +753,22 @@ describe("inputs that change between the intent and the write", () => {
     const world = new World();
     world.pull(7);
     stopped(await world.request(7, { between: () => world.commit("main", { "src/other.js": "x" }) }), /base changed/);
+  });
+
+  it("retries a failed metadata lookup without marking a write", async () => {
+    const world = new World();
+    world.pull(7);
+    ok(await world.request(7));
+    world.push(7);
+    const fetch = world.fetch;
+    const between = () => {
+      world.fetch = (url, options) => String(url) === API ? new Response("", {status:503}) : fetch(url, options);
+    };
+    const result = await world.request(7, {between});
+    assert.equal(result.writes.length, 0);
+    assert.equal(result.outcome.outcome,"not-written");
+    world.fetch = fetch;
+    assert.equal(ok(await world.request(7)).writes.length,1);
   });
 
   it("records no write even if the GitHub recheck fails", async () => {
@@ -1020,6 +1068,7 @@ describe("action.yml", () => {
 
   it("publishes the intent before the write and the outcome before the wait", () => {
     const order = action.runs.steps.map((step) => step.with?.name?.match(/^preview-(\w+)-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}$/)?.[1] ?? step.run?.split(" ").at(-1)).filter(Boolean);
+    assert.match(action.runs.steps.find(step=>step.id==="commit").run, /^exec node /);
     assert.deepEqual(order, ["plan", "intent", "commit", "skipped", "outcome", "settle"]);
   });
 

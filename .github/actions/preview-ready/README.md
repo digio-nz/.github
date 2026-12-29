@@ -83,7 +83,7 @@ The action reads the rules from the current commit of `main`, and not from the p
 - The pull request is open, ready, from the same repository and into `main`. Its source is not `main`, `standing-preview` or a merge queue branch.
 - `.digio.json` declares the Direct path and at least one required check.
 - Each required check is a job of that name in `.github/workflows/ci.yml`. The newest `pull_request` run of the head commit must pass it.
-  One required job must check its checkout against the PR head before testing. Name that step `Verify source <full head SHA>`.
+  Each required job must check its checkout against the PR head before testing. Name that step `Verify source <full head SHA>`.
   The action waits 30 minutes for the checks. A pull request that changes `ci.yml` cannot prove itself, so the action refuses it.
 - If `agentReview` is `required`, a repository writer has a comment with the two lines `Reviewed-commit: <full head SHA>` and `Verdict: pass`.
   A writer's comment with another verdict, or with more than one value, stops the request.
