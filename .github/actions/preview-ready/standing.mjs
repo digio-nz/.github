@@ -1,0 +1,449 @@
+// Moves the standing branch to an eligible selection, and records each write. README.md owns the contract.
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { inflateRawSync } from "node:zlib";
+import { ReleaseError, requireThat, runMain, SHA } from "../release-lib/common.mjs";
+import {
+  branchTip,
+  Discarded,
+  github,
+  leftReady,
+  positiveInteger,
+  readRequest,
+  readyPull,
+  realClock,
+  Refused,
+  select,
+  STANDING,
+  WORKFLOW,
+} from "./select.mjs";
+
+const RESERVATION = 2 * 60 * 60_000;
+const BUILD_TIMEOUT = 20 * 60_000;
+const BUILD_START_TIMEOUT = 5 * 60_000;
+const RECORD_LIMIT = 65_536;
+const RECORD_KEYS = ["repository", "runId", "attempt", "pr", "base", "head", "tree", "priorTip", "tip", "expiresAt"];
+const ENDED_WITHOUT_DEPLOYMENT = ["failed", "skipped"];
+
+/** Reads one small file of a ZIP archive through its central directory. */
+export function unzipFile(archive, name) {
+  const end = archive.lastIndexOf(Buffer.from("PK\x05\x06"));
+  requireThat(end >= 0, "The artifact is not a ZIP archive", 3);
+  let offset = archive.readUInt32LE(end + 16);
+  for (let entry = 0; entry < archive.readUInt16LE(end + 10); entry++) {
+    const nameLength = archive.readUInt16LE(offset + 28);
+    if (archive.toString("utf8", offset + 46, offset + 46 + nameLength) === name) {
+      const method = archive.readUInt16LE(offset + 10);
+      const local = archive.readUInt32LE(offset + 42);
+      const start = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
+      const data = archive.subarray(start, start + archive.readUInt32LE(offset + 20));
+      requireThat(method === 0 || method === 8, `${name} uses an unknown compression`, 3);
+      return (method === 0 ? data : inflateRawSync(data, { maxOutputLength: RECORD_LIMIT })).toString("utf8");
+    }
+    offset += 46 + nameLength + archive.readUInt16LE(offset + 30) + archive.readUInt16LE(offset + 32);
+  }
+  throw new ReleaseError(`The artifact holds no ${name}`, 3);
+}
+
+function validRecord(record, { repo, runId, attempt }, keys) {
+  const sha = (value) => typeof value === "string" && SHA.test(value);
+  return (
+    record !== null &&
+    typeof record === "object" &&
+    Object.keys(record).sort().join() === [...keys].sort().join() &&
+    record.repository === repo &&
+    record.runId === runId &&
+    record.attempt === attempt &&
+    Number.isSafeInteger(record.pr) &&
+    [record.base, record.head, record.tree].every(sha) &&
+    (record.priorTip === null || sha(record.priorTip)) &&
+    Number.isFinite(Date.parse(record.expiresAt))
+  );
+}
+
+const reservationStart = (record) => new Date(Date.parse(record.expiresAt) - RESERVATION).toISOString();
+const operation = ({ runId, attempt }) => `run ${runId} attempt ${attempt}`;
+
+export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = realClock }) {
+  async function download(artifact, file) {
+    const url = `https://api.github.com/repos/${repo}/actions/artifacts/${artifact.id}/zip`;
+    let archive;
+    try {
+      const signal = AbortSignal.timeout(60_000);
+      const redirect = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual", signal });
+      // The storage host gets no token.
+      const response = redirect.status === 302 ? await fetchImpl(redirect.headers.get("location"), { signal }) : redirect;
+      requireThat(response.ok, `HTTP ${response.status}`, 3);
+      archive = Buffer.from(await response.arrayBuffer());
+    } catch {
+      throw new ReleaseError(`Cannot download the record ${artifact.name}`, 3);
+    }
+    try {
+      return JSON.parse(unzipFile(archive, file));
+    } catch {
+      throw new ReleaseError(`The record ${artifact.name} is not valid`);
+    }
+  }
+
+  async function commitObject(sha) {
+    const commit = await gh.get(`/repos/${repo}/git/commits/${sha}`);
+    return { tree: commit.tree.sha, parents: commit.parents.map((parent) => parent.sha) };
+  }
+
+  /** The runs that hold an intent, the newest first. GitHub documents no order for the list. */
+  async function recordedRuns() {
+    const runs = new Map();
+    for (const artifact of await gh.list(`/repos/${repo}/actions/artifacts`, "artifacts")) {
+      const [, kind, id, number] = artifact.name.match(/^preview-(intent|outcome)-(\d+)-(\d+)$/) ?? [];
+      if (!kind || artifact.expired || artifact.workflow_run?.id !== Number(id)) continue;
+      const key = `${id}-${number}`;
+      if (!runs.has(key)) runs.set(key, { repo, runId: Number(id), attempt: Number(number) });
+      runs.get(key)[kind] = artifact;
+    }
+    return [...runs.values()]
+      .filter((run) => run.intent)
+      .sort((a, b) => Date.parse(b.intent.created_at) - Date.parse(a.intent.created_at) || b.intent.id - a.intent.id);
+  }
+
+  /** Reads the record of a run, or null if another workflow or branch made the artifact. */
+  async function readRecord(recorded) {
+    const run = await gh.get(`/repos/${repo}/actions/runs/${recorded.runId}`);
+    const trusted =
+      run.path === WORKFLOW &&
+      (run.event === "pull_request_target" || (run.event === "workflow_dispatch" && run.head_branch === "main"));
+    if (!trusted) return null;
+    const name = operation(recorded);
+    requireThat(
+      run.run_attempt > recorded.attempt || run.status === "completed",
+      `Unresolved operation: ${name} is still active`,
+    );
+    const intent = await download(recorded.intent, "intent.json");
+    requireThat(validRecord(intent, recorded, RECORD_KEYS) && SHA.test(intent.tip), `The intent of ${name} is not valid`);
+    let outcome = null;
+    if (recorded.outcome) {
+      const result = await download(recorded.outcome, "outcome.json");
+      outcome = result?.outcome;
+      const same = RECORD_KEYS.every((key) => key === "tip" || result?.[key] === intent[key]);
+      requireThat(
+        validRecord(result, recorded, [...RECORD_KEYS, "outcome"]) &&
+          same &&
+          (outcome === "not-written" || (outcome === "written" && result.tip === intent.tip)),
+        `The outcome of ${name} conflicts with its intent`,
+      );
+    }
+    return { ...intent, outcome, createdAt: recorded.intent.created_at };
+  }
+
+  /** The newest record that explains the current tip. A tip without one stops the request. */
+  async function currentRecord(tip) {
+    const runs = await recordedRuns();
+    for (const [index, recorded] of runs.entries()) {
+      const record = await readRecord(recorded);
+      if (!record) continue;
+      if (record.outcome === "not-written") continue;
+      requireThat(tip !== null, `Unresolved operation: ${STANDING} is missing after ${operation(record)}`);
+      if (record.tip === tip) {
+        const commit = await commitObject(tip);
+        requireThat(
+          commit.tree === record.tree && (record.priorTip === null || commit.parents.join() === record.priorTip),
+          `Unresolved operation: ${tip} differs from the record of ${operation(record)}`,
+        );
+        return { ...record, buildSince: record.priorTip === null ? await firstSelection(record, runs.slice(index + 1)) : null };
+      }
+      requireThat(
+        record.outcome === null && record.priorTip === tip,
+        `Unresolved operation: ${STANDING} is at ${tip}, but ${operation(record)} recorded ${record.tip}. Read Recovery in the README`,
+      );
+    }
+    requireThat(tip === null, `Unresolved operation: no record explains ${STANDING} at ${tip}. Read Recovery in the README`);
+    return null;
+  }
+
+  // A tip that is itself a source commit can hold build statuses from before its selection.
+  async function firstSelection(record, older) {
+    let since = record.createdAt;
+    for (const recorded of older) {
+      const earlier = await readRecord(recorded);
+      if (earlier?.tip === record.tip && earlier.outcome !== "not-written") since = earlier.createdAt;
+    }
+    return since;
+  }
+
+  async function buildState(tip, since) {
+    const statuses = await gh.list(`/repos/${repo}/commits/${tip}/statuses`);
+    const latest = new Map(
+      statuses
+        .filter(({ creator, context }) => creator?.login === "vercel[bot]" && /^Vercel( – .+)?$/.test(context))
+        .filter(({ created_at }) => !since || Date.parse(created_at) >= Date.parse(since))
+        .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id)
+        .map((status) => [status.context, status]),
+    );
+    const states = [...latest.values()].map(({ state, description }) => {
+      if (state === "pending") return "pending";
+      if (state === "failure" || state === "error") return "failed";
+      // Vercel reports a skipped build as a success.
+      if (description === "Canceled by Ignored Build Step") return "skipped";
+      return description === "Deployment has completed" ? "deployed" : "unknown";
+    });
+    return ["unknown", "pending", "failed", "skipped", "deployed"].find((state) => states.includes(state)) ?? "unknown";
+  }
+
+  /** Waits for the build of a tip to end. Only a definite end returns. */
+  async function awaitBuild(tip, since) {
+    const start = clock.now();
+    for (;;) {
+      const state = await buildState(tip, since);
+      if (state !== "pending" && state !== "unknown") return state;
+      const limit = state === "pending" ? BUILD_TIMEOUT : BUILD_START_TIMEOUT;
+      requireThat(clock.now() - start < limit, `The build of ${tip} has no known outcome (${state})`);
+      await clock.sleep(10_000);
+    }
+  }
+
+  async function activeHolder(record) {
+    if (!record || clock.now() >= Date.parse(record.expiresAt)) return null;
+    const pull = await gh.get(`/repos/${repo}/pulls/${record.pr}`);
+    if (pull.state !== "open" || pull.draft || (await leftReady(gh, repo, record.pr, reservationStart(record)))) return null;
+    return { pr: record.pr, head: pull.head.sha, expiresAt: record.expiresAt };
+  }
+
+  /** The tip that a failed run left, for a retry. */
+  async function failedTip(runId) {
+    const recorded = (await recordedRuns()).filter((run) => run.runId === runId);
+    for (const run of recorded) {
+      const record = await readRecord(run);
+      if (record && record.outcome !== "not-written") return record.tip;
+    }
+    throw new ReleaseError(`Run ${runId} has no selection record to retry`);
+  }
+
+  /** Reuses the current tip or prepares its successor. The new commit stays unreachable until the write. */
+  async function chooseTip(selection, record, build, request) {
+    const { runId, attempt, failedRunId } = request;
+    const failed = failedRunId === null ? null : await failedTip(failedRunId);
+    if (failed) {
+      requireThat(
+        record?.pr === selection.pr && record.head === selection.head && [record.tip, record.priorTip].includes(failed),
+        `Run ${failedRunId} does not own the current selection of ${selection.head}`,
+      );
+    }
+    if (record && record.tree === selection.tree) {
+      if (build === "deployed") return { tip: record.tip, priorTip: record.priorTip };
+      requireThat(
+        failed === record.tip,
+        `The build of ${record.tip} ended as ${build}. Dispatch a retry with failed-run-id ${record.runId}`,
+      );
+    }
+    if (!record) return { tip: selection.head, priorTip: null };
+    const { name, email, date } = selection.author;
+    const commit = await gh.post(`/repos/${repo}/git/commits`, {
+      message: `Preview #${selection.pr} at ${selection.head}\n\nPreview-run: ${runId}-${attempt}`,
+      tree: selection.tree,
+      parents: [record.tip],
+      author: { name, email, date },
+    });
+    return { tip: commit.sha, priorTip: record.tip };
+  }
+
+  async function plan(request) {
+    const { pr, head, since } = request;
+    for (let round = 0; round < 5; round++) {
+      const tip = await branchTip(gh, repo, STANDING);
+      const record = await currentRecord(tip);
+      const holder = await activeHolder(record);
+      const competing = holder && holder.pr !== pr;
+      const contention = competing
+        ? `#${holder.pr} holds the address until ${holder.expiresAt}. Retry #${pr} after that time, or after #${holder.pr} returns to draft`
+        : null;
+      if (competing && holder.head === record.head) {
+        await readyPull(gh, repo, request);
+        throw new ReleaseError(contention);
+      }
+      const target = competing
+        ? { pr: holder.pr, head: holder.head, since: reservationStart(record) }
+        : { pr, head, since };
+      let selection;
+      try {
+        selection = await select(gh, repo, target, clock);
+      } catch (error) {
+        if (!competing) throw error;
+        if (error instanceof Discarded) continue;
+        throw new ReleaseError(`${contention}. The newer commit of #${holder.pr} is not eligible: ${error.message}`);
+      }
+      if (selection.excluded) {
+        if (competing) throw new ReleaseError(`${contention}. ${selection.excluded}`);
+        return { decision: "excluded", reason: selection.excluded, selection };
+      }
+      const build = tip === null ? null : await awaitBuild(tip, record.buildSince);
+      const stillHeld = await activeHolder(record);
+      if (competing && !stillHeld) continue;
+      if ((await branchTip(gh, repo, STANDING)) !== tip) continue;
+      const chosen = await chooseTip(selection, record, build, competing ? { ...request, failedRunId: null } : request);
+      const { author: _, excluded: __, ...inputs } = selection;
+      const intent = {
+        repository: repo,
+        runId: request.runId,
+        attempt: request.attempt,
+        ...inputs,
+        ...chosen,
+        expiresAt: stillHeld?.expiresAt ?? new Date(clock.now() + RESERVATION).toISOString(),
+      };
+      return {
+        decision: chosen.tip === tip ? "reuse" : "write",
+        intent,
+        currentTip: tip,
+        since: target.since,
+        displaced: contention && { contention, request: { pr, head, since } },
+      };
+    }
+    throw new ReleaseError("The selection kept changing");
+  }
+
+  async function moveBranch({ priorTip, tip }) {
+    if (priorTip === null) {
+      await gh.post(`/repos/${repo}/git/refs`, { ref: `refs/heads/${STANDING}`, sha: tip });
+      return;
+    }
+    const { node_id: repositoryId } = await gh.get(`/repos/${repo}`);
+    // updateRefs compares the tip before the write. The REST endpoint checks only for a fast-forward.
+    await gh.graphql(
+      `mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }`,
+      {
+        input: {
+          repositoryId,
+          refUpdates: [{ name: `refs/heads/${STANDING}`, beforeOid: priorTip, afterOid: tip, force: false }],
+        },
+      },
+    );
+  }
+
+  /** Reports a request that waited for the correction of another review. */
+  async function reportDisplaced(displaced) {
+    if (!displaced) return;
+    await readyPull(gh, repo, displaced.request);
+    throw new ReleaseError(displaced.contention);
+  }
+
+  /** Checks each input again, then writes once. `record` receives the outcome when it is known. Returns the write time. */
+  async function commit({ decision, intent, currentTip, since, displaced }, record) {
+    try {
+      const { pr, head } = intent;
+      const again = await select(gh, repo, { pr, head, since }, clock);
+      requireThat(!again.excluded, `#${pr} became excluded`);
+      for (const key of ["base", "head", "tree"]) {
+        requireThat(again[key] === intent[key], `The ${key} changed from ${intent[key]} to ${again[key]}. Dispatch the request again`);
+      }
+      const tip = await branchTip(gh, repo, STANDING);
+      requireThat(tip === currentTip, `${STANDING} changed from ${currentTip} to ${tip}`);
+    } catch (error) {
+      record({ ...intent, tip: await branchTip(gh, repo, STANDING), outcome: "not-written" });
+      if (error instanceof Discarded) await reportDisplaced(displaced);
+      throw error;
+    }
+    const writtenAt = new Date(clock.now()).toISOString();
+    if (decision === "reuse") {
+      record({ ...intent, outcome: "written" });
+      return writtenAt;
+    }
+    let failure = null;
+    try {
+      await moveBranch(intent);
+    } catch (error) {
+      failure = error;
+    }
+    let observed = await branchTip(gh, repo, STANDING);
+    for (let read = 1; observed === currentTip && !(failure instanceof Refused) && read < 6; read++) {
+      await clock.sleep(3000);
+      observed = await branchTip(gh, repo, STANDING);
+    }
+    if (observed === intent.tip && (await commitObject(observed)).tree === intent.tree) {
+      record({ ...intent, outcome: "written" });
+      return writtenAt;
+    }
+    if (failure instanceof Refused) {
+      record({ ...intent, tip: observed, outcome: "not-written" });
+      throw new ReleaseError(`${failure.message}. Do not add permissions. ${STANDING} is at ${observed}`, 3);
+    }
+    throw new ReleaseError(
+      `Unresolved operation: ${operation(intent)} asked for ${intent.tip}, and ${STANDING} is at ${observed}. ${failure?.message ?? ""}`.trim(),
+      3,
+    );
+  }
+
+  /** Holds the write slot until the build ends. */
+  async function settle({ decision, intent, displaced, writtenAt }) {
+    if (decision === "write") {
+      const build = await awaitBuild(intent.tip, intent.priorTip === null ? writtenAt : null);
+      requireThat(
+        !ENDED_WITHOUT_DEPLOYMENT.includes(build),
+        `The build of ${intent.tip} ended as ${build}. Dispatch a retry with pr-number ${intent.pr} and failed-run-id ${intent.runId}`,
+      );
+    }
+    requireThat((await branchTip(gh, repo, STANDING)) === intent.tip, `${STANDING} moved away from ${intent.tip}`);
+    await reportDisplaced(displaced);
+  }
+
+  return { plan, commit, settle };
+}
+
+const annotate = (level, message) =>
+  console.log(
+    `::${level} title=Preview Ready::${message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`,
+  );
+
+export async function run(phase, { env = process.env, fetchImpl, clock = realClock } = {}) {
+  requireThat(["plan", "commit", "settle"].includes(phase), "Use plan, commit or settle", 2);
+  const directory = join(env.RUNNER_TEMP, "preview-ready");
+  const file = (name) => join(directory, name);
+  const write = (name, value) => writeFileSync(file(name), `${JSON.stringify(value, null, 2)}\n`);
+  const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
+  const output = (values) =>
+    appendFileSync(
+      env.GITHUB_OUTPUT,
+      Object.entries(values)
+        .map(([key, value]) => `${key}=${String(value ?? "").replaceAll(/[\r\n]+/g, " ")}\n`)
+        .join(""),
+    );
+  const repo = env.GITHUB_REPOSITORY;
+  const gh = github(env, { fetchImpl, clock });
+  const standing = createStanding({ gh, repo, token: env.GITHUB_TOKEN, fetchImpl, clock });
+  const isEvent = env.GITHUB_EVENT_NAME === "pull_request_target";
+  try {
+    if (phase === "plan") {
+      rmSync(directory, { recursive: true, force: true });
+      mkdirSync(directory, { recursive: true });
+      positiveInteger(env.PR_NUMBER, "pr-number");
+      const request = await readRequest(env, JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")), gh);
+      const result = await standing.plan(request);
+      if (result.decision === "excluded") {
+        const { pr, head } = result.selection;
+        output({ decision: "excluded", reason: result.reason, pr, head });
+        annotate("notice", result.reason);
+        return;
+      }
+      write("intent.json", result.intent);
+      write("state.json", result);
+      const { pr, head, tip, expiresAt } = result.intent;
+      output({ decision: result.decision, pr, head, tip, "expires-at": expiresAt });
+    } else if (phase === "commit") {
+      const state = read("state.json");
+      const writtenAt = await standing.commit(state, (outcome) => {
+        write("outcome.json", outcome);
+        output({ outcome: outcome.outcome });
+      });
+      write("state.json", { ...state, writtenAt });
+    } else {
+      await standing.settle(read("state.json"));
+    }
+  } catch (error) {
+    if (error instanceof Discarded && isEvent) {
+      output({ decision: "discarded", reason: error.message });
+      annotate("notice", error.message);
+      return;
+    }
+    annotate("error", `${repo} #${env.PR_NUMBER}, ${phase}: ${error.message}`);
+    throw error instanceof Discarded ? new ReleaseError(error.message) : error;
+  }
+}
+
+runMain(import.meta.url, "preview-ready", ([phase]) => run(phase));

@@ -1,0 +1,166 @@
+# Preview ready
+
+This action selects a ready pull request of a Direct product for the standing Preview.
+It moves the branch `standing-preview` to the files of the pull request, one time for each selection, and waits for the Vercel build.
+It does not check the deployed page. A successful run proves a Git write and a completed build status, and no more.
+Before you share a link, check the address, the served commit, the page and the sign-in.
+
+## Caller
+
+The product adds `.github/workflows/preview-ready.yml`. The action refuses each other path and each branch other than `main`.
+
+```yaml
+name: Preview ready
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, ready_for_review, synchronize]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: The pull request to select
+        required: true
+        type: string
+      failed-run-id:
+        description: The run whose build failed, for a retry
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  request:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:
+      group: preview-ready-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: digio-nz/.github/.github/actions/preview-ready@<full commit>
+        with:
+          github-token: ${{ github.token }}
+          pr-number: ${{ github.event.pull_request.number || inputs.pr-number }}
+          failed-run-id: ${{ inputs.failed-run-id }}
+```
+
+- Put `concurrency` on the job. On the workflow, a draft event would displace a pending request.
+- Do not check out the pull request in this job. The action reads it through the GitHub API and runs none of its code.
+- Give the job no secret. The action refuses a token other than the built-in token.
+
+## Inputs
+
+| Input | Required | What it is |
+| --- | --- | --- |
+| `github-token` | yes | The built-in token of the job. |
+| `pr-number` | yes | The pull request to select. For an event, it must be the pull request of the event. |
+| `failed-run-id` | no | For a dispatch only, the run whose build failed. |
+
+## Outputs
+
+| Output | What it is |
+| --- | --- |
+| `decision` | `write`, `reuse`, `excluded` or `discarded`. |
+| `reason` | Why the action selected nothing. |
+| `outcome` | `written` or `not-written`. Empty if the run wrote no outcome. |
+| `pr`, `head` | The selected pull request and its source commit. The pull request can differ from `pr-number`. |
+| `tip` | The intended standing commit. |
+| `expires-at` | The end of the reservation, in UTC. |
+
+## What a selection needs
+
+The action reads the rules from the current commit of `main`, and not from the pull request.
+
+- The pull request is open, ready, from the same repository and into `main`. Its source is not `main`, `standing-preview` or a merge queue branch.
+- `.digio.json` declares the Direct path and at least one required check.
+- Each required check is a job of that name in `.github/workflows/ci.yml`. The newest `pull_request` run of the head commit must pass it.
+  The action waits 30 minutes for the checks. A pull request that changes `ci.yml` cannot prove itself, so the action refuses it.
+- If `agentReview` is `required`, a repository writer has a comment with the two lines `Reviewed-commit: <full head SHA>` and `Verdict: pass`.
+  A writer's comment with another verdict, or with more than one value, stops the request.
+- `scripts/vercel-ignore.sh` of `main` does not exclude the change.
+
+For the exclusion, the action runs `bash vercel-ignore.sh --classify <source branch>`, with each changed path on standard input and a NUL after each path. A rename gives both paths.
+Exit 0 with the output `skip` excludes the change. Exit 1 with the output `build` continues. Each other result stops the request.
+
+GitHub lists a maximum of 300 files in a comparison. At that limit, the action does not exclude the change.
+
+Immediately before the write, the action reads all of these again. If an input changed, it writes nothing.
+
+## The write
+
+- If `standing-preview` is absent, the action creates it at the source commit.
+- If it exists, the action makes one commit with the source tree, the source author and the current tip as its only parent.
+  GitHub compares the current tip with the expected tip during the write. The action never forces a push and never deletes a branch.
+- If the tip already has the source tree and its build passed, the action reuses it and writes nothing to Git.
+
+The first selection reserves the address for two hours. A correction or a repeat keeps that time.
+A return to draft or a closure ends the reservation, also if the pull request is ready again.
+A run for a different pull request first selects a newer commit of the holder, if there is one. Then it fails, and names the holder and the end of the reservation.
+
+## Records
+
+Each selection publishes two artifacts of the run, which GitHub keeps for up to 90 days.
+
+| Artifact | File | When |
+| --- | --- | --- |
+| `preview-intent-<runId>-<attempt>` | `intent.json` | Before the write, or before a reuse. |
+| `preview-outcome-<runId>-<attempt>` | `outcome.json` | After the action read the branch again, and before it waits for the build. |
+
+Both files have these keys. Only `outcome.json` has `outcome`.
+
+| Key | What it is |
+| --- | --- |
+| `repository` | The owner and the name. |
+| `runId`, `attempt`, `pr` | Numbers. |
+| `base` | The commit of `main` whose rules the action used. |
+| `head`, `tree` | The source commit and its tree. |
+| `priorTip` | The tip before the write that made `tip`, or `null` if that write created the branch. A reuse keeps this value. |
+| `tip` | The intended tip. In an outcome of `not-written`, the tip that the action read, or `null`. |
+| `expiresAt` | The end of the reservation, in UTC. |
+| `outcome` | `written`: the branch was at the intended tip. `not-written`: this run moved nothing. |
+
+An intent without an outcome means that the result of that run is not known.
+To use a record, check that its run is a run of `preview-ready.yml` from `pull_request_target`, or from `workflow_dispatch` on `main`. Another workflow can upload an artifact with the same name.
+A run can fail after it published `written`, because the build failed or because the request was for a different pull request. Read the record, and not the conclusion of the run.
+
+## Recovery
+
+| Failure | What to do |
+| --- | --- |
+| A check, a review or an input failed | Correct it. Then dispatch the workflow with `pr-number`. |
+| Another pull request holds the address | Wait for the time in the message, or return that pull request to draft. Then dispatch the workflow. |
+| The build failed or Vercel skipped it | Dispatch the workflow with `pr-number` and the `failed-run-id` that the message gives. A second dispatch reuses the retry. |
+| A run stopped before its outcome | Dispatch the workflow. It compares the branch with the intent and does not repeat a completed write. |
+| GitHub refused the write | Read the message. Do not add permissions. The built-in token cannot write a change of a workflow file. |
+| The build has no known outcome | Read the deployment in Vercel. When the build ends, dispatch the workflow. |
+
+The message `Unresolved operation` names a branch or a run that no record explains. Examples are a manual push, an expired record and a branch from before the adoption.
+Stop new requests. Check the live assignment, outstanding builds, branch history and the trusted run records.
+
+Do not delete the branch or force a push. If the records cannot prove the current tip, keep the existing deployment path.
+Resolve the missing evidence with the repository owner before resuming the trial.
+
+## Limits
+
+- The action has no check of a migration rehearsal. Do not adopt it for a product whose Preview build migrates a shared database.
+- The build result is the commit status `Vercel` of the account `vercel[bot]`. That status does not name the branch of the deployment.
+  When the action creates the branch, a build of the source branch can have the same commit. Check the deployment itself.
+- By default, GitHub keeps one pending job in a concurrency group. A newer request cancels an older pending one. The canceled request needs a dispatch.
+- The tests do not prove that Vercel builds a push of the built-in token, or that GitHub accepts `updateRefs` from that token. The first trial must prove both.
+
+## Proof
+
+`ready.test.mjs` uses a fake GitHub that reads and writes a real local Git repository. It needs Git, Bash and Python with PyYAML.
+
+```sh
+node --test .github/actions/preview-ready/ready.test.mjs
+```
