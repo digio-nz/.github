@@ -998,6 +998,7 @@ export async function execute(
         GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
         MIGRATE_DATABASE_URL: connections.direct,
         ...(config.repo === "digio-nz/fcdispatch" && { FCD_MIGRATION_TARGET: "preview" }),
+        ...(config.repo === "digio-nz/he-mobility" && { HEM_MIGRATION_TARGET: "preview" }),
         LOCK_KEY: config.migrationLockKey,
       },
       cwd,

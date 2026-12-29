@@ -88,7 +88,7 @@ const extra = (process.env.PREVIEW_PROVISION_CONFIGS ?? "")
   .split(":")
   .filter(Boolean)
   .map((path) => JSON.parse(readFileSync(path, "utf8")));
-const CONFIGS = [threeVariables, twoVariables, ...extra];
+const CONFIGS = [threeVariables, twoVariables, { ...twoVariables, repo: "digio-nz/he-mobility" }, ...extra];
 
 const hostOf = (config) => `ep-fixture${config.neon.hostSuffix}`;
 const uriOf = (config, pooled = false) =>
@@ -361,6 +361,7 @@ for (const config of CONFIGS) {
           assert.equal(env.VERCEL_PREVIEW_TOKEN, undefined);
           assert.equal(env.NEON_PREVIEW_API_KEY, undefined);
           assert.equal(env.FCD_MIGRATION_TARGET, config.repo === "digio-nz/fcdispatch" ? "preview" : undefined);
+          assert.equal(env.HEM_MIGRATION_TARGET, config.repo === "digio-nz/he-mobility" ? "preview" : undefined);
           await beforeMigrate(new Client());
           state.migrated = true;
           state.rows = finalRows;

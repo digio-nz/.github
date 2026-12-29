@@ -124,12 +124,21 @@ it("runs the product dependency with only the direct URL and closes the containe
   assert.deepEqual(options(migration, "--env").sort(), ["DATABASE_URL", "FCD_MIGRATION_TARGET", "GITHUB_ACTIONS"]);
 });
 
-it("keeps db:migrate fixed and omits the FC target for other products", async (t) => {
+it("passes only the Preview target for HE Mobility", async (t) => {
+  const { cwd, run } = fixture(t, 'test "$HEM_MIGRATION_TARGET" = preview && test -z "${FCD_MIGRATION_TARGET+x}" && touch ran');
+  await run(undefined, { FCD_MIGRATION_TARGET: undefined, HEM_MIGRATION_TARGET: "preview" });
+  assert.ok(existsSync(join(cwd, "ran")));
+  const commands = readFileSync(join(cwd, "calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const migration = commands.find((args) => args.includes("/actions/preview-provision/run-migration.mjs"));
+  assert.deepEqual(options(migration, "--env").sort(), ["DATABASE_URL", "GITHUB_ACTIONS", "HEM_MIGRATION_TARGET"]);
+});
+
+it("keeps db:migrate fixed and omits non-Preview targets", async (t) => {
   const { cwd, run } = fixture(t, 'test -z "${FCD_MIGRATION_TARGET+x}" && touch ran');
-  await run(undefined, { FCD_MIGRATION_TARGET: undefined, NPM_SCRIPT: "different-script" });
+  await run(undefined, { FCD_MIGRATION_TARGET: undefined, HEM_MIGRATION_TARGET: "production", NPM_SCRIPT: "different-script" });
   assert.ok(existsSync(join(cwd, "ran")));
   const calls = readFileSync(join(cwd, "calls"), "utf8");
-  assert.doesNotMatch(calls, /FCD_MIGRATION_TARGET|different-script/);
+  assert.doesNotMatch(calls, /FCD_MIGRATION_TARGET|HEM_MIGRATION_TARGET|different-script/);
   const commands = calls.trim().split("\n").map((line) => JSON.parse(line));
   const migration = commands.find((args) => args.includes("/actions/preview-provision/run-migration.mjs"));
   assert.equal(migration.at(-1), "/actions/preview-provision/run-migration.mjs");
