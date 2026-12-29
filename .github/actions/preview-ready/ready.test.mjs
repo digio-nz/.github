@@ -965,7 +965,7 @@ describe("interrupted and conflicting writes", () => {
     assert.equal(repeat.intent.decision, "reuse");
     assert.deepEqual(repeat.writes, []);
     world.artifacts.forEach((artifact) => (artifact.expired = true));
-    stopped(await world.request(7, { env }), /no record explains/);
+    stopped(await world.request(7, { env }), /does not match initial-tip/);
   });
 
   it("rejects a missing, moved or failed starting tip", async () => {
@@ -973,9 +973,9 @@ describe("interrupted and conflicting writes", () => {
     const start = world.tip("main");
     const head = world.pull(7);
     const env = { INITIAL_TIP: start };
-    stopped(await world.request(7, { env }), /no record explains/);
+    stopped(await world.request(7, { env }), /missing.*initial-tip/);
     world.git(["update-ref", "refs/heads/standing-preview", head]);
-    stopped(await world.request(7, { env }), /no record explains/);
+    stopped(await world.request(7, { env }), /does not match initial-tip/);
     world.git(["update-ref", "refs/heads/standing-preview", start]);
     world.vercel(start, [[0, "failure", "Deployment has failed"]]);
     stopped(await world.request(7, { env }), /starting tip.*deployed/);
