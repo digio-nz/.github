@@ -70,11 +70,11 @@ runs:
       run: node "$GITHUB_ACTION_PATH/standing.mjs" commit
     - name: Record a Skipped Write
       id: skipped
-      if: always() && steps.plan.outputs.tip != '' && steps.commit.outcome == 'skipped'
+      if: always() && steps.plan.outputs.tip != '' && steps.commit.outputs.outcome == ''
       shell: bash
       run: node "$GITHUB_ACTION_PATH/standing.mjs" skipped
     - name: Publish the Outcome
-      if: always() && (steps.commit.outputs.outcome != '' || steps.skipped.outcome == 'success')
+      if: always() && (steps.commit.outputs.outcome != '' || steps.skipped.outputs.outcome == 'not-written')
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: preview-outcome-${{ github.run_id }}-${{ github.run_attempt }}

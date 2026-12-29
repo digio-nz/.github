@@ -83,8 +83,10 @@ export async function readRequest(env, event, gh) {
     `The caller must be ${WORKFLOW} on main`,
     2,
   );
+  requireThat(SHA.test(env.GITHUB_WORKFLOW_SHA ?? ""), "Missing workflow commit", 2);
   const request = {
     repo,
+    workflowSha: env.GITHUB_WORKFLOW_SHA,
     runId: positiveInteger(env.GITHUB_RUN_ID, "GITHUB_RUN_ID"),
     attempt: positiveInteger(env.GITHUB_RUN_ATTEMPT, "GITHUB_RUN_ATTEMPT"),
     pr: positiveInteger(env.PR_NUMBER, "pr-number"),
@@ -215,7 +217,7 @@ async function exclusion(gh, repo, { base, head, branch }) {
   return { mergeBase, reason: skip ? `${IGNORE_SCRIPT} at ${base} excludes each change of ${branch}` : null };
 }
 
-async function awaitChecks(gh, repo, { pr, head, branch, mergeBase, checks, since }, clock) {
+async function awaitChecks(gh, repo, { pr, head, branch, mergeBase, base, checks, since }, clock) {
   const [trusted, candidate] = [await fileAt(gh, repo, CI, mergeBase), await fileAt(gh, repo, CI, head)];
   requireThat(
     trusted && trusted.blob === candidate?.blob,
@@ -234,8 +236,8 @@ async function awaitChecks(gh, repo, { pr, head, branch, mergeBase, checks, sinc
           item.event === "pull_request" &&
           item.head_sha === head &&
           item.head_branch === branch &&
-          item.pull_requests?.some(link => link.number === pr && link.head.sha === head &&
-            link.base.ref === "main" && link.base.sha === mergeBase) &&
+          item.pull_requests?.some(link => link.number === pr && link.head?.sha === head &&
+            link.base?.ref === "main" && SHA.test(link.base.sha ?? "")) &&
           item.head_repository?.full_name === repo,
       )
       .sort((a, b) => Date.parse(b.run_started_at) - Date.parse(a.run_started_at) || b.id - a.id)[0];
@@ -243,7 +245,16 @@ async function awaitChecks(gh, repo, { pr, head, branch, mergeBase, checks, sinc
     const failed = [];
     if (!run) waiting.push(`no run of ${CI}`);
     else {
+      const recordedBase = run.pull_requests.find(link => link.number === pr).base.sha;
+      if (recordedBase !== base) {
+        const comparison = await gh.get(`/repos/${repo}/compare/${recordedBase}...${base}`);
+        requireThat(comparison.merge_base_commit?.sha === recordedBase, "CI base is outside main");
+      }
       const jobs = await gh.list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs");
+      const verified = jobs.some(job => checks.includes(job.name) && job.head_sha === head &&
+        job.steps?.some(step => step.name === `Verify source ${head}` && step.conclusion === "success"));
+      if (!verified && run.status === "completed") failed.push("CI did not verify the selected source commit");
+      if (!verified && run.status !== "completed") waiting.push("waiting for source verification");
       for (const name of checks) {
         const matches = jobs.filter((job) => job.name === name && job.head_sha === head);
         if (matches.length === 0) (run.status === "completed" ? failed : waiting).push(`${name} is missing`);
@@ -300,7 +311,7 @@ export async function select(gh, repo, { pr, head: expected, since }, clock = re
     const policy = await readPolicy(gh, repo, base);
     const { mergeBase, reason } = await exclusion(gh, repo, { base, ...pull });
     if (!reason) {
-      await awaitChecks(gh, repo, { pr, ...pull, mergeBase, checks: policy.checks, since }, clock);
+      await awaitChecks(gh, repo, { pr, ...pull, mergeBase, base, checks: policy.checks, since }, clock);
       if (policy.reviewRequired) await requireReview(gh, repo, pr, head);
     }
     await readyPull(gh, repo, { pr, head, since });

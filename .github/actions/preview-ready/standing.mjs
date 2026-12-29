@@ -1,5 +1,5 @@
 // Moves the standing branch to an eligible selection, and records each write. README.md owns the contract.
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { ReleaseError, requireThat, runMain, SHA } from "../release-lib/common.mjs";
@@ -22,7 +22,7 @@ const RESERVATION = 2 * 60 * 60_000;
 const BUILD_TIMEOUT = 20 * 60_000;
 const BUILD_START_TIMEOUT = 5 * 60_000;
 const RECORD_LIMIT = 65_536;
-const RECORD_KEYS = ["repository", "runId", "attempt", "pr", "base", "head", "tree", "priorTip", "tip", "expiresAt"];
+const RECORD_KEYS = ["repository", "workflowSha", "decision", "runId", "attempt", "pr", "base", "head", "tree", "priorTip", "tip", "expiresAt"];
 const ENDED_WITHOUT_DEPLOYMENT = ["failed", "skipped"];
 
 /** Reads one small file of a ZIP archive through its central directory. */
@@ -55,7 +55,8 @@ function validRecord(record, { repo, runId, attempt }, keys) {
     record.runId === runId &&
     record.attempt === attempt &&
     Number.isSafeInteger(record.pr) &&
-    [record.base, record.head, record.tree].every(sha) &&
+    ["write", "reuse"].includes(record.decision) &&
+    [record.workflowSha, record.base, record.head, record.tree].every(sha) &&
     (record.priorTip === null || sha(record.priorTip)) &&
     Number.isFinite(Date.parse(record.expiresAt))
   );
@@ -140,7 +141,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     for (const recorded of runs) {
       const record = await readRecord(recorded);
       if (!record) continue;
-      if (record.outcome === "not-written") continue;
+      if (record.outcome === "not-written" || (record.decision === "reuse" && !record.outcome)) continue;
       requireThat(tip !== null, `Unresolved operation: ${STANDING} is missing after ${operation(record)}`);
       if (record.tip === tip) {
         const commit = await commitObject(tip);
@@ -274,6 +275,8 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
       const { author: _, excluded: __, ...inputs } = selection;
       const intent = {
         repository: repo,
+        workflowSha: request.workflowSha,
+        decision: chosen.tip === tip ? "reuse" : "write",
         runId: request.runId,
         attempt: request.attempt,
         ...inputs,
@@ -281,7 +284,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
         expiresAt: stillHeld?.expiresAt ?? new Date(clock.now() + RESERVATION).toISOString(),
       };
       return {
-        decision: chosen.tip === tip ? "reuse" : "write",
+        decision: intent.decision,
         intent,
         currentTip: tip,
         since: target.since,
@@ -317,7 +320,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
   }
 
   /** Checks each input again, then writes once. `record` receives the outcome when it is known. */
-  async function commit({ decision, intent, currentTip, since, displaced }, record) {
+  async function commit({ decision, intent, currentTip, since, displaced }, record, markAttempt) {
     try {
       const { pr, head } = intent;
       const again = await select(gh, repo, { pr, head, since }, clock);
@@ -328,7 +331,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
       const tip = await branchTip(gh, repo, STANDING);
       requireThat(tip === currentTip, `${STANDING} changed from ${currentTip} to ${tip}`);
     } catch (error) {
-      record({ ...intent, tip: await branchTip(gh, repo, STANDING), outcome: "not-written" });
+      record({ ...intent, tip: currentTip, outcome: "not-written" });
       if (error instanceof Discarded) await reportDisplaced(displaced);
       throw error;
     }
@@ -336,6 +339,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
       record({ ...intent, outcome: "written" });
       return;
     }
+    markAttempt();
     let failure = null;
     try {
       await moveBranch(intent);
@@ -396,8 +400,10 @@ export async function run(phase, { env = process.env, fetchImpl, clock = realClo
         .join(""),
     );
   if (phase === "skipped") {
+    if (existsSync(file("attempted"))) return;
     const { intent, currentTip } = read("state.json");
     write("outcome.json", { ...intent, tip: currentTip, outcome: "not-written" });
+    output({ outcome: "not-written" });
     return;
   }
   const repo = env.GITHUB_REPOSITORY;
@@ -426,7 +432,7 @@ export async function run(phase, { env = process.env, fetchImpl, clock = realClo
       await standing.commit(state, (outcome) => {
         write("outcome.json", outcome);
         output({ outcome: outcome.outcome });
-      });
+      }, () => write("attempted", true));
     } else {
       await standing.settle(read("state.json"));
     }

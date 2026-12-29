@@ -117,11 +117,11 @@ class World {
       path: CI,
       event: "pull_request",
       head_sha: this.tip(branch),
-      pull_requests: [{ number, head: {sha: this.tip(branch)}, base: {ref:"main",sha:this.git(["merge-base","main",branch])} }],
+      pull_requests: [{ number, head: {sha: this.tip(branch)}, base: {ref:"main",sha:this.tip("main")} }],
       head_branch: branch,
       head_repository: { full_name: REPO },
       status,
-      jobs: [{ name, status, conclusion: status === "completed" ? conclusion : null }],
+      jobs: [{ name, status, steps:[{name:`Verify source ${this.tip(branch)}`,conclusion:"success"}], conclusion: status === "completed" ? conclusion : null }],
       ...fields,
     });
   }
@@ -336,6 +336,7 @@ class World {
     const variables = {
       GITHUB_TOKEN: "job-token",
       GITHUB_REPOSITORY: REPO,
+      GITHUB_WORKFLOW_SHA: this.tip("main"),
       GITHUB_WORKFLOW_REF: `${REPO}/${CALLER}@refs/heads/main`,
       GITHUB_REF: "refs/heads/main",
       GITHUB_EVENT_NAME: current.event,
@@ -370,6 +371,7 @@ class World {
           between?.();
           let failure = null;
           await phase("commit").catch((caught) => (failure = caught));
+          if (!outputs().outcome) await phase("skipped");
           if (outputs().outcome && stopAfter !== "write") {
             publish("outcome");
             outcome = JSON.parse(readFileSync(file("outcome.json"), "utf8"));
@@ -410,7 +412,7 @@ describe("selection and write", () => {
     const { writes, intent, outcome, run: current } = ok(await world.request(7, { action: "opened" }));
     assert.deepEqual(writes, [{ kind: "create", name: "refs/heads/standing-preview", before: null, after: intent.tip, intentPublished: true }]);
     const { expiresAt, ...fixed } = intent;
-    assert.deepEqual(fixed, { repository: REPO, runId: current.id, attempt: 1, pr: 7, base: world.tip("main"), head, tree: world.tree(head), priorTip: null, tip: intent.tip });
+    assert.deepEqual(fixed, { repository: REPO, workflowSha:world.tip("main"), decision:"write", runId: current.id, attempt: 1, pr: 7, base: world.tip("main"), head, tree: world.tree(head), priorTip: null, tip: intent.tip });
     assert.notEqual(intent.tip, head);
     assert.equal(world.git(["rev-parse", intent.tip+"^"]), head);
     assert.equal(Date.parse(expiresAt) - Date.parse(current.run_started_at), 2 * HOUR);
@@ -542,7 +544,7 @@ describe("required checks", () => {
     world.ci(7, { conclusion: "failure" });
     const fresh = world.ci(7, { status: "in_progress", run_started_at: world.iso(30_000) });
     world.onSleep = () => {
-      if (world.time > START + 3 * MINUTE) fresh.jobs[0] = { name: "check", status: "completed", conclusion: "success" };
+      if (world.time > START + 3 * MINUTE) fresh.jobs[0] = { ...fresh.jobs[0], name: "check", status: "completed", conclusion: "success" };
     };
     const result = ok(await world.request(7, { action: "ready_for_review" }));
     assert.equal(result.writes.length, 1);
@@ -569,6 +571,32 @@ describe("required checks", () => {
     const world = new World();
     world.pull(7, { [CI]: "name: CI without checks\n" });
     stopped(await world.request(7), /its own checks cannot prove/);
+  });
+
+  it("accepts a PR opened after main advanced beyond the fork", async () => {
+    const world = new World();
+    world.pull(7,undefined,{ci:false});
+    world.commit("main", {"src/other.js":"new"});
+    world.ci(7);
+    ok(await world.request(7));
+  });
+
+  it("rejects a check that tested a different commit", async () => {
+    const world = new World();
+    world.pull(7);
+    world.runs[0].jobs[0].steps = [{name:`Verify source ${world.tip("main")}`,conclusion:"success"}];
+    stopped(await world.request(7), /did not verify/);
+  });
+
+  it("discards a withdrawal while the job waits in the queue", async () => {
+    const world = new World();
+    world.pull(7);
+    world.transition(7,"convert_to_draft");
+    world.transition(7,"ready_for_review");
+    const queued = world.addRun({path:CALLER,event:"pull_request_target",created_at:world.pulls.get(7).timeline[0].created_at});
+    const result = ok(await world.request(7, {rerun:queued}));
+    assert.equal(result.outputs.decision,"discarded");
+    assert.equal(result.writes.length,0);
   });
 
   it("accepts a branch from before a change of the workflow on main", async () => {
@@ -695,6 +723,18 @@ describe("inputs that change between the intent and the write", () => {
     stopped(await world.request(7, { between: () => world.commit("main", { "src/other.js": "x" }) }), /base changed/);
   });
 
+  it("records no write even if the GitHub recheck fails", async () => {
+    const world = new World();
+    world.pull(7);
+    const fetch = world.fetch;
+    const between = () => { world.fetch = async () => { throw new Error("offline"); }; };
+    const failed = await world.request(7, {between});
+    assert.equal(failed.outcome.outcome, "not-written");
+    assert.equal(failed.writes.length, 0);
+    world.fetch = fetch;
+    assert.equal(ok(await world.request(7)).writes.length, 1);
+  });
+
   it("stops when a new CI run fails", async () => {
     const world = new World();
     world.pull(7);
@@ -707,7 +747,7 @@ describe("inputs that change between the intent and the write", () => {
     world.pull(7);
     const between = () => world.git(["update-ref", "refs/heads/standing-preview", world.tip("main")]);
     const { outcome } = stopped(await world.request(7, { between }), /standing-preview changed/);
-    assert.deepEqual([outcome.outcome, outcome.tip], ["not-written", world.tip("main")]);
+    assert.deepEqual([outcome.outcome, outcome.tip], ["not-written", null]);
   });
 });
 
@@ -767,6 +807,19 @@ describe("interrupted and conflicting writes", () => {
     world.fault = { loseResponse: true };
     const result = ok(await world.request(7));
     assert.deepEqual([result.writes.length, result.outcome.outcome], [1, "written"]);
+  });
+
+  it("an unfinished reuse cannot take the address from the previous review", async () => {
+    const world = new World();
+    world.pull(7);
+    ok(await world.request(7));
+    world.transition(7,"closed");
+    world.pull(8, {"src/app.js":"export const value = 70;\n"});
+    const interrupted = ok(await world.request(8, {stopAfter:"write"}));
+    assert.equal(interrupted.intent.decision,"reuse");
+    assert.equal(interrupted.outcome,null);
+    world.pull(9);
+    assert.equal(ok(await world.request(9)).intent.pr,9);
   });
 
   it("makes no second write after a run that ended before its outcome", async () => {
