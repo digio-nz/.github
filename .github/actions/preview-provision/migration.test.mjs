@@ -134,8 +134,8 @@ it("passes only the Preview target for HE Mobility", async (t) => {
 });
 
 it("keeps db:migrate fixed and omits non-Preview targets", async (t) => {
-  const { cwd, run } = fixture(t, 'test -z "${FCD_MIGRATION_TARGET+x}" && touch ran');
-  await run(undefined, { FCD_MIGRATION_TARGET: undefined, HEM_MIGRATION_TARGET: "production", NPM_SCRIPT: "different-script" });
+  const { cwd, run } = fixture(t, 'test -z "${FCD_MIGRATION_TARGET+x}" && test -z "${HEM_MIGRATION_TARGET+x}" && touch ran');
+  await run(undefined, { FCD_MIGRATION_TARGET: "production", HEM_MIGRATION_TARGET: "production", NPM_SCRIPT: "different-script" });
   assert.ok(existsSync(join(cwd, "ran")));
   const calls = readFileSync(join(cwd, "calls"), "utf8");
   assert.doesNotMatch(calls, /FCD_MIGRATION_TARGET|HEM_MIGRATION_TARGET|different-script/);

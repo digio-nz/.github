@@ -38,6 +38,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 // NixOS has no coreutils in /usr/bin or /bin.
 const COREUTILS = dirname(spawnSync("bash", ["-c", "command -v dirname"], { encoding: "utf8" }).stdout.trim());
+const GIT = dirname(spawnSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim());
 const SHA = "a".repeat(40);
 const OTHER_SHA = "b".repeat(40);
 const ACTION_COMMIT = "c".repeat(40);
@@ -68,12 +69,12 @@ const threeVariables = {
 const twoVariables = {
   schema: 1,
   migrationLockKey: "42",
-  repo: "digio-nz/full-two",
+  repo: "digio-nz/he-mobility",
   vercel: {
     standingHost: "fixture-standing.vercel.app",
     project: "prj_two",
     team: "team_shared",
-    name: "full-two",
+    name: "he-mobility",
   },
   neon: {
     project: "two-preview-2",
@@ -88,7 +89,7 @@ const extra = (process.env.PREVIEW_PROVISION_CONFIGS ?? "")
   .split(":")
   .filter(Boolean)
   .map((path) => JSON.parse(readFileSync(path, "utf8")));
-const CONFIGS = [threeVariables, twoVariables, { ...twoVariables, repo: "digio-nz/he-mobility" }, ...extra];
+const CONFIGS = [threeVariables, twoVariables, ...extra];
 
 const hostOf = (config) => `ep-fixture${config.neon.hostSuffix}`;
 const uriOf = (config, pooled = false) =>
@@ -1311,7 +1312,7 @@ describe("action entry point", () => {
     return spawnSync("bash", [join(root, "run.sh")], {
       encoding: "utf8",
       env: {
-        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:${COREUTILS}:/usr/bin:/bin`,
+        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:${COREUTILS}:${GIT}:/usr/bin:/bin`,
         ...dispatch,
         GITHUB_REPOSITORY: "example-org/demo",
         GITHUB_WORKFLOW_REF: "example-org/demo/.github/workflows/preview-provision.yml@refs/heads/main",
@@ -1493,7 +1494,7 @@ describe("trusted dispatch", () => {
   const env = dispatch;
   it("binds the request to the selected commit and run attempt", () => {
     assert.deepEqual(validateDispatch(twoVariables, env, "prepare", "standing-preview"), {
-      product: "full-two",
+      product: "he-mobility",
       action_commit: ACTION_COMMIT,
       commit: SHA,
       request_id: env.REQUEST_ID,

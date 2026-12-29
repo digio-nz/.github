@@ -65,6 +65,7 @@ It runs as an unprivileged user without access to the runner's processes, home d
 
 Under the lock, the provisioner gives `npm run db:migrate` the verified direct connection and the Preview settings.
 Only `digio-nz/fcdispatch` receives `FCD_MIGRATION_TARGET=preview`.
+Only `digio-nz/he-mobility` receives `HEM_MIGRATION_TARGET=preview`.
 A request cannot change the rehearsal command, the migration command or the check names.
 The provisioner discards command output and removes the container before it verifies the final ledger.
 If the lock connection fails or the run stops, the provisioner forces removal of the container.
