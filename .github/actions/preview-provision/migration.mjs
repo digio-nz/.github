@@ -55,6 +55,7 @@ export async function migratePreview(options) {
         try {
           const child = { DATABASE_URL: env.DATABASE_URL, GITHUB_ACTIONS: env.GITHUB_ACTIONS };
           if (env.FCD_MIGRATION_TARGET === "preview") child.FCD_MIGRATION_TARGET = "preview";
+          if (env.HEM_MIGRATION_TARGET === "preview") child.HEM_MIGRATION_TARGET = "preview";
           await docker(
             [
               "exec", "--workdir", "/home/node/app",
