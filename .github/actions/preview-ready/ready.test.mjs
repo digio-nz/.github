@@ -951,6 +951,36 @@ describe("interrupted and conflicting writes", () => {
     stopped(await world.request(7, { dispatch: true }), /standing-preview is missing/);
   });
 
+  it("advances a confirmed starting tip once, even for the same tree, and then requires records", async () => {
+    const world = new World();
+    const start = world.pull(7);
+    const env = { INITIAL_TIP: start };
+    world.git(["update-ref", "refs/heads/standing-preview", start]);
+    world.vercel(start, [[0, "success", "Deployment has completed"]]);
+    const first = ok(await world.request(7, { env }));
+    assert.equal(first.intent.priorTip, start);
+    assert.equal(first.intent.decision, "write");
+    assert.equal(world.git(["rev-parse", first.intent.tip + "^"]), start);
+    const repeat = ok(await world.request(7, { env }));
+    assert.equal(repeat.intent.decision, "reuse");
+    assert.deepEqual(repeat.writes, []);
+    world.artifacts.forEach((artifact) => (artifact.expired = true));
+    stopped(await world.request(7, { env }), /no record explains/);
+  });
+
+  it("rejects a missing, moved or failed starting tip", async () => {
+    const world = new World();
+    const start = world.tip("main");
+    const head = world.pull(7);
+    const env = { INITIAL_TIP: start };
+    stopped(await world.request(7, { env }), /no record explains/);
+    world.git(["update-ref", "refs/heads/standing-preview", head]);
+    stopped(await world.request(7, { env }), /no record explains/);
+    world.git(["update-ref", "refs/heads/standing-preview", start]);
+    world.vercel(start, [[0, "failure", "Deployment has failed"]]);
+    stopped(await world.request(7, { env }), /starting tip.*deployed/);
+  });
+
   it("stops on a branch without records, and on records that expired", async () => {
     const world = new World();
     world.pull(7);

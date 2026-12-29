@@ -63,6 +63,7 @@ jobs:
 | --- | --- | --- |
 | `github-token` | yes | The built-in token of the job. |
 | `pr-number` | yes | The pull request to select. For an event, it must be the pull request of the event. |
+| `initial-tip` | no | Full commit ID of a confirmed existing deployment before the first selection. |
 | `failed-run-id` | no | For a dispatch only, the run whose build failed. |
 
 ## Outputs
@@ -95,6 +96,17 @@ Exit 0 with the output `skip` excludes the change. Exit 1 with the output `build
 GitHub lists a maximum of 300 files in a comparison. At that limit, the action does not exclude the change.
 
 Immediately before the write, the action reads all of these again. If an input changed, it writes nothing.
+
+## An existing branch
+
+If the standing branch predates the workflow, reconcile the branch history and live assignment with the repository owner.
+Check for active builds and reviews. Stop if any operation remains unresolved.
+Pin the confirmed commit as a literal `initial-tip` in the trusted caller on `main`.
+Never take this value from a pull request or a dispatch input.
+
+Without a selection record, the action requires that exact tip and a successful deployment status.
+The first selection creates a child commit even when the trees match. It never treats the old deployment as a review.
+A recorded selection takes precedence over the pin. Remove the pin after the first successful selection.
 
 ## The write
 
