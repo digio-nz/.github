@@ -1,0 +1,91 @@
+# The Preview request of a Direct product as a composite action. README.md owns the contract.
+# Inputs go in through env, never into the script text.
+name: Preview Ready
+description: Select a ready pull request for the standing Preview, advance the standing branch once and wait for its build.
+inputs:
+  github-token:
+    description: The built-in token of the job. Another token stops the action
+    required: true
+  pr-number:
+    description: The pull request to select
+    required: true
+  failed-run-id:
+    description: For a workflow_dispatch retry, the run whose build failed
+    required: false
+    default: ""
+outputs:
+  decision:
+    description: write, reuse, excluded or discarded
+    value: ${{ steps.commit.outputs.decision || steps.plan.outputs.decision }}
+  reason:
+    description: Why the action selected nothing
+    value: ${{ steps.commit.outputs.reason || steps.plan.outputs.reason }}
+  outcome:
+    description: written or not-written. Empty if no write was in question or the outcome is unknown
+    value: ${{ steps.commit.outputs.outcome || steps.skipped.outputs.outcome }}
+  pr:
+    description: The pull request that the action selected. It can differ from pr-number
+    value: ${{ steps.plan.outputs.pr }}
+  head:
+    description: The selected source commit
+    value: ${{ steps.plan.outputs.head }}
+  tip:
+    description: The intended standing commit
+    value: ${{ steps.plan.outputs.tip }}
+  expires-at:
+    description: When the reservation ends, in UTC
+    value: ${{ steps.plan.outputs.expires-at }}
+runs:
+  using: composite
+  steps:
+    - name: Install Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26"
+        package-manager-cache: false
+    - name: Select the Commit
+      id: plan
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        FAILED_RUN_ID: ${{ inputs.failed-run-id }}
+      run: node "$GITHUB_ACTION_PATH/standing.mjs" plan
+    - name: Publish the Intent
+      if: steps.plan.outputs.tip != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: preview-intent-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/preview-ready/intent.json
+        if-no-files-found: error
+        retention-days: 90
+    - name: Advance the Standing Branch
+      id: commit
+      if: steps.plan.outputs.tip != ''
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        FAILED_RUN_ID: ${{ inputs.failed-run-id }}
+      run: exec node "$GITHUB_ACTION_PATH/standing.mjs" commit
+    - name: Record a Skipped Write
+      id: skipped
+      if: always() && steps.plan.outputs.tip != '' && steps.commit.outputs.outcome == ''
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/standing.mjs" skipped
+    - name: Publish the Outcome
+      if: always() && (steps.commit.outputs.outcome != '' || steps.skipped.outputs.outcome == 'not-written')
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: preview-outcome-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/preview-ready/outcome.json
+        if-no-files-found: error
+        retention-days: 90
+    - name: Wait for the Build
+      if: steps.commit.outputs.outcome == 'written'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        FAILED_RUN_ID: ${{ inputs.failed-run-id }}
+      run: node "$GITHUB_ACTION_PATH/standing.mjs" settle

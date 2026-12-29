@@ -1,0 +1,36 @@
+# The Preview request self-test, for each pull request that touches the action, the shared release code or this workflow.
+# It uses a fake GitHub over a local Git repository, so it needs no network or credential. It reads action.yml with PyYAML.
+name: Check Preview Ready
+
+on:
+  pull_request:
+    paths:
+      - ".github/actions/preview-ready/**"
+      - ".github/actions/release-lib/**"
+      - ".github/workflows/check-preview-ready.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-preview-ready-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    name: Preview Ready Self-Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Out the Repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Install PyYAML
+        run: python3 -m pip install --user PyYAML
+      - name: Self-Test Preview Ready
+        run: node --test '.github/actions/preview-ready/*.test.mjs'

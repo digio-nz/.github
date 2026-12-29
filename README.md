@@ -32,6 +32,8 @@ The workflow calls the package release action from this repository.
 
 `DIGIO_SKILLS_READ_TOKEN` supplies Contents read access to `digio-skills` for checkout only.
 
+Direct products can pin [Preview ready](.github/actions/preview-ready/README.md) to request a standing build for a ready pull request.
+
 Gated products pin `.github/actions/preview-provision`, which owns Preview provisioning and cleanup. Its [README](.github/actions/preview-provision/README.md) states the contract. Product identifiers stay in the products.
 
 Gated products also pin one action for each step of a manual release:
@@ -50,6 +52,7 @@ The README of each action states its inputs. [`release-lib`](.github/actions/rel
 Run the offline checks:
 
 ```sh
+node --test .github/actions/preview-ready/ready.test.mjs
 node --test .github/actions/preview-provision/{provision,migration}.test.mjs
 node --test '.github/actions/production-build/*.test.mjs'
 node --test '.github/actions/release-lib/*.test.mjs'
