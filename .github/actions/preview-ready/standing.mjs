@@ -137,7 +137,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
   /** The newest record that explains the current tip. A tip without one stops the request. */
   async function currentRecord(tip) {
     const runs = await recordedRuns();
-    for (const [index, recorded] of runs.entries()) {
+    for (const recorded of runs) {
       const record = await readRecord(recorded);
       if (!record) continue;
       if (record.outcome === "not-written") continue;
@@ -148,10 +148,9 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
           commit.tree === record.tree && (record.priorTip === null || commit.parents.join() === record.priorTip),
           `Unresolved operation: ${tip} differs from the record of ${operation(record)}`,
         );
-        return { ...record, buildSince: record.priorTip === null ? await firstSelection(record, runs.slice(index + 1)) : null };
+        return record;
       }
-      requireThat(
-        record.outcome === null && record.priorTip === tip,
+      throw new ReleaseError(
         `Unresolved operation: ${STANDING} is at ${tip}, but ${operation(record)} recorded ${record.tip}. Read Recovery in the README`,
       );
     }
@@ -159,22 +158,15 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     return null;
   }
 
-  // A tip that is itself a source commit can hold build statuses from before its selection.
-  async function firstSelection(record, older) {
-    let since = record.createdAt;
-    for (const recorded of older) {
-      const earlier = await readRecord(recorded);
-      if (earlier?.tip === record.tip && earlier.outcome !== "not-written") since = earlier.createdAt;
-    }
-    return since;
-  }
-
-  async function buildState(tip, since) {
+  async function buildState(tip) {
     const statuses = await gh.list(`/repos/${repo}/commits/${tip}/statuses`);
     const latest = new Map(
       statuses
         .filter(({ creator, context }) => creator?.login === "vercel[bot]" && /^Vercel( – .+)?$/.test(context))
-        .filter(({ created_at }) => !since || Date.parse(created_at) >= Date.parse(since))
+        .filter(({ target_url }) => {
+          const target = /^https:\/\/vercel\.com\/[\w-]+\/([\w.-]+)\/[a-zA-Z0-9]+$/.exec(target_url);
+          return target && target[1] === repo.split("/")[1];
+        })
         .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id)
         .map((status) => [status.context, status]),
     );
@@ -189,10 +181,10 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
   }
 
   /** Waits for the build of a tip to end. Only a definite end returns. */
-  async function awaitBuild(tip, since) {
+  async function awaitBuild(tip) {
     const start = clock.now();
     for (;;) {
-      const state = await buildState(tip, since);
+      const state = await buildState(tip);
       if (state !== "pending" && state !== "unknown") return state;
       const limit = state === "pending" ? BUILD_TIMEOUT : BUILD_START_TIMEOUT;
       requireThat(clock.now() - start < limit, `The build of ${tip} has no known outcome (${state})`);
@@ -230,19 +222,19 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     if (record && record.tree === selection.tree) {
       if (build === "deployed") return { tip: record.tip, priorTip: record.priorTip };
       requireThat(
-        failed === record.tip,
+        failed === record.tip || record.pr !== selection.pr || record.head !== selection.head,
         `The build of ${record.tip} ended as ${build}. Dispatch a retry with failed-run-id ${record.runId}`,
       );
     }
-    if (!record) return { tip: selection.head, priorTip: null };
+    // A source commit can already have an ordinary branch build status.
     const { name, email, date } = selection.author;
     const commit = await gh.post(`/repos/${repo}/git/commits`, {
       message: `Preview #${selection.pr} at ${selection.head}\n\nPreview-run: ${runId}-${attempt}`,
       tree: selection.tree,
-      parents: [record.tip],
+      parents: [record?.tip ?? selection.head],
       author: { name, email, date },
     });
-    return { tip: commit.sha, priorTip: record.tip };
+    return { tip: commit.sha, priorTip: record?.tip ?? null };
   }
 
   async function plan(request) {
@@ -274,7 +266,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
         if (competing) throw new ReleaseError(`${contention}. ${selection.excluded}`);
         return { decision: "excluded", reason: selection.excluded, selection };
       }
-      const build = tip === null ? null : await awaitBuild(tip, record.buildSince);
+      const build = tip === null ? null : await awaitBuild(tip);
       const stillHeld = await activeHolder(record);
       if (competing && !stillHeld) continue;
       if ((await branchTip(gh, repo, STANDING)) !== tip) continue;
@@ -324,7 +316,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     throw new ReleaseError(displaced.contention);
   }
 
-  /** Checks each input again, then writes once. `record` receives the outcome when it is known. Returns the write time. */
+  /** Checks each input again, then writes once. `record` receives the outcome when it is known. */
   async function commit({ decision, intent, currentTip, since, displaced }, record) {
     try {
       const { pr, head } = intent;
@@ -340,10 +332,9 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
       if (error instanceof Discarded) await reportDisplaced(displaced);
       throw error;
     }
-    const writtenAt = new Date(clock.now()).toISOString();
     if (decision === "reuse") {
       record({ ...intent, outcome: "written" });
-      return writtenAt;
+      return;
     }
     let failure = null;
     try {
@@ -358,7 +349,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     }
     if (observed === intent.tip && (await commitObject(observed)).tree === intent.tree) {
       record({ ...intent, outcome: "written" });
-      return writtenAt;
+      return;
     }
     if (failure instanceof Refused) {
       record({ ...intent, tip: observed, outcome: "not-written" });
@@ -371,9 +362,9 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
   }
 
   /** Holds the write slot until the build ends. */
-  async function settle({ decision, intent, displaced, writtenAt }) {
+  async function settle({ decision, intent, displaced }) {
     if (decision === "write") {
-      const build = await awaitBuild(intent.tip, intent.priorTip === null ? writtenAt : null);
+      const build = await awaitBuild(intent.tip);
       requireThat(
         !ENDED_WITHOUT_DEPLOYMENT.includes(build),
         `The build of ${intent.tip} ended as ${build}. Dispatch a retry with pr-number ${intent.pr} and failed-run-id ${intent.runId}`,
@@ -392,7 +383,7 @@ const annotate = (level, message) =>
   );
 
 export async function run(phase, { env = process.env, fetchImpl, clock = realClock } = {}) {
-  requireThat(["plan", "commit", "settle"].includes(phase), "Use plan, commit or settle", 2);
+  requireThat(["plan", "commit", "skipped", "settle"].includes(phase), "Use plan, commit, skipped or settle", 2);
   const directory = join(env.RUNNER_TEMP, "preview-ready");
   const file = (name) => join(directory, name);
   const write = (name, value) => writeFileSync(file(name), `${JSON.stringify(value, null, 2)}\n`);
@@ -404,6 +395,11 @@ export async function run(phase, { env = process.env, fetchImpl, clock = realClo
         .map(([key, value]) => `${key}=${String(value ?? "").replaceAll(/[\r\n]+/g, " ")}\n`)
         .join(""),
     );
+  if (phase === "skipped") {
+    const { intent, currentTip } = read("state.json");
+    write("outcome.json", { ...intent, tip: currentTip, outcome: "not-written" });
+    return;
+  }
   const repo = env.GITHUB_REPOSITORY;
   const gh = github(env, { fetchImpl, clock });
   const standing = createStanding({ gh, repo, token: env.GITHUB_TOKEN, fetchImpl, clock });
@@ -427,11 +423,10 @@ export async function run(phase, { env = process.env, fetchImpl, clock = realClo
       output({ decision: result.decision, pr, head, tip, "expires-at": expiresAt });
     } else if (phase === "commit") {
       const state = read("state.json");
-      const writtenAt = await standing.commit(state, (outcome) => {
+      await standing.commit(state, (outcome) => {
         write("outcome.json", outcome);
         output({ outcome: outcome.outcome });
       });
-      write("state.json", { ...state, writtenAt });
     } else {
       await standing.settle(read("state.json"));
     }

@@ -97,7 +97,7 @@ Immediately before the write, the action reads all of these again. If an input c
 
 ## The write
 
-- If `standing-preview` is absent, the action creates it at the source commit.
+- For a new branch, the action makes a distinct commit with the source tree and the source commit as its parent.
 - If it exists, the action makes one commit with the source tree, the source author and the current tip as its only parent.
   GitHub compares the current tip with the expected tip during the write. The action never forces a push and never deletes a branch.
 - If the tip already has the source tree and its build passed, the action reuses it and writes nothing to Git.
@@ -139,7 +139,7 @@ A run can fail after it published `written`, because the build failed or because
 | A check, a review or an input failed | Correct it. Then dispatch the workflow with `pr-number`. |
 | Another pull request holds the address | Wait for the time in the message, or return that pull request to draft. Then dispatch the workflow. |
 | The build failed or Vercel skipped it | Dispatch the workflow with `pr-number` and the `failed-run-id` that the message gives. A second dispatch reuses the retry. |
-| A run stopped before its outcome | Dispatch the workflow. It compares the branch with the intent and does not repeat a completed write. |
+| A run stopped before its outcome | Dispatch again only if the branch reached the intended commit or the action recorded a skipped write. Otherwise stop for reconciliation. |
 | GitHub refused the write | Read the message. Do not add permissions. The built-in token cannot write a change of a workflow file. |
 | The build has no known outcome | Read the deployment in Vercel. When the build ends, dispatch the workflow. |
 
@@ -153,7 +153,7 @@ Resolve the missing evidence with the repository owner before resuming the trial
 
 - The action has no check of a migration rehearsal. Do not adopt it for a product whose Preview build migrates a shared database.
 - The build result is the commit status `Vercel` of the account `vercel[bot]`. That status does not name the branch of the deployment.
-  When the action creates the branch, a build of the source branch can have the same commit. Check the deployment itself.
+  Each write has a distinct commit. The project slug must match the repository name. The operator checks the deployment identifier and branch before sharing a link.
 - By default, GitHub keeps one pending job in a concurrency group. A newer request cancels an older pending one. The canceled request needs a dispatch.
 - The tests do not prove that Vercel builds a push of the built-in token, or that GitHub accepts `updateRefs` from that token. The first trial must prove both.
 

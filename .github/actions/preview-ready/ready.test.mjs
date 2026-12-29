@@ -106,7 +106,7 @@ class World {
   }
 
   addRun(fields) {
-    const item = { id: this.nextId++, run_attempt: 1, status: "completed", run_started_at: this.iso(), ...fields };
+    const item = { id: this.nextId++, run_attempt: 1, status: "completed", created_at: this.iso(), run_started_at: this.iso(), ...fields };
     this.runs.push(item);
     return item;
   }
@@ -117,6 +117,7 @@ class World {
       path: CI,
       event: "pull_request",
       head_sha: this.tip(branch),
+      pull_requests: [{ number, head: {sha: this.tip(branch)}, base: {ref:"main",sha:this.git(["merge-base","main",branch])} }],
       head_branch: branch,
       head_repository: { full_name: REPO },
       status,
@@ -167,6 +168,7 @@ class World {
         id: this.nextId++,
         sha,
         context: "Vercel",
+        target_url: `https://vercel.com/team/${REPO.split("/")[1]}/deployment1`,
         state,
         description,
         creator: { login: "vercel[bot]" },
@@ -361,7 +363,10 @@ class World {
       await phase("plan");
       if (outputs().tip) {
         publish("intent");
-        if (stopAfter !== "intent") {
+        if (stopAfter === "intent") {
+          await phase("skipped");
+          publish("outcome");
+        } else {
           between?.();
           let failure = null;
           await phase("commit").catch((caught) => (failure = caught));
@@ -399,13 +404,15 @@ const stopped = (result, pattern) => {
 };
 
 describe("selection and write", () => {
-  it("creates the branch at the source commit, once, after it published the intent", async () => {
+  it("creates the branch with a distinct commit, once, after it published the intent", async () => {
     const world = new World();
     const head = world.pull(7);
     const { writes, intent, outcome, run: current } = ok(await world.request(7, { action: "opened" }));
-    assert.deepEqual(writes, [{ kind: "create", name: "refs/heads/standing-preview", before: null, after: head, intentPublished: true }]);
+    assert.deepEqual(writes, [{ kind: "create", name: "refs/heads/standing-preview", before: null, after: intent.tip, intentPublished: true }]);
     const { expiresAt, ...fixed } = intent;
-    assert.deepEqual(fixed, { repository: REPO, runId: current.id, attempt: 1, pr: 7, base: world.tip("main"), head, tree: world.tree(head), priorTip: null, tip: head });
+    assert.deepEqual(fixed, { repository: REPO, runId: current.id, attempt: 1, pr: 7, base: world.tip("main"), head, tree: world.tree(head), priorTip: null, tip: intent.tip });
+    assert.notEqual(intent.tip, head);
+    assert.equal(world.git(["rev-parse", intent.tip+"^"]), head);
     assert.equal(Date.parse(expiresAt) - Date.parse(current.run_started_at), 2 * HOUR);
     assert.deepEqual(outcome, { ...intent, outcome: "written" });
   });
@@ -547,6 +554,8 @@ describe("required checks", () => {
     "another event": { event: "workflow_dispatch" },
     "a fork": { head_repository: { full_name: "stranger/product" } },
     "another branch": { head_branch: "task-8" },
+    "another PR": { pull_requests: [{ number: 9 }] },
+    "missing PR identity": { pull_requests: [] },
   })) {
     it(`takes no proof from ${name}, and names the missing evidence on timeout`, async () => {
       const world = new World();
@@ -769,6 +778,17 @@ describe("interrupted and conflicting writes", () => {
     assert.deepEqual([next.outputs.decision, next.writes, next.outcome.tip, next.outcome.expiresAt], ["reuse", [], lost.intent.tip, lost.intent.expiresAt]);
   });
 
+  it("recovers a skipped first create but never repeats an uncertain create", async () => {
+    const world = new World();
+    world.pull(7);
+    ok(await world.request(7, {stopAfter:"intent"}));
+    world.fault = {instead: () => new Response("", {status:502})};
+    const failed = await world.request(7);
+    assert.match(failed.error.message,/Unresolved operation/);
+    assert.equal(failed.writes.length,1);
+    stopped(await world.request(7),/Unresolved operation/);
+  });
+
   it("writes once after a run that ended before its write", async () => {
     const world = new World();
     world.pull(7);
@@ -804,6 +824,7 @@ describe("interrupted and conflicting writes", () => {
     const result = await world.request(7);
     assert.match(result.error.message, /Unresolved operation/);
     assert.deepEqual([result.writes.length, result.outcome], [1, null]);
+    stopped(await world.request(7), /Unresolved operation/);
   });
 
   it("refuses a write when the branch moves back to an ancestor at the last moment", async () => {
@@ -875,6 +896,12 @@ describe("builds and retries", () => {
     });
   }
 
+  it("allows a new head with the same files after a failed build", async () => {
+    const {world} = await failedBuild();
+    world.push(7,{});
+    assert.equal(ok(await world.request(7)).writes.length,1);
+  });
+
   it("gives two dispatches for one failed run one successor", async () => {
     const { world, failed } = await failedBuild();
     const retry = ok(await world.request(7, { dispatch: true, failedRunId: failed.run.id }));
@@ -911,22 +938,25 @@ describe("builds and retries", () => {
     stopped(await world.request(7), /no known outcome \(unknown\)/);
   });
 
-  it("takes no proof from a build of the source commit from before the write", async () => {
+  it("takes no proof from a build of the source commit even after the write", async () => {
     const world = new World();
     const head = world.pull(7);
-    world.vercel(head, [[0, "success", "Deployment has completed"]]);
+    world.vercel(head, [[MINUTE, "success", "Deployment has completed"]]);
     world.build = "none";
     const first = await world.request(7);
     assert.match(first.error.message, /no known outcome/);
     stopped(await world.request(7), /no known outcome/);
   });
 
-  it("takes no proof from a status of another account", async () => {
+  for (const field of ["account", "project"]) it(`takes no proof from another ${field}`, async () => {
     const world = new World();
-    const head = world.pull(7);
+    world.pull(7);
     world.build = "none";
-    world.vercel(head, [[MINUTE, "success", "Deployment has completed"]]);
-    world.statuses.at(-1).creator.login = "writer";
+    world.fault = {before: () => {
+      world.vercel(world.writes.at(-1).after, [[MINUTE, "success", "Deployment has completed"]]);
+      if (field === "account") world.statuses.at(-1).creator.login = "writer";
+      else world.statuses.at(-1).target_url = "https://vercel.com/team/other/deployment1";
+    }};
     assert.match((await world.request(7)).error.message, /no known outcome/);
   });
 });
@@ -937,7 +967,7 @@ describe("action.yml", () => {
 
   it("publishes the intent before the write and the outcome before the wait", () => {
     const order = action.runs.steps.map((step) => step.with?.name?.match(/^preview-(\w+)-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}$/)?.[1] ?? step.run?.split(" ").at(-1)).filter(Boolean);
-    assert.deepEqual(order, ["plan", "intent", "commit", "outcome", "settle"]);
+    assert.deepEqual(order, ["plan", "intent", "commit", "skipped", "outcome", "settle"]);
   });
 
   it("pins each action, checks out nothing and puts no expression in a script", () => {

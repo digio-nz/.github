@@ -110,8 +110,8 @@ export async function readRequest(env, event, gh) {
   }
   const run = await gh.get(`/repos/${repo}/actions/runs/${request.runId}`);
   requireThat(run.path === WORKFLOW, `Run ${request.runId} is not a run of ${WORKFLOW}`, 2);
-  request.since = run.run_started_at;
-  requireThat(Number.isFinite(Date.parse(request.since)), `Run ${request.runId} has no start time`, 3);
+  request.since = run.created_at;
+  requireThat(Number.isFinite(Date.parse(request.since)), `Run ${request.runId} has no creation time`, 3);
   return request;
 }
 
@@ -120,7 +120,7 @@ export async function leftReady(gh, repo, pr, since) {
   const timeline = await gh.list(`/repos/${repo}/issues/${pr}/timeline`);
   return timeline.some(
     ({ event, created_at }) =>
-      ["convert_to_draft", "converted_to_draft", "closed"].includes(event) && Date.parse(created_at) > Date.parse(since),
+      ["convert_to_draft", "converted_to_draft", "closed"].includes(event) && Date.parse(created_at) >= Date.parse(since),
   );
 }
 
@@ -215,7 +215,7 @@ async function exclusion(gh, repo, { base, head, branch }) {
   return { mergeBase, reason: skip ? `${IGNORE_SCRIPT} at ${base} excludes each change of ${branch}` : null };
 }
 
-async function awaitChecks(gh, repo, { head, branch, mergeBase, checks, since }, clock) {
+async function awaitChecks(gh, repo, { pr, head, branch, mergeBase, checks, since }, clock) {
   const [trusted, candidate] = [await fileAt(gh, repo, CI, mergeBase), await fileAt(gh, repo, CI, head)];
   requireThat(
     trusted && trusted.blob === candidate?.blob,
@@ -234,6 +234,8 @@ async function awaitChecks(gh, repo, { head, branch, mergeBase, checks, since },
           item.event === "pull_request" &&
           item.head_sha === head &&
           item.head_branch === branch &&
+          item.pull_requests?.some(link => link.number === pr && link.head.sha === head &&
+            link.base.ref === "main" && link.base.sha === mergeBase) &&
           item.head_repository?.full_name === repo,
       )
       .sort((a, b) => Date.parse(b.run_started_at) - Date.parse(a.run_started_at) || b.id - a.id)[0];
@@ -298,7 +300,7 @@ export async function select(gh, repo, { pr, head: expected, since }, clock = re
     const policy = await readPolicy(gh, repo, base);
     const { mergeBase, reason } = await exclusion(gh, repo, { base, ...pull });
     if (!reason) {
-      await awaitChecks(gh, repo, { ...pull, mergeBase, checks: policy.checks, since }, clock);
+      await awaitChecks(gh, repo, { pr, ...pull, mergeBase, checks: policy.checks, since }, clock);
       if (policy.reviewRequired) await requireReview(gh, repo, pr, head);
     }
     await readyPull(gh, repo, { pr, head, since });
