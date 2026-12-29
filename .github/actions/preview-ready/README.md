@@ -63,6 +63,7 @@ jobs:
 | --- | --- | --- |
 | `github-token` | yes | The built-in token of the job. |
 | `pr-number` | yes | The pull request to select. For an event, it must be the pull request of the event. |
+| `initial-tip` | no | Full commit ID of a confirmed existing deployment before the first selection. |
 | `failed-run-id` | no | For a dispatch only, the run whose build failed. |
 
 ## Outputs
@@ -96,12 +97,24 @@ GitHub lists a maximum of 300 files in a comparison. At that limit, the action d
 
 Immediately before the write, the action reads all of these again. If an input changed, it writes nothing.
 
+## An existing branch
+
+If the standing branch predates the workflow, reconcile the branch history and live assignment with the repository owner.
+Check for active builds and reviews. Stop if any operation remains unresolved.
+Pin the confirmed commit as a literal `initial-tip` in the trusted caller on `main`.
+Never take this value from a pull request or a dispatch input.
+
+Without a selection record, the action requires that exact tip and a successful deployment status.
+The first selection creates a child commit even when the trees match. It never treats the old deployment as a review.
+A recorded selection takes precedence over the pin. Remove the pin after the first successful selection.
+If the records expire and someone restores the old commit, a remaining pin would let the workflow accept it again.
+
 ## The write
 
 - For a new branch, the action makes a distinct commit with the source tree and the source commit as its parent.
 - If it exists, the action makes one commit with the source tree, the source author and the current tip as its only parent.
   GitHub compares the current tip with the expected tip during the write. The action never forces a push and never deletes a branch.
-- If the tip already has the source tree and its build passed, the action reuses it and writes nothing to Git.
+- The action reuses a recorded selection only when the current tip has the source tree and its build passed.
 
 The first selection reserves the address for two hours. A correction or a repeat keeps that time.
 A return to draft or a closure ends the reservation, also if the pull request is ready again.
@@ -146,7 +159,7 @@ A run can fail after it published `written`, because the build failed or because
 | GitHub refused the write | Read the message. Do not add permissions. The built-in token cannot write a change of a workflow file. |
 | The build has no known outcome | Read the deployment in Vercel. When the build ends, dispatch the workflow. |
 
-The message `Unresolved operation` names a branch or a run that no record explains. Examples are a manual push, an expired record and a branch from before the adoption.
+The message `Unresolved operation` names a branch or a run that no record explains. Examples are a manual push, an expired record and [a branch that predates the workflow](#an-existing-branch).
 Stop new requests. Check the live assignment, outstanding builds, branch history and the trusted run records.
 
 Do not delete the branch or force a push. If the records cannot prove the current tip, keep the existing deployment path.

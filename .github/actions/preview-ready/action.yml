@@ -9,6 +9,10 @@ inputs:
   pr-number:
     description: The pull request to select
     required: true
+  initial-tip:
+    description: Exact commit of an existing deployed branch before its first selection
+    required: false
+    default: ""
   failed-run-id:
     description: For a workflow_dispatch retry, the run whose build failed
     required: false
@@ -49,6 +53,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         PR_NUMBER: ${{ inputs.pr-number }}
+        INITIAL_TIP: ${{ inputs.initial-tip }}
         FAILED_RUN_ID: ${{ inputs.failed-run-id }}
       run: node "$GITHUB_ACTION_PATH/standing.mjs" plan
     - name: Publish the Intent

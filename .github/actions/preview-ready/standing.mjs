@@ -65,7 +65,7 @@ function validRecord(record, { repo, runId, attempt }, keys) {
 const reservationStart = (record) => new Date(Date.parse(record.expiresAt) - RESERVATION).toISOString();
 const operation = ({ runId, attempt }) => `run ${runId} attempt ${attempt}`;
 
-export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = realClock }) {
+export function createStanding({ gh, repo, token, initialTip = null, fetchImpl = fetch, clock = realClock }) {
   async function download(artifact, file) {
     const url = `https://api.github.com/repos/${repo}/actions/artifacts/${artifact.id}/zip`;
     let archive;
@@ -135,7 +135,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     return { ...intent, outcome, createdAt: recorded.intent.created_at };
   }
 
-  /** The newest record that explains the current tip. A tip without one stops the request. */
+  /** Only the confirmed starting tip can predate the selection records. */
   async function currentRecord(tip) {
     const runs = await recordedRuns();
     for (const recorded of runs) {
@@ -155,7 +155,12 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
         `Unresolved operation: ${STANDING} is at ${tip}, but ${operation(record)} recorded ${record.tip}. Read Recovery in the README`,
       );
     }
-    requireThat(tip === null, `Unresolved operation: no record explains ${STANDING} at ${tip}. Read Recovery in the README`);
+    requireThat(
+      tip === initialTip,
+      initialTip
+        ? `Unresolved operation: ${STANDING} is ${tip ?? "missing"} and does not match initial-tip. Read Recovery in the README`
+        : `Unresolved operation: no record explains ${STANDING} at ${tip}. Read Recovery in the README`,
+    );
     return null;
   }
 
@@ -211,7 +216,7 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
   }
 
   /** Reuses the current tip or prepares its successor. The new commit stays unreachable until the write. */
-  async function chooseTip(selection, record, build, request) {
+  async function chooseTip(selection, record, priorTip, build, request) {
     const { runId, attempt, failedRunId } = request;
     const failed = failedRunId === null ? null : await failedTip(failedRunId);
     if (failed) {
@@ -232,10 +237,10 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
     const commit = await gh.post(`/repos/${repo}/git/commits`, {
       message: `Preview #${selection.pr} at ${selection.head}\n\nPreview-run: ${runId}-${attempt}`,
       tree: selection.tree,
-      parents: [record?.tip ?? selection.head],
+      parents: [priorTip ?? selection.head],
       author: { name, email, date },
     });
-    return { tip: commit.sha, priorTip: record?.tip ?? null };
+    return { tip: commit.sha, priorTip };
   }
 
   async function plan(request) {
@@ -268,10 +273,11 @@ export function createStanding({ gh, repo, token, fetchImpl = fetch, clock = rea
         return { decision: "excluded", reason: selection.excluded, selection };
       }
       const build = tip === null ? null : await awaitBuild(tip);
+      if (!record && tip) requireThat(build === "deployed", "The starting tip must be deployed before selection");
       const stillHeld = await activeHolder(record);
       if (competing && !stillHeld) continue;
       if ((await branchTip(gh, repo, STANDING)) !== tip) continue;
-      const chosen = await chooseTip(selection, record, build, competing ? { ...request, failedRunId: null } : request);
+      const chosen = await chooseTip(selection, record, tip, build, competing ? { ...request, failedRunId: null } : request);
       const { author: _, excluded: __, ...inputs } = selection;
       const intent = {
         repository: repo,
@@ -412,7 +418,7 @@ export async function run(phase, { env = process.env, fetchImpl, clock = realClo
   }
   const repo = env.GITHUB_REPOSITORY;
   const gh = github(env, { fetchImpl, clock });
-  const standing = createStanding({ gh, repo, token: env.GITHUB_TOKEN, fetchImpl, clock });
+  const standing = createStanding({ gh, repo, token: env.GITHUB_TOKEN, initialTip: env.INITIAL_TIP || null, fetchImpl, clock });
   const isEvent = env.GITHUB_EVENT_NAME === "pull_request_target";
   try {
     if (phase === "plan") {
