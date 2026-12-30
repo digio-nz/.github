@@ -29,7 +29,8 @@
         // This Codespace's own repo has write by default.
         "digio-nz/digio-os": { "permissions": { "contents": "read", "issues": "write", "pull_requests": "write" } },
         "digio-nz/digio-notes": { "permissions": { "contents": "write", "pull_requests": "write" } },
-        "digio-nz/dotfiles": { "permissions": { "contents": "write", "pull_requests": "write" } }
+        "digio-nz/dotfiles": { "permissions": { "contents": "write", "pull_requests": "write" } },
+        "digio-nz/digio-skills": { "permissions": { "contents": "write", "pull_requests": "write" } }
       }
     }
   },
