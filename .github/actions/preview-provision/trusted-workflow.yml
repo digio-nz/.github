@@ -85,7 +85,7 @@ jobs:
       ((!inputs.adoption && needs.dependencies.result == 'skipped') ||
       (inputs.adoption && needs.dependencies.result == 'success' && needs.driver.result == 'success' &&
       needs.driver.outputs.attempt == github.run_attempt &&
-      needs.dependencies.outputs.attempt == github.run_attempt && startsWith(inputs.selector, 'pr:'))) &&
+      needs.dependencies.outputs.attempt == github.run_attempt)) &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request_target' &&
@@ -135,3 +135,15 @@ jobs:
         with:
           mode: apply
           selector: ${{ github.event_name == 'workflow_dispatch' && inputs.selector || github.event_name == 'pull_request_target' && format('branch:{0}', github.event.pull_request.head.ref) || github.event.workflow_run.path == '.github/workflows/standing-preview.yml' && 'standing-preview' || 'no-selector' }}
+
+  reject:
+    needs: provision
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.adoption &&
+      needs.provision.result == 'skipped'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::Adoption skipped. Dispatch on main and rerun all jobs together."
+          exit 1

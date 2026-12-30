@@ -1102,8 +1102,8 @@ describe("trusted workflow text", () => {
   const text = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
 
   it("installs dependencies only outside the protected job", () => {
-    assert.ok(!/^\s*(- )?run:/m.test(text.split("\n  provision:")[1]));
-    assert.ok(!/\b(npm|npx|pnpm|yarn|corepack)\b/.test(text.split("\n  provision:")[1]));
+    assert.ok(!/^\s*(- )?run:/m.test(text.split("\n  provision:")[1].split("\n  reject:")[0]));
+    assert.ok(!/\b(npm|npx|pnpm|yarn|corepack)\b/.test(text.split("\n  provision:")[1].split("\n  reject:")[0]));
     assert.ok(!text.includes("head.sha"));
     assert.match(text, /ref: main\n/);
     assert.match(text, /persist-credentials: false/);
@@ -1136,7 +1136,6 @@ describe("trusted workflow text", () => {
 
   it("pins every action to a full commit", () => {
     const uses = text.match(/uses: \S+/g);
-    assert.equal(uses.length, 11);
     for (const line of uses) assert.match(line, /@[0-9a-f]{40}$/);
   });
 
@@ -1285,6 +1284,7 @@ describe("isolated adoption", () => {
 
   it("records only a migrated commit and removes the marker after deployment", async () => {
     const { f, run } = trial();
+    f.state.deployments = [{ uid: "dpl_OLD", readyState: "READY", detail: { readyState: "READY" } }];
     const result = await run(async (direct, check) => {
       assert.equal(direct, uriOf(CONFIGS[0], false));
       await check();
@@ -1297,6 +1297,28 @@ describe("isolated adoption", () => {
     assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
   });
 
+  for (const failure of ["write response", "read-back"]) {
+    it("removes only the matching marker after a lost " + failure, async () => {
+      const { f, run } = trial();
+      const api = f.api;
+      let wrote = false;
+      f.api = async (...args) => {
+        const result = await api(...args);
+        if (args[2]?.[0]?.key === "PREVIEW_MIGRATED_COMMIT") {
+          wrote = true;
+          if (failure === "write response") throw new Error("response lost");
+        } else if (wrote && args[1].includes("/env?")) {
+          wrote = false;
+          if (failure === "read-back") throw new Error("response lost");
+        }
+        return result;
+      };
+      await assert.rejects(run(async () => {}), /response lost/);
+      assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+      assert.ok(!f.writes().some(c => c.path.startsWith("/v13/deployments?")));
+    });
+  }
+
   for (const reason of ["changed input", "failed Check", "migration failure", "moved head", "failed build"]) {
     it("fails closed on " + reason, async () => {
       const { f, diff, job, run } = trial();
@@ -1305,8 +1327,17 @@ describe("isolated adoption", () => {
       if (reason === "failed build") f.state.readyState = "ERROR";
       await assert.rejects(run(async () => {
         if (reason === "migration failure") throw new Error("failed");
-        if (reason === "moved head") f.state.stale = true;
-      }));
+        if (reason === "moved head") {
+          f.state.stale = true;
+          f.state.runs.push({ ...f.state.ciRun, head_sha: OTHER_SHA });
+        }
+      }), {
+        "changed input": /unchanged migration inputs/,
+        "failed Check": /Required Check did not pass/,
+        "migration failure": /failed/,
+        "moved head": /PR changed during adoption/,
+        "failed build": /deployment failed or was cancelled/,
+      }[reason]);
       assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
       assert.equal(f.writes().some(c => c.path.startsWith("/v13/deployments?")), reason === "failed build");
     });

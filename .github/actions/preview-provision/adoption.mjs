@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { migrationTags, loadClient } from "../migrate-locked/migrate-locked.mjs";
 import { migratePreview } from "./migration.mjs";
 
+export class AdoptionError extends Error {}
+
 function check(value, message) {
-  if (!value) throw new Error(message);
+  if (!value) throw new AdoptionError(message);
 }
 
 export function authorize(env, config, selector) {
@@ -44,7 +46,7 @@ export function history(root) {
   return [...tags.keys()].map((hash, i) => ({ hash, stamp: String(entries[i].when) }));
 }
 
-export async function verifyMigration({ direct, key, expected, recheck, Client, cwd, migrate = migratePreview }) {
+export async function verifyMigration({ direct, key, expected, recheck, Client, cwd, signal, migrate = migratePreview }) {
   let verified = false;
   async function compare(client, final) {
     const { rows } = await client.query(
@@ -55,7 +57,7 @@ export async function verifyMigration({ direct, key, expected, recheck, Client, 
       "Unexpected migration history");
   }
   await migrate({
-    cwd, Client,
+    cwd, Client, signal,
     env: { GITHUB_ACTIONS: "true", MIGRATE_DATABASE_URL: direct, LOCK_KEY: key, HEM_MIGRATION_TARGET: "preview" },
     beforeMigrate: async client => { await recheck(); await compare(client, false); },
     afterMigrate: async client => { await compare(client, true); verified = true; },
@@ -63,7 +65,7 @@ export async function verifyMigration({ direct, key, expected, recheck, Client, 
   check(verified, "Missing locked migration proof");
 }
 
-export async function migrateCandidate(direct, recheck) {
+export async function migrateCandidate(direct, recheck, signal) {
   const cwd = process.cwd();
   const temp = process.env.RUNNER_TEMP;
   const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -72,6 +74,6 @@ export async function migrateCandidate(direct, recheck) {
   const release = readFileSync(".github/workflows/release-manual.yml", "utf8");
   const keys = [...release.matchAll(/^ +lock-key: "(\d+)"$/gm)];
   check(keys.length === 1, "Missing or ambiguous release lock");
-  await verifyMigration({ direct, key: keys[0][1], expected: history(cwd), recheck, cwd,
+  await verifyMigration({ direct, key: keys[0][1], expected: history(cwd), recheck, cwd, signal,
     Client: loadClient(join(temp, "preview-driver")) });
 }

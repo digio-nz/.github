@@ -95,7 +95,7 @@ Exit codes: 0 success, 1 a finding, 2 invalid usage or configuration, 3 an exter
 ## Prerequisites for a product
 
 1. Prove the root's content without printing row values. An independent project and a branch name are not content proof. Record the comparison's coverage and negative control.
-2. Review the product's change, and pin this action to a commit on this repository's `main`.
+2. Review the product's change, and pin this action to a commit on this repository's `task-preview-v1`.
 3. Create a Neon API key restricted to the Preview project and a Vercel token restricted to the product's project. Do not reuse a Production release token.
    Besides its reads and writes, the cleanup needs the Neon key to delete a branch, and the Vercel token to delete a project variable and a deployment.
 4. Store both in the 1Password Environment `<repo>-ci-preview`, under the names `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`. Make a service account that reads only that Environment. Set its token as the secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` of the GitHub environment `preview-provision`, through stdin, never through arguments, files or logs.
@@ -142,4 +142,5 @@ The protected job checks the current PR, its required Check and the isolated end
 It runs the migrations of main in a container under the release lock.
 It checks the full migration history before it sets `PREVIEW_MIGRATED_COMMIT` for that PR branch.
 It removes that variable after the build and checks Production again.
-If a run stops before removal, inspect the branch, commit and variable scope before a retry.
+If a run stops before removal, check the branch, commit and variable scope.
+With owner approval, remove only the matching marker before a retry.
