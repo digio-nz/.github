@@ -9,6 +9,10 @@ inputs:
   pr-number:
     description: The pull request to select
     required: true
+  restore-main:
+    description: For an approved dispatch only, the full checked main commit of the merged pull request
+    required: false
+    default: ""
   initial-tip:
     description: Exact commit of an existing deployed branch before its first selection
     required: false
@@ -53,6 +57,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         PR_NUMBER: ${{ inputs.pr-number }}
+        RESTORE_MAIN: ${{ inputs.restore-main }}
         INITIAL_TIP: ${{ inputs.initial-tip }}
         FAILED_RUN_ID: ${{ inputs.failed-run-id }}
       run: node "$GITHUB_ACTION_PATH/standing.mjs" plan

@@ -94,6 +94,11 @@ export async function readRequest(env, event, gh) {
     isEvent: env.GITHUB_EVENT_NAME === "pull_request_target",
     head: null,
   };
+  if (env.RESTORE_MAIN) {
+    requireThat(env.GITHUB_EVENT_NAME === "workflow_dispatch", "Restoration requires workflow_dispatch", 2);
+    requireThat(SHA.test(env.RESTORE_MAIN) && env.RESTORE_MAIN === request.workflowSha, "Restoration requires the current main commit", 2);
+    request.restoreMain = env.RESTORE_MAIN;
+  }
   if (request.isEvent) {
     requireThat(EVENT_ACTIONS.includes(event.action), `Unsupported pull request action ${event.action}`, 2);
     requireThat(event.pull_request?.number === request.pr, "pr-number differs from the pull request of the event", 2);
@@ -298,6 +303,29 @@ async function requireReview(gh, repo, pr, head) {
     else stale = true;
   }
   requireThat(passed, `The required review of ${head} is ${stale ? "stale" : "missing"}`);
+}
+
+export async function selectMain(gh, repo, pr, main) {
+  const pull = await gh.get(`/repos/${repo}/pulls/${pr}`);
+  requireThat(pull.merged === true && pull.state === "closed" && pull.base?.ref === "main" &&
+    pull.base.repo?.full_name === repo && pull.merge_commit_sha === main, `#${pr} must have merged as ${main}`);
+  const { checks } = await readPolicy(gh, repo, main);
+  const runs = await gh.list(`/repos/${repo}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${main}`, "workflow_runs");
+  const run = runs.filter(item => item.path === CI && item.event === "merge_group" &&
+    item.head_sha === main && item.head_repository?.full_name === repo &&
+    item.head_branch?.startsWith("gh-readonly-queue/main/")).sort((a,b) => b.id - a.id)[0];
+  requireThat(run?.status === "completed" && run.conclusion === "success", `Missing successful queue run for ${main}`);
+  const jobs = await gh.list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs");
+  for (const name of checks) {
+    const matches = jobs.filter(job => job.name === name);
+    requireThat(matches.length === 1 && matches[0].head_sha === main && matches[0].conclusion === "success" &&
+      matches[0].steps?.some(step => step.name === `Verify source ${main}` && step.conclusion === "success"),
+      `Missing queue check ${name} for ${main}`);
+  }
+  const commit = await gh.get(`/repos/${repo}/git/commits/${main}`);
+  requireThat(SHA.test(commit.tree?.sha ?? ""), `${main} has no tree`, 3);
+  requireThat(await branchTip(gh, repo, "main") === main, `${main} is not current main`);
+  return {pr, base:main, head:main, tree:commit.tree.sha, author:commit.author};
 }
 
 /**
