@@ -146,7 +146,7 @@ it("keeps db:migrate fixed and omits non-Preview targets", async (t) => {
 
 it("removes a failed migration before closing the session without verifying success", async (t) => {
   const { events, run } = fixture(t, "exit 19");
-  await assert.rejects(run(), { code: 19, message: /failed at migrate/ });
+  await assert.rejects(run(), { code: 19, message: /failed at migrate with exit status 19$/ });
   assert.deepEqual(events, ["locked", "checked", "ended"]);
 });
 
@@ -167,7 +167,7 @@ it("removes the container on lock loss while the Docker client is waiting", { ti
 it("preserves a Docker startup failure when there is no container to remove", async (t) => {
   const { cwd, events, run } = fixture(t, "exit 0");
   writeFileSync(join(cwd, "fail-start"), "");
-  await assert.rejects(run(), { code: 125, message: /failed at start/ });
+  await assert.rejects(run(), { code: 125, message: /failed at start with exit status 125$/ });
   assert.deepEqual(events, []);
   assert.ok(!existsSync(join(cwd, "started")));
 });

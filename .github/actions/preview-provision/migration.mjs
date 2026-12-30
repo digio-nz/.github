@@ -20,7 +20,8 @@ export async function migratePreview(options) {
           throw Object.assign(new ReleaseError(reason), { name: "AbortError" });
         }
         const step = args[0] === "run" ? "start" : args.includes("node") ? "migrate" : "unpack";
-        throw Object.assign(new ReleaseError("Preview migration container failed at " + step), { code: error.code });
+        const status = Number.isInteger(error.code) ? " with exit status " + error.code : "";
+        throw Object.assign(new ReleaseError("Preview migration container failed at " + step + status), { code: error.code });
       });
   };
   options.signal?.throwIfAborted();
