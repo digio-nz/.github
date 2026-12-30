@@ -19,7 +19,7 @@ export function authorize(env, config, selector) {
 }
 
 // The migration runs from main. Only delivery files can differ in the candidate.
-export async function verifyCandidate(api, repo, sha, base) {
+export async function verifyCandidate(api, repo, { sha, branch, repoId }, base, number) {
   const prefix = "/repos/" + repo;
   const main = await api("github", prefix + "/git/ref/heads/main");
   check(main.object.sha === base, "Main changed before adoption");
@@ -31,7 +31,11 @@ export async function verifyCandidate(api, repo, sha, base) {
     "Adoption requires current main and unchanged migration inputs");
   const runs = await api("github", prefix + "/actions/workflows/ci.yml/runs?event=pull_request&head_sha=" + sha);
   const run = runs.workflow_runs[0];
-  check(run?.head_sha === sha && run.status === "completed" && run.conclusion === "success" &&
+  check(run?.head_branch === branch && run.pull_requests?.some(pr =>
+    pr.number === number && pr.head?.sha === sha && pr.head?.repo?.id === repoId &&
+    pr.base?.ref === "main" && pr.base.sha === base && pr.base.repo?.id === repoId),
+    "Latest CI does not cover this PR on current main");
+  check(run.head_sha === sha && run.status === "completed" && run.conclusion === "success" &&
     run.event === "pull_request" && run.head_repository.full_name === repo &&
     run.path === ".github/workflows/ci.yml", "Latest PR CI must pass");
   const jobs = await api("github", prefix + "/actions/runs/" + run.id + "/jobs");

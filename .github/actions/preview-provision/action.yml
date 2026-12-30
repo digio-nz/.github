@@ -24,4 +24,4 @@ runs:
         MODE: ${{ inputs.mode }}
         SELECTOR: ${{ inputs.selector }}
         ROOT: ${{ inputs.root }}
-      run: bash "$GITHUB_ACTION_PATH/run.sh"
+      run: exec bash "$GITHUB_ACTION_PATH/run.sh"

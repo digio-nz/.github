@@ -146,14 +146,14 @@ it("keeps db:migrate fixed and omits non-Preview targets", async (t) => {
 
 it("removes a failed migration before closing the session without verifying success", async (t) => {
   const { events, run } = fixture(t, "exit 19");
-  await assert.rejects(run(), { code: 19 });
+  await assert.rejects(run(), { code: 19, message: /failed at migrate/ });
   assert.deepEqual(events, ["locked", "checked", "ended"]);
 });
 
 it("removes the container on lock loss while the Docker client is waiting", { timeout: 10000 }, async (t) => {
   const { cwd, events, run, session } = fixture(t, "exit 0");
   writeFileSync(join(cwd, "wait"), "");
-  const failed = assert.rejects(run(), { name: "AbortError" });
+  const failed = assert.rejects(run(), { name: "AbortError", message: /lost its lock/ });
   const deadline = Date.now() + 5000;
   while (!existsSync(join(cwd, "started"))) {
     assert.ok(Date.now() < deadline, "Docker client did not start the migration");
@@ -167,7 +167,7 @@ it("removes the container on lock loss while the Docker client is waiting", { ti
 it("preserves a Docker startup failure when there is no container to remove", async (t) => {
   const { cwd, events, run } = fixture(t, "exit 0");
   writeFileSync(join(cwd, "fail-start"), "");
-  await assert.rejects(run(), { code: 125 });
+  await assert.rejects(run(), { code: 125, message: /failed at start/ });
   assert.deepEqual(events, []);
   assert.ok(!existsSync(join(cwd, "started")));
 });

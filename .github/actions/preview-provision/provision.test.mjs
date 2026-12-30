@@ -1,7 +1,7 @@
 // Offline fixtures only: stub APIs, no network and no credential.
 // PREVIEW_PROVISION_CONFIGS adds real product configurations, separated by ":".
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -206,8 +207,12 @@ function fixture(config) {
       const start = (Number(query.get("page")) - 1) * size;
       result = state.files.slice(start, start + size);
     } else if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
-      const sha = new URLSearchParams(path.split("?")[1]).get("head_sha");
-      result = { workflow_runs: state.runs.filter((run) => run.head_sha === sha) };
+      const query = new URLSearchParams(path.split("?")[1]);
+      const sha = query.get("head_sha");
+      const size = Number(query.get("per_page"));
+      const start = (Number(query.get("page") ?? 1) - 1) * size;
+      const runs = query.has("status") ? state.filteredRuns ?? state.runs : state.runs;
+      result = { workflow_runs: runs.filter((run) => run.head_sha === sha).slice(start, start + size) };
     } else if (service === "github" && path === `/repos/${repo}/actions/runs/555`)
       result = state.ciRun;
     else if (service === "github" && path.startsWith(`/repos/${repo}/pulls?`))
@@ -450,15 +455,39 @@ for (const config of CONFIGS) {
       });
     }
 
+    it("finds CI when GitHub's success filter returns only another workflow", async () => {
+      const f = fixture(config);
+      const other = { ...f.state.ciRun, id: 557, path: ".github/workflows/other.yml" };
+      f.state.filteredRuns = [other];
+      f.state.runs = [other, f.state.ciRun];
+      const result = await provisionPreview(f.api, config, "apply", PR);
+      assert.equal(result.deploymentId, "dpl_TEST");
+    });
+
+    it("finds CI after a full page of failed runs", async () => {
+      const f = fixture(config);
+      const failed = Array.from({ length: 100 }, (_, id) => ({
+        ...f.state.ciRun,
+        id,
+        conclusion: "failure",
+      }));
+      f.state.runs = [...failed, f.state.ciRun];
+      const result = await provisionPreview(f.api, config, "apply", PR);
+      assert.equal(result.deploymentId, "dpl_TEST");
+    });
+
     const prProof = (s, change) => (s.runs = [{ ...s.ciRun, ...change(s.ciRun) }]);
     const proofRefusals = {
       "missing CI proof": (s) => (s.runs = []),
+      "two pages without a successful CI run": (s) =>
+        (s.runs = Array.from({ length: 101 }, (_, id) => ({ ...s.ciRun, id, conclusion: "failure" }))),
       "failed CI": (s) => prProof(s, () => ({ conclusion: "failure" })),
       "cancelled CI": (s) => prProof(s, () => ({ conclusion: "cancelled" })),
       "CI still running": (s) => prProof(s, () => ({ status: "in_progress", conclusion: null })),
       "a workflow named CI at another path": (s) =>
         prProof(s, () => ({ path: ".github/workflows/other.yml" })),
       "CI from a fork": (s) => prProof(s, () => ({ head_repository: { full_name: "outside/x" } })),
+      "CI in another repository": (s) => prProof(s, () => ({ repository: { full_name: "other/y" } })),
       "CI for an older head": (s) => prProof(s, () => ({ head_sha: OTHER_SHA })),
       "merge-group proof for a PR": (s) => prProof(s, () => ({ event: "merge_group" })),
     };
@@ -1271,6 +1300,8 @@ describe("isolated adoption", () => {
     const diff = { status: "ahead", merge_base_commit: { sha: OTHER_SHA },
       files: [{ filename: "scripts/release/vercel-build.sh" }] };
     const job = { name: "Check", conclusion: "success" };
+    f.state.ciRun.pull_requests = [{ number: 7, head: { sha: SHA, repo: { id: 42 } },
+      base: { ref: "main", sha: OTHER_SHA, repo: { id: 42 } } }];
     const api = async (service, path, ...args) => {
       if (path.endsWith("/git/ref/heads/main")) return { object: { sha: OTHER_SHA } };
       if (path.includes("/compare/")) return diff;
@@ -1291,11 +1322,33 @@ describe("isolated adoption", () => {
       assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
     });
     assert.equal(result.deploymentId, "dpl_TEST");
+    const creation = f.writes().find(call => call.path.startsWith("/v13/deployments?"));
+    assert.equal(new URLSearchParams(creation.path.split("?")[1]).get("forceNew"), "1");
     const marker = f.writes().find(call => call.body?.[0]?.key === "PREVIEW_MIGRATED_COMMIT");
     assert.deepEqual(marker.body, [{ key: "PREVIEW_MIGRATED_COMMIT", type: "plain", value: SHA,
       target: ["preview"], gitBranch: FEATURE }]);
     assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
   });
+
+  it("leaves another branch's migration marker alone", async () => {
+    const { f, run } = trial();
+    const other = { key: "PREVIEW_MIGRATED_COMMIT", id: "other", gitBranch: "other",
+      target: ["preview"], value: OTHER_SHA, type: "plain" };
+    f.state.envs.push(other);
+    await run(async () => {});
+    assert.deepEqual(f.state.envs.filter(e => e.key === other.key), [other]);
+  });
+
+  for (const patch of [{ number: 8 }, { base: { ref: "other" } }, { base: { sha: SHA } }]) {
+    it("rejects a different PR or base " + JSON.stringify(patch), async () => {
+      const { f, run } = trial();
+      const pr = f.state.ciRun.pull_requests[0];
+      pr.number = patch.number ?? pr.number;
+      Object.assign(pr.base, patch.base);
+      await assert.rejects(run(async () => {}), /CI does not cover this PR/);
+      assert.deepEqual(f.writes(), []);
+    });
+  }
 
   for (const failure of ["write response", "read-back"]) {
     it("removes only the matching marker after a lost " + failure, async () => {
@@ -1343,3 +1396,30 @@ describe("isolated adoption", () => {
     });
   }
 });
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  it("passes " + signal + " through the action entry point", { timeout: 5000 }, async t => {
+    const root = mkdtempSync(join(tmpdir(), "preview-signal-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    copyFileSync(join(HERE, "run.sh"), join(root, "run.sh"));
+    mkdirSync(join(root, "scripts/secrets"), { recursive: true });
+    writeFileSync(join(root, "scripts/secrets/environments.json"),
+      JSON.stringify({ environments: { "demo-ci-preview": "fixture" } }));
+    writeFileSync(join(root, "op"), '#!/bin/sh\nshift 4\nexec "$@"\n', { mode: 0o755 });
+    writeFileSync(join(root, "provision.mjs"), `
+      process.on("${signal}", () => process.exit(0));
+      setTimeout(() => process.exit(1), 2500);
+      console.log("ready");
+    `);
+    const command = readFileSync(join(HERE, "action.yml"), "utf8").match(/^ +run: (.+)$/m)[1];
+    const child = spawn("bash", ["-c", command], { env: {
+      PATH: root + ":" + process.env.PATH, GITHUB_ACTION_PATH: root, ROOT: root,
+      MODE: "apply", SELECTOR: "pr:7", OP_SERVICE_ACCOUNT_TOKEN: "fixture", GITHUB_REPOSITORY: "example/demo",
+    } });
+    const done = once(child, "exit");
+    const [ready] = await once(child.stdout, "data");
+    assert.equal(ready.toString().trim(), "ready");
+    child.kill(signal);
+    assert.deepEqual(await done, [0, null]);
+  });
+}

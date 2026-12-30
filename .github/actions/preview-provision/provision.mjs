@@ -2,6 +2,7 @@
 // and delete them when the git branch has no open PR. No request writes or deletes a
 // Production resource or promotes a deployment.
 // README.md owns the contract. Run with Node 24 and no installed dependencies.
+import { ReleaseError } from "../release-lib/common.mjs";
 import { AdoptionError, authorize, migrateCandidate, verifyCandidate } from "./adoption.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
@@ -120,13 +121,17 @@ function isCiProof(run, repo, sha, events) {
 }
 
 async function requireCiProof(api, repo, sha, events) {
-  const query = new URLSearchParams({ head_sha: sha, per_page: "100" });
-  const { workflow_runs: runs } = await api("github", `/repos/${repo}/actions/runs?${query}`);
-  requireThat(Array.isArray(runs), "GitHub workflow run inventory is missing");
-  requireThat(
-    runs.some((run) => isCiProof(run, repo, sha, events)),
-    `No successful ${CI_PATH} run (${events.join(" or ")}) proves ${sha}`,
-  );
+  // GitHub's status filter can omit successful runs. Check the conclusion in isCiProof.
+  const pageSize = 100;
+  const query = new URLSearchParams({ head_sha: sha, per_page: String(pageSize) });
+  for (let page = 1; ; page++) {
+    query.set("page", String(page));
+    const { workflow_runs: runs } = await api("github", `/repos/${repo}/actions/runs?${query}`);
+    requireThat(Array.isArray(runs), "GitHub workflow run inventory is missing");
+    if (runs.some((run) => isCiProof(run, repo, sha, events))) return;
+    if (runs.length < pageSize) break;
+  }
+  throw new ProvisionError(`No successful ${CI_PATH} run (${events.join(" or ")}) proves ${sha}`);
 }
 
 /** Refuses main, the standing branch, a merge-queue branch and a ref alias before any request. */
@@ -444,7 +449,7 @@ async function deployExactHead(api, config, selection, branch, endpoint, before,
   const { project, team, name } = config.vercel;
   const deployment =
     (adoption ? null : await findReusable(api, config, selection, branch, endpoint)) ??
-    (await api("vercel", `/v13/deployments?teamId=${team}`, {
+    (await api("vercel", `/v13/deployments?teamId=${team}${adoption ? "&forceNew=1" : ""}`, {
       name,
       project,
       gitSource: {
@@ -491,7 +496,8 @@ const proofKey = "PREVIEW_MIGRATED_COMMIT";
 
 export async function withProof(api, config, selection, before, deploy) {
   const { project, team } = config.vercel;
-  const marker = snap => snap.envs.filter(e => e.key === proofKey);
+  const marker = snap => snap.envs.filter(e => e.key === proofKey &&
+    (!e.gitBranch || e.gitBranch === selection.branch));
   requireThat(!marker(before).length, "Existing migration marker requires inspection");
   let id;
   function owned(snap) {
@@ -536,7 +542,7 @@ export async function provisionPreview(api, config, mode, selector, adoption = n
   const verify = async () => {
     if (!adoption) return;
     requireThat(!adoption.signal?.aborted, "Adoption cancelled");
-    await verifyCandidate(api, config.repo, selection.sha, adoption.base);
+    await verifyCandidate(api, config.repo, selection, adoption.base, Number(selector.slice(3)));
     requireThat(JSON.stringify(await selectPreview(api, config, selector)) === JSON.stringify(selection),
       "PR changed during adoption");
   };
@@ -871,9 +877,10 @@ async function main(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main(process.argv.slice(2)).catch((error) => {
-    console.error(
-      `[preview-provision] ${error instanceof ProvisionError || error instanceof AdoptionError ? error.message : "Provisioning failed"}`,
-    );
+    const safe = error instanceof ProvisionError || error instanceof AdoptionError ||
+      error instanceof ReleaseError || (process.env.ADOPTION !== "true" && error instanceof Error);
+    const failure = error?.name === "AbortError" ? "Adoption cancelled" : "Provisioning failed";
+    console.error(`[preview-provision] ${safe ? error.message : failure}`);
     process.exitCode = error instanceof ProvisionError ? error.exitCode : 1;
   });
 }
