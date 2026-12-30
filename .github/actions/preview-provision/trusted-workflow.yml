@@ -1,4 +1,4 @@
-# Trusted Preview provisioning and cleanup: no PR checkout, dependency install or Production write.
+# Trusted Preview provisioning and cleanup: no PR checkout or Production write.
 # The shared action refuses a copy of this file that differs from its own, apart from the action pin.
 name: Preview provision
 
@@ -10,6 +10,10 @@ on:
     types: [closed]
   workflow_dispatch:
     inputs:
+      adoption:
+        description: Verify a PR with unchanged migration inputs before the switch to standing builds
+        type: boolean
+        default: false
       selector:
         description: "pr:<number>, standing-preview or branch:<name>"
         required: true
@@ -23,9 +27,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  dependencies:
+    if: github.event_name == 'workflow_dispatch' && inputs.adoption && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      archive: ${{ steps.archive.outputs.artifact-id }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://npm.pkg.github.com
+          scope: "@digio-nz"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+      - run: tar -cf "$RUNNER_TEMP/migration-deps.tar" node_modules
+      - id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: migration-deps-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+          path: ${{ runner.temp }}/migration-deps.tar
+
+  driver:
+    if: github.event_name == 'workflow_dispatch' && inputs.adoption && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      archive: ${{ steps.archive.outputs.artifact-id }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: digio-nz/.github/.github/actions/preview-provision/driver@0000000000000000000000000000000000000000
+      - id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preview-driver-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/preview-driver
+
   provision:
+    needs: [dependencies, driver]
     # The provisioner proves CI through the API; these conditions only skip events that cannot qualify.
     if: >-
+      !cancelled() &&
+      ((!inputs.adoption && needs.dependencies.result == 'skipped') ||
+      (inputs.adoption && needs.dependencies.result == 'success' && needs.driver.result == 'success' &&
+      needs.driver.outputs.attempt == github.run_attempt &&
+      needs.dependencies.outputs.attempt == github.run_attempt && startsWith(inputs.selector, 'pr:'))) &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request_target' &&
@@ -52,10 +112,24 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - if: inputs.adoption
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.dependencies.outputs.archive || 'invalid' }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/dependencies
+      - if: inputs.adoption
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.driver.outputs.archive || 'invalid' }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/preview-driver/node_modules
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
       - name: Provision or clean up Preview
         uses: digio-nz/.github/.github/actions/preview-provision@0000000000000000000000000000000000000000
         env:
+          ADOPTION: ${{ inputs.adoption }}
+          REQUESTER_ID: ${{ vars.PREVIEW_REQUESTER_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_PREVIEW_SERVICE_ACCOUNT_TOKEN }}
         with:

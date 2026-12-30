@@ -30,4 +30,4 @@ jobs:
         with:
           node-version: "26"
       - name: Self-Test the Provisioner
-        run: node --test .github/actions/preview-provision/provision.test.mjs
+        run: node --test .github/actions/preview-provision/*.test.mjs

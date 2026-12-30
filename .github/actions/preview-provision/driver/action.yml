@@ -1,0 +1,10 @@
+name: Prepare the database driver
+description: Install the pinned client outside the protected job.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npm ci --ignore-scripts --no-audit --no-fund
+        mv node_modules "$RUNNER_TEMP/preview-driver"

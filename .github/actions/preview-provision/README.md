@@ -64,7 +64,7 @@ A run that the job skips, such as the close of a fork PR, gets a concurrency gro
 
 ## Security boundaries
 
-- The workflow runs reviewed `main` code on a GitHub-hosted runner. It checks out no PR code and installs no dependencies.
+- The workflow runs reviewed `main` code on a GitHub-hosted runner. The protected job checks out no PR code and installs no dependencies.
 - The cleanup wakes on `pull_request_target`, which runs the workflow file of the default branch with the default branch as its ref, so the main-only environment admits it. A `pull_request` run would use the PR's own workflow file. The cleanup reads only the branch name from the event, and it skips a fork PR and a PR into another base. It installs the 1Password CLI, and exposes its credentials only to this action.
 - The GitHub environment `preview-provision` allows only `main`. It holds one secret, `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`, the token of a 1Password service account that reads only the Environment `<repo>-ci-preview`.
 - That Environment holds `NEON_PREVIEW_API_KEY`, scoped to the product's Preview project, and `VERCEL_PREVIEW_TOKEN`, scoped to the product's Vercel project. `run.sh` reads both with `op run` for the one process of the provisioner, which does not get the 1Password token.
@@ -129,3 +129,17 @@ If provisioning fails, keep Preview login disabled and repair the Preview-only c
 A lost branch-create response triggers a fresh inventory read, not a reset. Retries reuse a valid database branch. They reuse a live deployment of the same head, and request a new deployment after an error.
 
 If a later push edits a migration that already ran on `preview/<git branch>`, do not reset the seeded `preview` root or `preview/standing-preview`. Recover with the existing cleanup flow: close the PR and wait until the automatic cleanup run of **Preview provision** finishes green so `preview/<git branch>`, its branch-scoped variables and its Preview deployments are gone. Do not reopen the PR before cleanup completes, or cleanup refuses the open PR. Then reopen the PR and dispatch `pr:<number>` again (or push the commits to a new PR branch and close the old PR so cleanup deletes the old branch).
+
+## Verify a PR before switching to standing builds
+
+This version supports the existing PR and standing triggers.
+Pin both actions to the same commit.
+For a PR that changes only delivery files, the configured requester can dispatch from current main with `adoption=true` and `selector=pr:<number>`.
+Set `PREVIEW_REQUESTER_ID` to the numeric GitHub ID of the requester.
+
+Two jobs prepare the database driver and product dependencies without provider credentials.
+The protected job checks the current PR, its required Check and the isolated endpoint.
+It runs the migrations of main in a container under the release lock.
+It checks the full migration history before it sets `PREVIEW_MIGRATED_COMMIT` for that PR branch.
+It removes that variable after the build and checks Production again.
+If a run stops before removal, inspect the branch, commit and variable scope before a retry.

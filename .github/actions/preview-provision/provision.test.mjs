@@ -229,7 +229,7 @@ function fixture(config) {
           );
           const replacement = {
             ...env,
-            id: existing?.id ?? `preview-${i}`,
+            id: existing?.id ?? `preview-${state.envs.length}-${i}`,
             ...(state.coupledReadBack ? { configurationId: "icfg_coupled" } : {}),
           };
           if (existing) Object.assign(existing, replacement);
@@ -1065,7 +1065,7 @@ describe("action entry point", () => {
     return spawnSync("bash", [join(root, "run.sh")], {
       encoding: "utf8",
       env: {
-        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:${process.env.PATH}`,
         GITHUB_REPOSITORY: "example-org/demo",
         MODE: "apply",
         SELECTOR: "pr:7",
@@ -1101,15 +1101,15 @@ describe("action entry point", () => {
 describe("trusted workflow text", () => {
   const text = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
 
-  it("executes no PR code and installs nothing", () => {
-    assert.ok(!/^\s*(- )?run:/m.test(text));
-    assert.ok(!/\b(npm|npx|pnpm|yarn|corepack)\b/.test(text));
+  it("installs dependencies only outside the protected job", () => {
+    assert.ok(!/^\s*(- )?run:/m.test(text.split("\n  provision:")[1]));
+    assert.ok(!/\b(npm|npx|pnpm|yarn|corepack)\b/.test(text.split("\n  provision:")[1]));
     assert.ok(!text.includes("head.sha"));
     assert.match(text, /ref: main\n/);
     assert.match(text, /persist-credentials: false/);
     assert.match(text, /package-manager-cache: false/);
     assert.ok(!text.includes("\n  pull_request:\n"));
-    assert.deepEqual(text.match(/^\s*(ref|repository):.*$/gm), ["          ref: main"]);
+    assert.deepEqual(text.match(/^\s*(ref|repository):.*$/gm), ["          ref: ${{ github.sha }}", "          ref: main"]);
   });
 
   it("cleans up only on the close of a same-repository PR into main, by branch", () => {
@@ -1136,7 +1136,7 @@ describe("trusted workflow text", () => {
 
   it("pins every action to a full commit", () => {
     const uses = text.match(/uses: \S+/g);
-    assert.equal(uses.length, 4);
+    assert.equal(uses.length, 11);
     for (const line of uses) assert.match(line, /@[0-9a-f]{40}$/);
   });
 
@@ -1263,4 +1263,52 @@ describe("API client", () => {
       return true;
     });
   });
+});
+
+describe("isolated adoption", () => {
+  function trial() {
+    const config = CONFIGS[0];
+    const f = fixture(config);
+    const diff = { status: "ahead", merge_base_commit: { sha: OTHER_SHA },
+      files: [{ filename: "scripts/release/vercel-build.sh" }] };
+    const job = { name: "Check", conclusion: "success" };
+    const api = async (service, path, ...args) => {
+      if (path.endsWith("/git/ref/heads/main")) return { object: { sha: OTHER_SHA } };
+      if (path.includes("/compare/")) return diff;
+      if (path.includes("/actions/workflows/")) return { workflow_runs: [f.state.ciRun] };
+      if (path.endsWith("/jobs")) return { total_count: 1, jobs: [job] };
+      return f.api(service, path, ...args);
+    };
+    const run = migrate => provisionPreview(api, config, "apply", PR, { base: OTHER_SHA, migrate });
+    return { f, diff, job, run };
+  }
+
+  it("records only a migrated commit and removes the marker after deployment", async () => {
+    const { f, run } = trial();
+    const result = await run(async (direct, check) => {
+      assert.equal(direct, uriOf(CONFIGS[0], false));
+      await check();
+      assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+    });
+    assert.equal(result.deploymentId, "dpl_TEST");
+    const marker = f.writes().find(call => call.body?.[0]?.key === "PREVIEW_MIGRATED_COMMIT");
+    assert.deepEqual(marker.body, [{ key: "PREVIEW_MIGRATED_COMMIT", type: "plain", value: SHA,
+      target: ["preview"], gitBranch: FEATURE }]);
+    assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+  });
+
+  for (const reason of ["changed input", "failed Check", "migration failure", "moved head", "failed build"]) {
+    it("fails closed on " + reason, async () => {
+      const { f, diff, job, run } = trial();
+      if (reason === "changed input") diff.files.push({ filename: "drizzle/change.sql" });
+      if (reason === "failed Check") job.conclusion = "skipped";
+      if (reason === "failed build") f.state.readyState = "ERROR";
+      await assert.rejects(run(async () => {
+        if (reason === "migration failure") throw new Error("failed");
+        if (reason === "moved head") f.state.stale = true;
+      }));
+      assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+      assert.equal(f.writes().some(c => c.path.startsWith("/v13/deployments?")), reason === "failed build");
+    });
+  }
 });

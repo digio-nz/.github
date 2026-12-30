@@ -2,6 +2,7 @@
 // and delete them when the git branch has no open PR. No request writes or deletes a
 // Production resource or promotes a deployment.
 // README.md owns the contract. Run with Node 24 and no installed dependencies.
+import { authorize, migrateCandidate, verifyCandidate } from "./adoption.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -86,7 +87,7 @@ const targets = (env) => [env.target ?? []].flat();
 
 export function assertTrustedSources(root) {
   const read = (path) => readFileSync(join(root, path), "utf8");
-  const pinless = (text) => text.replace(/(preview-provision@)[0-9a-f]{40}\b/g, "$1PIN");
+  const pinless = (text) => text.replace(/(preview-provision(?:\/driver)?@)[0-9a-f]{40}\b/g, "$1PIN");
   requireThat(
     read(SOURCES.guard) === readFileSync(join(HERE, "guard.mjs"), "utf8"),
     `${SOURCES.guard} differs from the shared guard at this action's commit`,
@@ -119,7 +120,7 @@ function isCiProof(run, repo, sha, events) {
 }
 
 async function requireCiProof(api, repo, sha, events) {
-  const query = new URLSearchParams({ head_sha: sha, status: "success", per_page: "100" });
+  const query = new URLSearchParams({ head_sha: sha, per_page: "100" });
   const { workflow_runs: runs } = await api("github", `/repos/${repo}/actions/runs?${query}`);
   requireThat(Array.isArray(runs), "GitHub workflow run inventory is missing");
   requireThat(
@@ -375,6 +376,7 @@ async function writeVariables(api, config, selection, branch, endpoint) {
     !written?.failed?.length,
     "Vercel refused a Preview variable write; response withheld",
   );
+  return direct;
 }
 
 function assertPreviewScopes(after, config, selection, endpoint) {
@@ -484,12 +486,50 @@ async function deployExactHead(api, config, selection, branch, endpoint, before)
   throw new ProvisionError("Preview deployment did not become READY within twenty minutes");
 }
 
-export async function provisionPreview(api, config, mode, selector) {
+const proofKey = "PREVIEW_MIGRATED_COMMIT";
+
+export async function withProof(api, config, selection, before, deploy) {
+  const { project, team } = config.vercel;
+  const marker = snap => snap.envs.filter(e => e.key === proofKey);
+  requireThat(!marker(before).length, "Existing migration marker requires inspection");
+  const response = await api("vercel", `/v10/projects/${project}/env?teamId=${team}`, [{
+    key: proofKey, value: selection.sha, type: "plain", target: ["preview"], gitBranch: selection.branch,
+  }]);
+  requireThat(!response?.failed?.length, "Failed to record migration");
+  const recorded = await snapshot(api, config);
+  const [entry] = marker(recorded);
+  requireThat(marker(recorded).length === 1 && entry.gitBranch === selection.branch &&
+    entry.type === "plain" && entry.value === selection.sha && !entry.configurationId &&
+    JSON.stringify(targets(entry)) === '["preview"]' && /^[a-zA-Z0-9_-]+$/.test(entry.id) &&
+    typeof entry.id === "string", "Migration marker read-back failed");
+  const path = `/v9/projects/${project}/env/${entry.id}?teamId=${team}`;
+  try {
+    assertProductionUnchanged(before, recorded, "during migration verification");
+    return await deploy();
+  } finally {
+    const current = await snapshot(api, config);
+    requireThat(marker(current).length === 1 && JSON.stringify(marker(current)[0]) === JSON.stringify(entry),
+      "Migration marker changed; inspect before retrying");
+    await api("vercel", path, undefined, "DELETE");
+    const after = await snapshot(api, config);
+    assertProductionUnchanged(before, after, "after migration verification");
+    requireThat(!marker(after).length, "Migration marker still present");
+  }
+}
+
+export async function provisionPreview(api, config, mode, selector, adoption = null) {
   requireThat(mode === "check" || mode === "apply", "Expected check or apply");
   if (selector.startsWith(BRANCH)) {
     return cleanupPreview(api, config, mode, selector.slice(BRANCH.length));
   }
   const selection = await selectPreview(api, config, selector);
+  const verify = async () => {
+    if (!adoption) return;
+    await verifyCandidate(api, config.repo, selection.sha, adoption.base);
+    requireThat(JSON.stringify(await selectPreview(api, config, selector)) === JSON.stringify(selection),
+      "PR changed during adoption");
+  };
+  await verify();
   const before = await snapshot(api, config);
   requireThat(
     Number(before.project.link.repoId) === selection.repoId,
@@ -499,7 +539,7 @@ export async function provisionPreview(api, config, mode, selector) {
   await assertRoot(api, config);
   const branch = await ensureChild(api, config, mode, `preview/${selection.branch}`);
   const endpoint = await childEndpoint(api, config, branch);
-  if (mode === "apply") await writeVariables(api, config, selection, branch, endpoint);
+  const direct = mode === "apply" && await writeVariables(api, config, selection, branch, endpoint);
   const after = await snapshot(api, config);
   assertProductionUnchanged(before, after, "during provisioning");
   assertPreviewScopes(after, config, selection, endpoint);
@@ -509,7 +549,28 @@ export async function provisionPreview(api, config, mode, selector) {
   );
   const result = { ...selection, branchId: branch.id, host: endpoint.host };
   if (mode === "check") return { ...result, verification: "metadata-only" };
-  const deployed = await deployExactHead(api, config, selection, branch, endpoint, before);
+  const deploy = () => deployExactHead(api, config, selection, branch, endpoint, before);
+  if (!adoption) return { ...result, ...await deploy() };
+  const recheck = async () => {
+    await verify();
+    await assertRoot(api, config);
+    const child = await ensureChild(api, config, "check", branch.name);
+    const current = await childEndpoint(api, config, child);
+    requireThat(child.id === branch.id && current.id === endpoint.id && current.host === endpoint.host,
+      "Preview database changed");
+    const live = await snapshot(api, config);
+    assertProductionUnchanged(before, live, "during migration");
+    assertNoUnsafeEntries(live.envs, config);
+    assertPreviewScopes(live, config, selection, endpoint);
+  };
+  await adoption.migrate(direct, recheck);
+  await recheck();
+  const deployed = await withProof(api, config, selection, after, async () => {
+    await recheck();
+    const built = await deploy();
+    await recheck();
+    return built;
+  });
   return { ...result, ...deployed };
 }
 
@@ -717,6 +778,7 @@ export function apiClient(cli) {
       3,
     );
     try {
+      if (response.status === 204 && method === "DELETE") return {};
       return await response.json();
     } catch {
       throw new ProvisionError(`${service} returned invalid JSON`, 3);
@@ -768,6 +830,15 @@ async function main(argv) {
     return;
   }
   const api = apiClient(cli);
+  if (process.env.ADOPTION === "true") {
+    authorize(process.env, config, selector);
+    requireThat(mode === "apply" && !cli, "Only the trusted dispatch can verify a migration");
+    const proof = await provisionPreview(api, config, mode, selector, {
+      base: process.env.GITHUB_SHA, migrate: migrateCandidate,
+    });
+    console.log(JSON.stringify(proof));
+    return;
+  }
   const result =
     mode === "list"
       ? (await listBranches(api, config)).map(({ id, name, project_id, parent_id }) => ({
@@ -783,7 +854,7 @@ async function main(argv) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(
-      `[preview-provision] ${error instanceof Error ? error.message : "Provisioning failed"}`,
+      `[preview-provision] ${error instanceof ProvisionError ? error.message : "Provisioning failed"}`,
     );
     process.exitCode = error instanceof ProvisionError ? error.exitCode : 1;
   });

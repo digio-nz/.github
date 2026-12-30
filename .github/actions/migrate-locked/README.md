@@ -4,10 +4,15 @@
 It runs the product's migration script under a session advisory lock, so two migrations of one database run one after the other.
 The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#migrations) owns the migration rule. [`release-lib`](../release-lib/README.md) says how the actions get their secrets.
 
-Two callers run the same script with the same lock key:
+The release and Preview callers use the same lock key:
 
 - The action migrates the Production database in a release.
-- A Vercel Preview build migrates the Preview database. See [In a Preview build](#in-a-preview-build).
+- The [standing Preview workflow](../preview-provision/README.md) migrates before requesting the build.
+  Its `beforeMigrate` callback checks the provider assignment, commit, endpoint and rehearsal against the ledger on the locked session.
+  If the callback throws, the script closes the session before it starts the migration command.
+  After the command succeeds, `afterMigrate` checks the final ledger on that session before the script releases the lock.
+  A failed check stops the build.
+- For products with build-time migration, the Vercel build runs the script. See [In a Preview build](#in-a-preview-build).
 
 ## What a product does before the step
 
