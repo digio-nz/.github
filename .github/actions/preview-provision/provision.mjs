@@ -4,6 +4,7 @@
 // README.md owns the contract. Run with Node 24 and no installed dependencies.
 import { ReleaseError } from "../release-lib/common.mjs";
 import { AdoptionError, authorize, migrateCandidate, verifyCandidate } from "./adoption.mjs";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -499,11 +500,12 @@ export async function withProof(api, config, selection, before, deploy) {
   const marker = snap => snap.envs.filter(e => e.key === proofKey &&
     (!e.gitBranch || e.gitBranch === selection.branch));
   requireThat(!marker(before).length, "Existing migration marker requires inspection");
+  const comment = "Preview migration " + randomUUID();
   let id;
   function owned(snap) {
     const entries = marker(snap);
     const [entry] = entries;
-    requireThat(entries.length === 1 && entry.gitBranch === selection.branch &&
+    requireThat(entries.length === 1 && entry.comment === comment && entry.gitBranch === selection.branch &&
       entry.type === "plain" && entry.value === selection.sha && !entry.configurationId &&
       JSON.stringify(targets(entry)) === '["preview"]' && typeof entry.id === "string" &&
       /^[a-zA-Z0-9_-]+$/.test(entry.id) && (!id || entry.id === id),
@@ -512,7 +514,7 @@ export async function withProof(api, config, selection, before, deploy) {
   }
   try {
     const response = await api("vercel", `/v10/projects/${project}/env?teamId=${team}`, [{
-      key: proofKey, value: selection.sha, type: "plain", target: ["preview"], gitBranch: selection.branch,
+      key: proofKey, comment, value: selection.sha, type: "plain", target: ["preview"], gitBranch: selection.branch,
     }]);
     requireThat(!response?.failed?.length, "Failed to record migration");
     const recorded = await snapshot(api, config);
@@ -521,15 +523,23 @@ export async function withProof(api, config, selection, before, deploy) {
     return await deploy();
   } finally {
     const current = await snapshot(api, config);
+    let uncertain = false;
     if (marker(current).length) {
       const path = `/v9/projects/${project}/env/${owned(current)}?teamId=${team}`;
-      await api("vercel", path, undefined, "DELETE");
+      try {
+        await api("vercel", path, undefined, "DELETE");
+      } catch {
+        // A lost response can follow a successful deletion. The next read decides.
+        uncertain = true;
+      }
     } else {
       requireThat(!id, "Migration marker disappeared during the build");
     }
     const after = await snapshot(api, config);
     assertProductionUnchanged(before, after, "after migration verification");
-    requireThat(!marker(after).length, "Migration marker still present");
+    requireThat(!marker(after).length, uncertain
+      ? "Migration marker deletion failed; inspect the branch before retrying"
+      : "Migration marker still present");
   }
 }
 

@@ -1325,7 +1325,9 @@ describe("isolated adoption", () => {
     const creation = f.writes().find(call => call.path.startsWith("/v13/deployments?"));
     assert.equal(new URLSearchParams(creation.path.split("?")[1]).get("forceNew"), "1");
     const marker = f.writes().find(call => call.body?.[0]?.key === "PREVIEW_MIGRATED_COMMIT");
-    assert.deepEqual(marker.body, [{ key: "PREVIEW_MIGRATED_COMMIT", type: "plain", value: SHA,
+    const comment = marker.body[0].comment;
+    assert.match(comment, /^Preview migration [a-f0-9-]{36}$/);
+    assert.deepEqual(marker.body, [{ key: "PREVIEW_MIGRATED_COMMIT", comment, type: "plain", value: SHA,
       target: ["preview"], gitBranch: FEATURE }]);
     assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
   });
@@ -1347,6 +1349,39 @@ describe("isolated adoption", () => {
       Object.assign(pr.base, patch.base);
       await assert.rejects(run(async () => {}), /CI does not cover this PR/);
       assert.deepEqual(f.writes(), []);
+    });
+  }
+
+  it("keeps a competing marker for the same branch and commit after a rejected create", async () => {
+    const { f, run } = trial();
+    const api = f.api;
+    f.api = async (...args) => {
+      const entry = args[2]?.[0];
+      if (entry?.key === "PREVIEW_MIGRATED_COMMIT") {
+        f.state.envs.push({ ...entry, comment: "another run", id: "other" });
+        return { failed: [{}] };
+      }
+      return api(...args);
+    };
+    await assert.rejects(run(async () => {}), /Migration marker read-back failed/);
+    assert.ok(f.state.envs.some(e => e.id === "other"));
+    assert.ok(!f.writes().some(c => c.method === "DELETE"));
+  });
+
+  for (const outcome of ["removed", "still present", "Production changed"]) {
+    it("checks the result after a lost delete response: " + outcome, async () => {
+      const { f, run } = trial();
+      const api = f.api;
+      f.state.driftOnDelete = outcome === "Production changed";
+      f.api = async (...args) => {
+        if (args[3] !== "DELETE") return api(...args);
+        if (outcome !== "still present") await api(...args);
+        throw new Error("response lost");
+      };
+      const result = run(async () => {});
+      if (outcome === "removed") assert.equal((await result).deploymentId, "dpl_TEST");
+      else await assert.rejects(result, outcome === "still present"
+        ? /Migration marker deletion failed/ : /Production configuration changed/);
     });
   }
 

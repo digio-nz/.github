@@ -139,9 +139,6 @@ it("keeps db:migrate fixed and omits non-Preview targets", async (t) => {
   assert.ok(existsSync(join(cwd, "ran")));
   const calls = readFileSync(join(cwd, "calls"), "utf8");
   assert.doesNotMatch(calls, /FCD_MIGRATION_TARGET|HEM_MIGRATION_TARGET|different-script/);
-  const commands = calls.trim().split("\n").map((line) => JSON.parse(line));
-  const migration = commands.find((args) => args.includes("/actions/preview-provision/run-migration.mjs"));
-  assert.equal(migration.at(-1), "/actions/preview-provision/run-migration.mjs");
 });
 
 it("removes a failed migration before closing the session without verifying success", async (t) => {

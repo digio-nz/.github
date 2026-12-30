@@ -35,7 +35,7 @@ The workflow name only starts the workflow. The provisioner reads the runs for t
 
 A pull_request CI run uses the PR's own workflow file. Proof from a same-repository PR therefore depends on the trust in people who can push branches.
 
-Before a deployment request, the provisioner looks for a deployment that it made earlier. It lists the project's deployments for the SHA and branch, then reads each one back. It reuses a deployment in `QUEUED`, `INITIALIZING`, `BUILDING` or `READY` only if the deployment has all of these properties:
+For ordinary requests, the provisioner looks for a deployment that it made earlier. It lists the project's deployments for the SHA and branch, then reads each one back. It reuses a deployment in `QUEUED`, `INITIALIZING`, `BUILDING` or `READY` only if the deployment has all of these properties:
 
 - It is not a Production deployment.
 - Its `gitSource` names the same repository, branch and SHA.
@@ -126,7 +126,7 @@ Existing deployments keep their captured environments. Preserving them does not 
 
 If provisioning fails, keep Preview login disabled and repair the Preview-only configuration. Do not reset the root, delete branches, reconnect the coupled integration, restore old Preview credentials or dispatch a Production release.
 
-A lost branch-create response triggers a fresh inventory read, not a reset. Retries reuse a valid database branch. They reuse a live deployment of the same head, and request a new deployment after an error.
+A lost branch-create response triggers a fresh inventory read, not a reset. Retries reuse a valid database branch. Ordinary requests reuse a live deployment of the same head. An adoption request always starts a fresh build, even on a retry.
 
 If a later push edits a migration that already ran on `preview/<git branch>`, do not reset the seeded `preview` root or `preview/standing-preview`. Recover with the existing cleanup flow: close the PR and wait until the automatic cleanup run of **Preview provision** finishes green so `preview/<git branch>`, its branch-scoped variables and its Preview deployments are gone. Do not reopen the PR before cleanup completes, or cleanup refuses the open PR. Then reopen the PR and dispatch `pr:<number>` again (or push the commits to a new PR branch and close the old PR so cleanup deletes the old branch).
 
@@ -141,6 +141,8 @@ Two jobs prepare the database driver and product dependencies without provider c
 The protected job checks the current PR, its required Check and the isolated endpoint.
 It runs the migrations of main in a container under the release lock.
 It checks the full migration history before it sets `PREVIEW_MIGRATED_COMMIT` for that PR branch.
-It removes that variable after the build and checks Production again.
+The variable comment identifies the run that created it.
+After the build, the action removes only its own variable.
+It checks that the variable is gone and Production is unchanged, even if the delete response never arrives.
 If a run stops before removal, check the branch, commit and variable scope.
 With owner approval, remove only the matching marker before a retry.
