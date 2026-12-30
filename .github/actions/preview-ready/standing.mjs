@@ -14,6 +14,7 @@ import {
   realClock,
   Refused,
   select,
+  selectMain,
   STANDING,
   WORKFLOW,
 } from "./select.mjs";
@@ -249,6 +250,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
       const tip = await branchTip(gh, repo, STANDING);
       const record = await currentRecord(tip);
       const holder = await activeHolder(record);
+      if (request.restoreMain && holder) throw new ReleaseError(`#${holder.pr} holds the address until ${holder.expiresAt}`);
       const competing = holder && holder.pr !== pr;
       const contention = competing
         ? `#${holder.pr} holds the address until ${holder.expiresAt}. Retry #${pr} after that time, or after #${holder.pr} returns to draft`
@@ -262,7 +264,9 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
         : { pr, head, since };
       let selection;
       try {
-        selection = await select(gh, repo, target, clock);
+        selection = request.restoreMain
+          ? await selectMain(gh, repo, pr, request.restoreMain)
+          : await select(gh, repo, target, clock);
       } catch (error) {
         if (!competing) throw error;
         if (error instanceof Discarded) continue;
@@ -294,6 +298,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
         intent,
         currentTip: tip,
         since: target.since,
+        restoreMain: request.restoreMain,
         displaced: contention && { contention, request: { pr, head, since } },
       };
     }
@@ -325,7 +330,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
   }
 
   /** Checks each input again, then writes once. `record` receives the outcome when it is known. */
-  async function commit({ decision, intent, currentTip, since, displaced }, record, markAttempt) {
+  async function commit({ decision, intent, currentTip, since, displaced, restoreMain }, record, markAttempt) {
     let repositoryId;
     try {
       if (decision === "write" && currentTip !== null) {
@@ -333,7 +338,9 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
         requireThat(repositoryId, "Missing repository identity");
       }
       const { pr, head } = intent;
-      const again = await select(gh, repo, { pr, head, since }, clock);
+      const again = restoreMain
+        ? await selectMain(gh, repo, pr, restoreMain)
+        : await select(gh, repo, { pr, head, since }, clock);
       requireThat(!again.excluded, `#${pr} became excluded`);
       for (const key of ["base", "head", "tree"]) {
         requireThat(again[key] === intent[key], `The ${key} changed from ${intent[key]} to ${again[key]}. Dispatch the request again`);

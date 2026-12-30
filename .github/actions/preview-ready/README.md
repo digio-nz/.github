@@ -63,6 +63,7 @@ jobs:
 | --- | --- | --- |
 | `github-token` | yes | The built-in token of the job. |
 | `pr-number` | yes | The pull request to select. For an event, it must be the pull request of the event. |
+| `restore-main` | no | The full commit ID of checked main for an approved manual restoration. |
 | `initial-tip` | no | Full commit ID of a confirmed existing deployment before the first selection. |
 | `failed-run-id` | no | For a dispatch only, the run whose build failed. |
 
@@ -96,6 +97,26 @@ Exit 0 with the output `skip` excludes the change. Exit 1 with the output `build
 GitHub lists a maximum of 300 files in a comparison. At that limit, the action does not exclude the change.
 
 Immediately before the write, the action reads all of these again. If an input changed, it writes nothing.
+
+## Restore checked main
+
+A caller can expose `restore-main` as an optional string on `workflow_dispatch`.
+Set `queue: max` in the job concurrency group when you enable restoration.
+The default queue lets a restoration cancel a pending correction before the action checks the reservation.
+Pass it to the action only for a manual request. Leave it empty for a normal retry.
+A dependent test must never start a restoration.
+
+1. Get separate approval for the exact commit and build.
+2. Wait until the current review releases the address.
+3. Dispatch the caller on `main` as a repository writer.
+   Set `pr-number` to the merged pull request and `restore-main` to the full commit ID on main.
+4. Check the recorded tree, live assignment, served commit and sign-in before resuming dependent tests.
+
+The action checks the merged pull request and the merge queue jobs for the exact commit before selection and before writing.
+The caller and current main must still match that commit.
+A restoration uses the same branch history and deployment records as a normal selection.
+The merged pull request holds no reservation. A repeat can reuse the deployment.
+After a confirmed build failure, include the same restoration inputs and `failed-run-id` on retry.
 
 ## An existing branch
 

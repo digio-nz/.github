@@ -152,9 +152,9 @@ class World {
   }
 
   livePull(number) {
-    const { branch, draft, state, base, repo } = this.pulls.get(number);
+    const { branch, draft, state, base, repo, merged, merge_commit_sha } = this.pulls.get(number);
     return {
-      number,
+      number, merged, merge_commit_sha,
       state,
       draft,
       base: { ref: base, repo: { full_name: REPO } },
@@ -404,6 +404,71 @@ const stopped = (result, pattern) => {
   assert.deepEqual(result.writes, []);
   return result;
 };
+
+describe("checked main restoration", () => {
+  function fixture() {
+    const world = new World();
+    world.pull(7);
+    const main = world.tip("main");
+    Object.assign(world.pulls.get(7), {state:"closed", merged:true, merge_commit_sha:main});
+    const run = world.addRun({
+      path:CI, event:"merge_group", head_sha:main, head_branch:"gh-readonly-queue/main/pr-7",
+      head_repository:{full_name:REPO}, conclusion:"success",
+      jobs:[{name:"check", status:"completed", conclusion:"success", steps:[{name:"Verify source "+main, conclusion:"success"}]}],
+    });
+    return {world, main, run, options:{dispatch:true, env:{RESTORE_MAIN:main}}};
+  }
+
+  it("restores only checked main, reuses its deployment and leaves no reservation", async () => {
+    const {world,main,options} = fixture();
+    world.pull(8);
+    const prior = ok(await world.request(8)).intent.tip;
+    world.transition(8, "closed");
+    const {intent} = ok(await world.request(7,options));
+    assert.equal(intent.priorTip,prior);
+    assert.equal(world.tree(intent.tip),world.tree(main));
+    assert.equal(intent.head,main);
+    assert.equal(ok(await world.request(7,options)).writes.length,0);
+    world.pull(9);
+    assert.equal(ok(await world.request(9)).writes.length,1);
+  });
+
+  it("requires a writer dispatch for the merged request at the current main", async () => {
+    const {world,options} = fixture();
+    stopped(await world.request(7,{...options,dispatch:false}),/workflow_dispatch/);
+    stopped(await world.request(7,{dispatch:true,env:{...options.env,GITHUB_ACTOR:"reader"}}),/writer/);
+    stopped(await world.request(7,{dispatch:true,env:{RESTORE_MAIN:ZERO}}),/current main/);
+    world.pulls.get(7).merge_commit_sha=ZERO;
+    stopped(await world.request(7,options),/merged/);
+    world.pulls.get(7).merge_commit_sha=world.tip("main");
+    world.pulls.get(7).merged=false;
+    stopped(await world.request(7,options),/merged/);
+  });
+
+  it("refuses an active review, including a pending correction", async () => {
+    const {world,options} = fixture();
+    world.pull(8);
+    ok(await world.request(8));
+    world.push(8);
+    stopped(await world.request(7,options),/holds the address/);
+  });
+
+  it("checks queue evidence and main again before moving the branch", async () => {
+    for (const fault of ["main","source","failed","event","branch","pending","job"]) {
+      const {world,options,run} = fixture();
+      options.between=()=>{
+        if (fault==="main") world.commit("main",{"new.txt":"new"});
+        if (fault==="source") run.jobs[0].steps=[];
+        if (fault==="failed") run.conclusion="failure";
+        if (fault==="event") run.event="pull_request";
+        if (fault==="branch") run.head_branch="main";
+        if (fault==="pending") run.status="in_progress";
+        if (fault==="job") run.jobs[0].status="in_progress";
+      };
+      stopped(await world.request(7,options),/current main|queue/);
+    }
+  });
+});
 
 describe("selection and write", () => {
   it("creates the branch with a distinct commit, once, after it published the intent", async () => {
@@ -1098,6 +1163,7 @@ describe("action.yml", () => {
 
   it("publishes the intent before the write and the outcome before the wait", () => {
     const order = action.runs.steps.map((step) => step.with?.name?.match(/^preview-(\w+)-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}$/)?.[1] ?? step.run?.split(" ").at(-1)).filter(Boolean);
+    assert.equal(action.runs.steps.find(step=>step.id==="plan").env.RESTORE_MAIN, "${{ inputs.restore-main }}");
     assert.match(action.runs.steps.find(step=>step.id==="commit").run, /^exec node /);
     assert.deepEqual(order, ["plan", "intent", "commit", "skipped", "outcome", "settle"]);
   });
