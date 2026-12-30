@@ -318,7 +318,8 @@ export async function selectMain(gh, repo, pr, main) {
   const jobs = await gh.list(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, "jobs");
   for (const name of checks) {
     const matches = jobs.filter(job => job.name === name);
-    requireThat(matches.length === 1 && matches[0].head_sha === main && matches[0].conclusion === "success" &&
+    requireThat(matches.length === 1 && matches[0].status === "completed" &&
+      matches[0].head_sha === main && matches[0].conclusion === "success" &&
       matches[0].steps?.some(step => step.name === `Verify source ${main}` && step.conclusion === "success"),
       `Missing queue check ${name} for ${main}`);
   }

@@ -438,6 +438,9 @@ describe("checked main restoration", () => {
     stopped(await world.request(7,{...options,dispatch:false}),/workflow_dispatch/);
     stopped(await world.request(7,{dispatch:true,env:{...options.env,GITHUB_ACTOR:"reader"}}),/writer/);
     stopped(await world.request(7,{dispatch:true,env:{RESTORE_MAIN:ZERO}}),/current main/);
+    world.pulls.get(7).merge_commit_sha=ZERO;
+    stopped(await world.request(7,options),/merged/);
+    world.pulls.get(7).merge_commit_sha=world.tip("main");
     world.pulls.get(7).merged=false;
     stopped(await world.request(7,options),/merged/);
   });
@@ -451,13 +454,16 @@ describe("checked main restoration", () => {
   });
 
   it("checks queue evidence and main again before moving the branch", async () => {
-    for (const fault of ["main","source","failed","event"]) {
+    for (const fault of ["main","source","failed","event","branch","pending","job"]) {
       const {world,options,run} = fixture();
       options.between=()=>{
         if (fault==="main") world.commit("main",{"new.txt":"new"});
         if (fault==="source") run.jobs[0].steps=[];
         if (fault==="failed") run.conclusion="failure";
         if (fault==="event") run.event="pull_request";
+        if (fault==="branch") run.head_branch="main";
+        if (fault==="pending") run.status="in_progress";
+        if (fault==="job") run.jobs[0].status="in_progress";
       };
       stopped(await world.request(7,options),/current main|queue/);
     }

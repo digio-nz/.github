@@ -101,6 +101,8 @@ Immediately before the write, the action reads all of these again. If an input c
 ## Restore checked main
 
 A caller can expose `restore-main` as an optional string on `workflow_dispatch`.
+Set `queue: max` in the job concurrency group when you enable restoration.
+The default queue lets a restoration cancel a pending correction before the action checks the reservation.
 Pass it to the action only for a manual request. Leave it empty for a normal retry.
 A dependent test must never start a restoration.
 
