@@ -119,7 +119,7 @@ A run that gives a report and no video also gets a `FAIL:` line, because its res
 Three failed runs in a row stop the runner. It exits 1 when a run failed.
 `ROUNDS` stops it after that many rounds.
 
-For a prepared run, the host operator supplies `PREVIEW_RECORD`, `PREVIEW_VERIFY` and `PREVIEW_JOURNEY`.
+For a prepared run, the agent on `digbys-msi` supplies `PREVIEW_RECORD`, `PREVIEW_VERIFY` and `PREVIEW_JOURNEY`.
 The first value names the host record with the request ID, selected address and revisions.
 The request ID prefixes each recording name to prevent reuse of an earlier test's video.
 The second names the trusted host script that checks each revision.
