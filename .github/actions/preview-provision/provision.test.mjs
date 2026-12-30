@@ -1,7 +1,7 @@
 // Offline fixtures only: stub APIs, no network and no credential.
 // PREVIEW_PROVISION_CONFIGS adds real product configurations, separated by ":".
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -206,8 +207,12 @@ function fixture(config) {
       const start = (Number(query.get("page")) - 1) * size;
       result = state.files.slice(start, start + size);
     } else if (service === "github" && path.startsWith(`/repos/${repo}/actions/runs?`)) {
-      const sha = new URLSearchParams(path.split("?")[1]).get("head_sha");
-      result = { workflow_runs: state.runs.filter((run) => run.head_sha === sha) };
+      const query = new URLSearchParams(path.split("?")[1]);
+      const sha = query.get("head_sha");
+      const size = Number(query.get("per_page"));
+      const start = (Number(query.get("page") ?? 1) - 1) * size;
+      const runs = query.has("status") ? state.filteredRuns ?? state.runs : state.runs;
+      result = { workflow_runs: runs.filter((run) => run.head_sha === sha).slice(start, start + size) };
     } else if (service === "github" && path === `/repos/${repo}/actions/runs/555`)
       result = state.ciRun;
     else if (service === "github" && path.startsWith(`/repos/${repo}/pulls?`))
@@ -229,7 +234,7 @@ function fixture(config) {
           );
           const replacement = {
             ...env,
-            id: existing?.id ?? `preview-${i}`,
+            id: existing?.id ?? `preview-${state.envs.length}-${i}`,
             ...(state.coupledReadBack ? { configurationId: "icfg_coupled" } : {}),
           };
           if (existing) Object.assign(existing, replacement);
@@ -450,15 +455,39 @@ for (const config of CONFIGS) {
       });
     }
 
+    it("finds CI when GitHub's success filter returns only another workflow", async () => {
+      const f = fixture(config);
+      const other = { ...f.state.ciRun, id: 557, path: ".github/workflows/other.yml" };
+      f.state.filteredRuns = [other];
+      f.state.runs = [other, f.state.ciRun];
+      const result = await provisionPreview(f.api, config, "apply", PR);
+      assert.equal(result.deploymentId, "dpl_TEST");
+    });
+
+    it("finds CI after a full page of failed runs", async () => {
+      const f = fixture(config);
+      const failed = Array.from({ length: 100 }, (_, id) => ({
+        ...f.state.ciRun,
+        id,
+        conclusion: "failure",
+      }));
+      f.state.runs = [...failed, f.state.ciRun];
+      const result = await provisionPreview(f.api, config, "apply", PR);
+      assert.equal(result.deploymentId, "dpl_TEST");
+    });
+
     const prProof = (s, change) => (s.runs = [{ ...s.ciRun, ...change(s.ciRun) }]);
     const proofRefusals = {
       "missing CI proof": (s) => (s.runs = []),
+      "two pages without a successful CI run": (s) =>
+        (s.runs = Array.from({ length: 101 }, (_, id) => ({ ...s.ciRun, id, conclusion: "failure" }))),
       "failed CI": (s) => prProof(s, () => ({ conclusion: "failure" })),
       "cancelled CI": (s) => prProof(s, () => ({ conclusion: "cancelled" })),
       "CI still running": (s) => prProof(s, () => ({ status: "in_progress", conclusion: null })),
       "a workflow named CI at another path": (s) =>
         prProof(s, () => ({ path: ".github/workflows/other.yml" })),
       "CI from a fork": (s) => prProof(s, () => ({ head_repository: { full_name: "outside/x" } })),
+      "CI in another repository": (s) => prProof(s, () => ({ repository: { full_name: "other/y" } })),
       "CI for an older head": (s) => prProof(s, () => ({ head_sha: OTHER_SHA })),
       "merge-group proof for a PR": (s) => prProof(s, () => ({ event: "merge_group" })),
     };
@@ -1065,7 +1094,7 @@ describe("action entry point", () => {
     return spawnSync("bash", [join(root, "run.sh")], {
       encoding: "utf8",
       env: {
-        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        PATH: `${join(root, "bin")}:${dirname(process.execPath)}:${process.env.PATH}`,
         GITHUB_REPOSITORY: "example-org/demo",
         MODE: "apply",
         SELECTOR: "pr:7",
@@ -1101,15 +1130,15 @@ describe("action entry point", () => {
 describe("trusted workflow text", () => {
   const text = readFileSync(join(HERE, "trusted-workflow.yml"), "utf8");
 
-  it("executes no PR code and installs nothing", () => {
-    assert.ok(!/^\s*(- )?run:/m.test(text));
-    assert.ok(!/\b(npm|npx|pnpm|yarn|corepack)\b/.test(text));
+  it("installs dependencies only outside the protected job", () => {
+    assert.ok(!/^\s*(- )?run:/m.test(text.split("\n  provision:")[1].split("\n  reject:")[0]));
+    assert.ok(!/\b(npm|npx|pnpm|yarn|corepack)\b/.test(text.split("\n  provision:")[1].split("\n  reject:")[0]));
     assert.ok(!text.includes("head.sha"));
     assert.match(text, /ref: main\n/);
     assert.match(text, /persist-credentials: false/);
     assert.match(text, /package-manager-cache: false/);
     assert.ok(!text.includes("\n  pull_request:\n"));
-    assert.deepEqual(text.match(/^\s*(ref|repository):.*$/gm), ["          ref: main"]);
+    assert.deepEqual(text.match(/^\s*(ref|repository):.*$/gm), ["          ref: ${{ github.sha }}", "          ref: main"]);
   });
 
   it("cleans up only on the close of a same-repository PR into main, by branch", () => {
@@ -1136,7 +1165,6 @@ describe("trusted workflow text", () => {
 
   it("pins every action to a full commit", () => {
     const uses = text.match(/uses: \S+/g);
-    assert.equal(uses.length, 4);
     for (const line of uses) assert.match(line, /@[0-9a-f]{40}$/);
   });
 
@@ -1264,3 +1292,170 @@ describe("API client", () => {
     });
   });
 });
+
+describe("isolated adoption", () => {
+  function trial() {
+    const config = CONFIGS[0];
+    const f = fixture(config);
+    const diff = { status: "ahead", merge_base_commit: { sha: OTHER_SHA },
+      files: [{ filename: "scripts/release/vercel-build.sh" }] };
+    const job = { name: "Check", conclusion: "success" };
+    f.state.ciRun.pull_requests = [{ number: 7, head: { sha: SHA, repo: { id: 42 } },
+      base: { ref: "main", sha: OTHER_SHA, repo: { id: 42 } } }];
+    const api = async (service, path, ...args) => {
+      if (path.endsWith("/git/ref/heads/main")) return { object: { sha: OTHER_SHA } };
+      if (path.includes("/compare/")) return diff;
+      if (path.includes("/actions/workflows/")) return { workflow_runs: [f.state.ciRun] };
+      if (path.endsWith("/jobs")) return { total_count: 1, jobs: [job] };
+      return f.api(service, path, ...args);
+    };
+    const run = migrate => provisionPreview(api, config, "apply", PR, { base: OTHER_SHA, migrate });
+    return { f, diff, job, run };
+  }
+
+  it("records only a migrated commit and removes the marker after deployment", async () => {
+    const { f, run } = trial();
+    f.state.deployments = [{ uid: "dpl_OLD", readyState: "READY", detail: { readyState: "READY" } }];
+    const result = await run(async (direct, check) => {
+      assert.equal(direct, uriOf(CONFIGS[0], false));
+      await check();
+      assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+    });
+    assert.equal(result.deploymentId, "dpl_TEST");
+    const creation = f.writes().find(call => call.path.startsWith("/v13/deployments?"));
+    assert.equal(new URLSearchParams(creation.path.split("?")[1]).get("forceNew"), "1");
+    const marker = f.writes().find(call => call.body?.[0]?.key === "PREVIEW_MIGRATED_COMMIT");
+    assert.partialDeepStrictEqual(marker.body[0], { key: "PREVIEW_MIGRATED_COMMIT", type: "plain",
+      value: SHA, target: ["preview"], gitBranch: FEATURE });
+    assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+  });
+
+  it("leaves another branch's migration marker alone", async () => {
+    const { f, run } = trial();
+    const other = { key: "PREVIEW_MIGRATED_COMMIT", id: "other", gitBranch: "other",
+      target: ["preview"], value: OTHER_SHA, type: "plain" };
+    f.state.envs.push(other);
+    await run(async () => {});
+    assert.deepEqual(f.state.envs.filter(e => e.key === other.key), [other]);
+  });
+
+  for (const patch of [{ number: 8 }, { base: { ref: "other" } }, { base: { sha: SHA } }]) {
+    it("rejects a different PR or base " + JSON.stringify(patch), async () => {
+      const { f, run } = trial();
+      const pr = f.state.ciRun.pull_requests[0];
+      pr.number = patch.number ?? pr.number;
+      Object.assign(pr.base, patch.base);
+      await assert.rejects(run(async () => {}), /CI does not cover this PR/);
+      assert.deepEqual(f.writes(), []);
+    });
+  }
+
+  it("keeps a competing marker for the same branch and commit after a rejected create", async () => {
+    const other = trial();
+    await other.run(async () => {});
+    const prior = other.f.writes().find(call => call.body?.[0]?.key === "PREVIEW_MIGRATED_COMMIT");
+    const { f, run } = trial();
+    const api = f.api;
+    f.api = async (...args) => {
+      const entry = args[2]?.[0];
+      if (entry?.key === "PREVIEW_MIGRATED_COMMIT") {
+        f.state.envs.push({ ...prior.body[0], id: "other" });
+        return { failed: [{}] };
+      }
+      return api(...args);
+    };
+    await assert.rejects(run(async () => {}), /Migration marker read-back failed/);
+    assert.ok(f.state.envs.some(e => e.id === "other"));
+    assert.ok(!f.writes().some(c => c.method === "DELETE"));
+  });
+
+  for (const outcome of ["removed", "still present", "Production changed"]) {
+    it("checks the result after a lost delete response: " + outcome, async () => {
+      const { f, run } = trial();
+      const api = f.api;
+      f.state.driftOnDelete = outcome === "Production changed";
+      f.api = async (...args) => {
+        if (args[3] !== "DELETE") return api(...args);
+        if (outcome !== "still present") await api(...args);
+        throw new Error("response lost");
+      };
+      const result = run(async () => {});
+      if (outcome === "removed") assert.equal((await result).deploymentId, "dpl_TEST");
+      else await assert.rejects(result, outcome === "still present"
+        ? /Migration marker deletion failed/ : /Production configuration changed/);
+    });
+  }
+
+  for (const failure of ["write response", "read-back"]) {
+    it("removes only the matching marker after a lost " + failure, async () => {
+      const { f, run } = trial();
+      const api = f.api;
+      let wrote = false;
+      f.api = async (...args) => {
+        const result = await api(...args);
+        if (args[2]?.[0]?.key === "PREVIEW_MIGRATED_COMMIT") {
+          wrote = true;
+          if (failure === "write response") throw new Error("response lost");
+        } else if (wrote && args[1].includes("/env?")) {
+          wrote = false;
+          if (failure === "read-back") throw new Error("response lost");
+        }
+        return result;
+      };
+      await assert.rejects(run(async () => {}), /response lost/);
+      assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+      assert.ok(!f.writes().some(c => c.path.startsWith("/v13/deployments?")));
+    });
+  }
+
+  for (const reason of ["changed input", "failed Check", "migration failure", "moved head", "failed build"]) {
+    it("fails closed on " + reason, async () => {
+      const { f, diff, job, run } = trial();
+      if (reason === "changed input") diff.files.push({ filename: "drizzle/change.sql" });
+      if (reason === "failed Check") job.conclusion = "skipped";
+      if (reason === "failed build") f.state.readyState = "ERROR";
+      await assert.rejects(run(async () => {
+        if (reason === "migration failure") throw new Error("failed");
+        if (reason === "moved head") {
+          f.state.stale = true;
+          f.state.runs.push({ ...f.state.ciRun, head_sha: OTHER_SHA });
+        }
+      }), {
+        "changed input": /unchanged migration inputs/,
+        "failed Check": /Required Check did not pass/,
+        "migration failure": /failed/,
+        "moved head": /PR changed during adoption/,
+        "failed build": /deployment failed or was cancelled/,
+      }[reason]);
+      assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
+      assert.equal(f.writes().some(c => c.path.startsWith("/v13/deployments?")), reason === "failed build");
+    });
+  }
+});
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  it("passes " + signal + " through the action entry point", { timeout: 5000 }, async t => {
+    const root = mkdtempSync(join(tmpdir(), "preview-signal-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    copyFileSync(join(HERE, "run.sh"), join(root, "run.sh"));
+    mkdirSync(join(root, "scripts/secrets"), { recursive: true });
+    writeFileSync(join(root, "scripts/secrets/environments.json"),
+      JSON.stringify({ environments: { "demo-ci-preview": "fixture" } }));
+    writeFileSync(join(root, "op"), '#!/bin/sh\nshift 4\nexec "$@"\n', { mode: 0o755 });
+    writeFileSync(join(root, "provision.mjs"), `
+      process.on("${signal}", () => process.exit(0));
+      setTimeout(() => process.exit(1), 2500);
+      console.log("ready");
+    `);
+    const command = readFileSync(join(HERE, "action.yml"), "utf8").match(/^ +run: (.+)$/m)[1];
+    const child = spawn("bash", ["-c", command], { env: {
+      PATH: root + ":" + process.env.PATH, GITHUB_ACTION_PATH: root, ROOT: root,
+      MODE: "apply", SELECTOR: "pr:7", OP_SERVICE_ACCOUNT_TOKEN: "fixture", GITHUB_REPOSITORY: "example/demo",
+    } });
+    const done = once(child, "exit");
+    const [ready] = await once(child.stdout, "data");
+    assert.equal(ready.toString().trim(), "ready");
+    child.kill(signal);
+    assert.deepEqual(await done, [0, null]);
+  });
+}

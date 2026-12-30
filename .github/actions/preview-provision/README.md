@@ -35,7 +35,7 @@ The workflow name only starts the workflow. The provisioner reads the runs for t
 
 A pull_request CI run uses the PR's own workflow file. Proof from a same-repository PR therefore depends on the trust in people who can push branches.
 
-Before a deployment request, the provisioner looks for a deployment that it made earlier. It lists the project's deployments for the SHA and branch, then reads each one back. It reuses a deployment in `QUEUED`, `INITIALIZING`, `BUILDING` or `READY` only if the deployment has all of these properties:
+For ordinary requests, the provisioner looks for a deployment that it made earlier. It lists the project's deployments for the SHA and branch, then reads each one back. It reuses a deployment in `QUEUED`, `INITIALIZING`, `BUILDING` or `READY` only if the deployment has all of these properties:
 
 - It is not a Production deployment.
 - Its `gitSource` names the same repository, branch and SHA.
@@ -64,7 +64,7 @@ A run that the job skips, such as the close of a fork PR, gets a concurrency gro
 
 ## Security boundaries
 
-- The workflow runs reviewed `main` code on a GitHub-hosted runner. It checks out no PR code and installs no dependencies.
+- The workflow runs reviewed `main` code on a GitHub-hosted runner. The protected job checks out no PR code and installs no dependencies.
 - The cleanup wakes on `pull_request_target`, which runs the workflow file of the default branch with the default branch as its ref, so the main-only environment admits it. A `pull_request` run would use the PR's own workflow file. The cleanup reads only the branch name from the event, and it skips a fork PR and a PR into another base. It installs the 1Password CLI, and exposes its credentials only to this action.
 - The GitHub environment `preview-provision` allows only `main`. It holds one secret, `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN`, the token of a 1Password service account that reads only the Environment `<repo>-ci-preview`.
 - That Environment holds `NEON_PREVIEW_API_KEY`, scoped to the product's Preview project, and `VERCEL_PREVIEW_TOKEN`, scoped to the product's Vercel project. `run.sh` reads both with `op run` for the one process of the provisioner, which does not get the 1Password token.
@@ -95,7 +95,7 @@ Exit codes: 0 success, 1 a finding, 2 invalid usage or configuration, 3 an exter
 ## Prerequisites for a product
 
 1. Prove the root's content without printing row values. An independent project and a branch name are not content proof. Record the comparison's coverage and negative control.
-2. Review the product's change, and pin this action to a commit on this repository's `main`.
+2. Review the product's change, and pin this action to a commit on this repository's `task-preview-v1`.
 3. Create a Neon API key restricted to the Preview project and a Vercel token restricted to the product's project. Do not reuse a Production release token.
    Besides its reads and writes, the cleanup needs the Neon key to delete a branch, and the Vercel token to delete a project variable and a deployment.
 4. Store both in the 1Password Environment `<repo>-ci-preview`, under the names `NEON_PREVIEW_API_KEY` and `VERCEL_PREVIEW_TOKEN`. Make a service account that reads only that Environment. Set its token as the secret `OP_PREVIEW_SERVICE_ACCOUNT_TOKEN` of the GitHub environment `preview-provision`, through stdin, never through arguments, files or logs.
@@ -126,6 +126,23 @@ Existing deployments keep their captured environments. Preserving them does not 
 
 If provisioning fails, keep Preview login disabled and repair the Preview-only configuration. Do not reset the root, delete branches, reconnect the coupled integration, restore old Preview credentials or dispatch a Production release.
 
-A lost branch-create response triggers a fresh inventory read, not a reset. Retries reuse a valid database branch. They reuse a live deployment of the same head, and request a new deployment after an error.
+A lost branch-create response triggers a fresh inventory read, not a reset. Retries reuse a valid database branch. Ordinary requests reuse a live deployment of the same head. An adoption request always starts a fresh build, even on a retry.
 
 If a later push edits a migration that already ran on `preview/<git branch>`, do not reset the seeded `preview` root or `preview/standing-preview`. Recover with the existing cleanup flow: close the PR and wait until the automatic cleanup run of **Preview provision** finishes green so `preview/<git branch>`, its branch-scoped variables and its Preview deployments are gone. Do not reopen the PR before cleanup completes, or cleanup refuses the open PR. Then reopen the PR and dispatch `pr:<number>` again (or push the commits to a new PR branch and close the old PR so cleanup deletes the old branch).
+
+## Verify a PR before switching to standing builds
+
+This version supports the existing PR and standing triggers.
+Pin both actions to the same commit.
+For a PR that changes only delivery files, the configured requester can dispatch from current main with `adoption=true` and `selector=pr:<number>`.
+Set `PREVIEW_REQUESTER_ID` to the numeric GitHub ID of the requester.
+
+Two jobs prepare the database driver and product dependencies without provider credentials.
+The protected job checks the current PR, its required Check and the isolated endpoint.
+It runs the migrations of main in a container under the release lock.
+It checks the full migration history before it sets `PREVIEW_MIGRATED_COMMIT` for that PR branch.
+Each run sets a unique comment on the variable.
+After the build, the action removes only its own variable.
+It checks that the variable is gone and Production is unchanged, even if the delete response never arrives.
+If a run stops before removal, check the branch, commit and variable scope.
+With owner approval, remove only the matching marker before a retry.
