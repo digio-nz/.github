@@ -1325,10 +1325,8 @@ describe("isolated adoption", () => {
     const creation = f.writes().find(call => call.path.startsWith("/v13/deployments?"));
     assert.equal(new URLSearchParams(creation.path.split("?")[1]).get("forceNew"), "1");
     const marker = f.writes().find(call => call.body?.[0]?.key === "PREVIEW_MIGRATED_COMMIT");
-    const comment = marker.body[0].comment;
-    assert.match(comment, /^Preview migration [a-f0-9-]{36}$/);
-    assert.deepEqual(marker.body, [{ key: "PREVIEW_MIGRATED_COMMIT", comment, type: "plain", value: SHA,
-      target: ["preview"], gitBranch: FEATURE }]);
+    assert.partialDeepStrictEqual(marker.body[0], { key: "PREVIEW_MIGRATED_COMMIT", type: "plain",
+      value: SHA, target: ["preview"], gitBranch: FEATURE });
     assert.ok(!f.state.envs.some(e => e.key === "PREVIEW_MIGRATED_COMMIT"));
   });
 
@@ -1353,12 +1351,15 @@ describe("isolated adoption", () => {
   }
 
   it("keeps a competing marker for the same branch and commit after a rejected create", async () => {
+    const other = trial();
+    await other.run(async () => {});
+    const prior = other.f.writes().find(call => call.body?.[0]?.key === "PREVIEW_MIGRATED_COMMIT");
     const { f, run } = trial();
     const api = f.api;
     f.api = async (...args) => {
       const entry = args[2]?.[0];
       if (entry?.key === "PREVIEW_MIGRATED_COMMIT") {
-        f.state.envs.push({ ...entry, comment: "another run", id: "other" });
+        f.state.envs.push({ ...prior.body[0], id: "other" });
         return { failed: [{}] };
       }
       return api(...args);

@@ -141,7 +141,7 @@ Two jobs prepare the database driver and product dependencies without provider c
 The protected job checks the current PR, its required Check and the isolated endpoint.
 It runs the migrations of main in a container under the release lock.
 It checks the full migration history before it sets `PREVIEW_MIGRATED_COMMIT` for that PR branch.
-The variable comment identifies the run that created it.
+Each run sets a unique comment on the variable.
 After the build, the action removes only its own variable.
 It checks that the variable is gone and Production is unchanged, even if the delete response never arrives.
 If a run stops before removal, check the branch, commit and variable scope.
