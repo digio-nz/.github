@@ -36,7 +36,7 @@ Direct products do not use this action.
 7. Set `deploymentPath` to `gated` in the product's `.digio.json`.
    Declare the job names in `requiredChecks` as a nonempty list of distinct strings.
    Use one name per job without outer whitespace or control characters.
-   The operator checks this list against the approved checks for the product.
+   The operator reads the checks at the selected commit and verifies each result there.
 
 | Key | Value |
 | --- | --- |
@@ -99,6 +99,10 @@ For example, `["Check"]` requires one job. With `["Check", "E2E"]`, both jobs mu
    The proof identifies the revisions, deployment and endpoint. It includes `ledgerDigest` and `finalLedgerDigest`, the SHA-256 digests of the starting and final JSON arrays of ordered ledger pairs.
    Each pair contains a migration hash and decimal timestamp string.
    The runner must set `clean`, `upgrade` and `readsAndWrites` to `true`.
+
+   For the Standing Preview, `readsAndWrites` covers only the candidate on the final schema.
+   The runner still compares the migration history with the serving revision.
+   The serving revision can stop working during the upgrade.
 4. Execution rechecks that evidence under the [migration lock](../migrate-locked/README.md).
    It requires a matching assignment and ledger, or an empty database for a first deployment.
    Before releasing the lock it checks that the resulting ledger matches the final digest.
