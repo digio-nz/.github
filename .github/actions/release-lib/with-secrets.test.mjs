@@ -26,7 +26,7 @@ exec env "\${vars[@]}" "$@"
   );
   chmodSync(join(dir, "op"), 0o755);
   writeFileSync(join(dir, "rel.env"), `VERCEL_PROMOTE_TOKEN=promote-value\nPRODUCTION_DATABASE_URL_UNPOOLED=${DB}\n`);
-  writeFileSync(join(dir, "maint.env"), `MAINTENANCE_VALUE=maintenance-value\nRELEASE_SLACK_TOKEN=slack-value\nPCT=${PCT}\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n`);
+  writeFileSync(join(dir, "maint.env"), `MAINTENANCE_VALUE=maintenance-value\nOTHER_VALUE=other-value\nPCT=${PCT}\nEMPTY=\nodd-name=odd-leak\nWITH_SECRETS_V_X=v-leak\nBASH_ENV=/nonexistent-leak\nBASH_FUNC_printf%%=() { echo hijack-leak; }\nPATH=/nonexistent-leak\n`);
   writeFileSync(
     join(dir, "environments.json"),
     JSON.stringify({ environments: { "full-ci-release": "rel", "full-ci-maintenance": "maint" } }),
@@ -64,26 +64,26 @@ describe("with-secrets", () => {
     assert.equal(result.env.STEP_VALUE, "kept");
     assert.doesNotMatch(result.stdout, /leak/);
     assert.match(result.env.PATH, /^\//);
-    for (const absent of ["VERCEL_PROMOTE_TOKEN", "PRODUCTION_DATABASE_URL_UNPOOLED", "RELEASE_SLACK_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "WITH_SECRETS_KEEP"])
+    for (const absent of ["VERCEL_PROMOTE_TOKEN", "PRODUCTION_DATABASE_URL_UNPOOLED", "OTHER_VALUE", "OP_SERVICE_ACCOUNT_TOKEN", "WITH_SECRETS_KEEP"])
       assert.equal(result.env[absent], undefined, absent);
   });
 
   it("does not take a named value from the step's environment", () => {
-    const result = run(["ci-maintenance:RELEASE_SLACK_CHANNEL", "--", "env"], { RELEASE_SLACK_CHANNEL: "from-step" });
+    const result = run(["ci-maintenance:ABSENT_VALUE", "--", "env"], { ABSENT_VALUE: "from-step" });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /RELEASE_SLACK_CHANNEL is empty or absent in 1Password Environment/);
+    assert.match(result.stderr, /ABSENT_VALUE is empty or absent in 1Password Environment/);
     assert.doesNotMatch(result.stdout, /from-step/);
   });
 
   it("keeps the step's own value of a name that 1Password also holds but the step did not ask for", () => {
     const result = run(["ci-release:VERCEL_TOKEN=VERCEL_PROMOTE_TOKEN", "ci-maintenance:MAINTENANCE_VALUE", "--", "env"], {
       PRODUCTION_DATABASE_URL_UNPOOLED: "",
-      RELEASE_SLACK_TOKEN: "step-value",
+      OTHER_VALUE: "step-value",
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.env.PRODUCTION_DATABASE_URL_UNPOOLED, "");
-    assert.equal(result.env.RELEASE_SLACK_TOKEN, "step-value");
-    assert.ok(!result.stdout.includes("ep-direct") && !result.stdout.includes("slack-value"));
+    assert.equal(result.env.OTHER_VALUE, "step-value");
+    assert.ok(!result.stdout.includes("ep-direct") && !result.stdout.includes("other-value"));
   });
 
   it("takes each value only from its own Environment", () => {

@@ -10,7 +10,6 @@ It is not an action. The README of each action owns that action's inputs.
 | [`migrate-locked`](../migrate-locked/README.md) | Migrate the Production database. Preview builds run the same script. |
 | [`deploy-check`](../deploy-check/README.md) | Check the staged deployment, and later the domain. |
 | [`promote-production`](../promote-production/README.md) | Move the domain to the staged deployment. |
-| [`slack-report`](../slack-report/README.md) | Tell the release channel of the published release. |
 
 The [release brief](https://github.com/digio-nz/digio-michelin/blob/main/briefs/release.md#the-gated-path) sets the order of the steps.
 The product's release workflow prepares and publishes its own notes.
@@ -19,12 +18,12 @@ The product's release workflow prepares and publishes its own notes.
 
 `with-secrets.sh` gives a script the values that it needs from the product's 1Password Environments, and no other value.
 
-- `<repo>-ci-release` holds `VERCEL_PROMOTE_TOKEN` and `PRODUCTION_DATABASE_URL_UNPOOLED`.
-- `<repo>-ci-maintenance` holds `RELEASE_SLACK_TOKEN` and `RELEASE_SLACK_CHANNEL`.
+`<repo>-ci-release` holds `VERCEL_PROMOTE_TOKEN` and `PRODUCTION_DATABASE_URL_UNPOOLED`.
+The wrapper can also read `<repo>-ci-maintenance`, but no release action needs a value from it.
 
 No Environment holds a bypass secret. `deploy-check` reaches a staged deployment with the job's GitHub OIDC token, and its README gives the setup.
 
-The step that uses a release action sets `OP_SERVICE_ACCOUNT_TOKEN`, the token of a service account that reads `<repo>-ci-release` and `<repo>-ci-maintenance`.
+The step that uses a release action sets `OP_SERVICE_ACCOUNT_TOKEN`, the token of a service account that reads `<repo>-ci-release`.
 The input `environments-file` names the product's map of Environment names to ids. The default is `scripts/secrets/environments.json`, under `environments`.
 
 The wrapper runs `op run` with `printenv` for each value, so no other value of an Environment reaches the script.

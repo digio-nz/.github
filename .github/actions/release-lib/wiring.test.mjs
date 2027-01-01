@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const ACTIONS = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHA = "a".repeat(40);
 const RELEASE = { VERCEL_PROMOTE_TOKEN: "promote-value", PRODUCTION_DATABASE_URL_UNPOOLED: "db-value", OTHER_RELEASE: "x" };
-const MAINTENANCE = { VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value", RELEASE_SLACK_TOKEN: "slack-value", RELEASE_SLACK_CHANNEL: "C1" };
+const MAINTENANCE = { VERCEL_AUTOMATION_BYPASS_SECRET: "bypass-value", OTHER_MAINTENANCE: "y" };
 const VALUES = new Set([...Object.values(RELEASE), ...Object.values(MAINTENANCE)]);
 const OIDC = { ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.example/request", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer" };
 
@@ -130,11 +130,5 @@ describe("action wiring", () => {
     assert.deepEqual(run.args.slice(1), ["check", "full.example.nz"]);
     assert.deepEqual(run.secrets, []);
     for (const name of ["OP_SERVICE_ACCOUNT_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"]) assert.equal(run.env[name], undefined);
-  });
-
-  it("slack-report gets only the Slack values", () => {
-    const run = runStep("slack-report", { tag: `production-1-${SHA}`, sha: SHA, "github-token": "gh" });
-    assert.deepEqual(run.secrets, ["RELEASE_SLACK_CHANNEL", "RELEASE_SLACK_TOKEN"]);
-    assert.equal(run.env.RELEASE_TAG, `production-1-${SHA}`);
   });
 });
