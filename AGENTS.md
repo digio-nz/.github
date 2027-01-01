@@ -17,7 +17,7 @@ This public repo holds the org PR template, the shared workflows and actions, th
 ## Approval
 
 - Digby's yes, for that step: a run of `build-image.yml`. A run of `main` moves the `latest` tag of the image that each workbench uses.
-- No approval: a commit, a branch, a PR.
+- No approval: a commit, a branch, a PR, and a merge that meets `.digio.json`.
 - No yes: the agent merges the PRs of steps 2 and 5 of the weekly update of the pins.
 
 ## Rules
