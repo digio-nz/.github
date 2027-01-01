@@ -11,6 +11,7 @@ zip	zip	apt	zip	latest	--version
 python3	python3	apt	python3	latest	--version
 pdftotext	pdftotext	apt	poppler-utils	latest	-v
 shellcheck	shellcheck	apt	shellcheck	latest	--version
+socat	socat	apt	socat	latest	-V
 nodejs	node	nodesource	nodejs	latest	--version
 pnpm	pnpm	npm	pnpm	latest	--version
 claude	claude	npm	@anthropic-ai/claude-code	latest	--version
