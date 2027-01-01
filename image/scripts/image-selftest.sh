@@ -22,6 +22,8 @@ for clock in "date" "env -u TZ date"; do
   [ "$offsets" = "+0000 +0000" ] || fail "'$clock' gives the offsets $offsets, not those of UTC"
 done
 
+socat -V >/dev/null || fail "socat did not report a version"
+
 OP_BIN="$(command -v op)" || fail "op is not on PATH"
 "$OP_BIN" --version >/dev/null \
   || fail "op did not report a version"
