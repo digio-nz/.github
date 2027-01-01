@@ -45,7 +45,6 @@ Gated products also pin one action for each step of a manual release:
 | [`migrate-locked`](.github/actions/migrate-locked/README.md) | Migrates the Production database under an advisory lock. Preview builds fetch and run the same script. |
 | [`deploy-check`](.github/actions/deploy-check/README.md) | Checks the staged deployment before the promotion, with the job's OIDC token, and the domain after it. |
 | [`promote-production`](.github/actions/promote-production/README.md) | Moves the domain to the staged deployment. |
-| [`slack-report`](.github/actions/slack-report/README.md) | Tells the release channel of the published release. |
 
 The README of each action states its inputs. [`release-lib`](.github/actions/release-lib/README.md) holds the code that they share, and says how they read the 1Password Environments.
 
@@ -60,7 +59,6 @@ node --test .github/actions/release-proof/release-proof.test.mjs
 node --test .github/actions/migrate-locked/migrate-locked.test.mjs
 node --test .github/actions/deploy-check/deploy-check.test.mjs
 node --test .github/actions/promote-production/promote-production.test.mjs
-node --test .github/actions/slack-report/slack-report.test.mjs
 bash .github/actions/discipline/gates-selftest.sh
 bash .github/actions/discipline/no-secret/secret-guard-selftest.sh
 bash .github/actions/discipline/selftest-workflow.sh .github/workflows/discipline.yml
