@@ -9,6 +9,14 @@ inputs:
   pr-number:
     description: The pull request to select
     required: true
+  expected-head:
+    description: Full pull request commit for an explicit dispatch
+    required: false
+    default: ""
+  request-id:
+    description: Lowercase UUID of the explicit request
+    required: false
+    default: ""
   restore-main:
     description: For an approved dispatch only, the full checked main commit of the merged pull request
     required: false
@@ -57,12 +65,14 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         PR_NUMBER: ${{ inputs.pr-number }}
+        EXPECTED_HEAD: ${{ inputs.expected-head }}
+        REQUEST_ID: ${{ inputs.request-id }}
         RESTORE_MAIN: ${{ inputs.restore-main }}
         INITIAL_TIP: ${{ inputs.initial-tip }}
         FAILED_RUN_ID: ${{ inputs.failed-run-id }}
       run: node "$GITHUB_ACTION_PATH/standing.mjs" plan
     - name: Publish the Intent
-      if: steps.plan.outputs.tip != ''
+      if: steps.plan.outputs.publish == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: preview-intent-${{ github.run_id }}-${{ github.run_attempt }}
@@ -71,7 +81,7 @@ runs:
         retention-days: 90
     - name: Advance the Standing Branch
       id: commit
-      if: steps.plan.outputs.tip != ''
+      if: steps.plan.outputs.publish == 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -80,7 +90,7 @@ runs:
       run: exec node "$GITHUB_ACTION_PATH/standing.mjs" commit
     - name: Record a Skipped Write
       id: skipped
-      if: always() && steps.plan.outputs.tip != '' && steps.commit.outputs.outcome == ''
+      if: always() && steps.plan.outputs.publish == 'true' && steps.commit.outputs.outcome == ''
       shell: bash
       run: node "$GITHUB_ACTION_PATH/standing.mjs" skipped
     - name: Publish the Outcome
@@ -99,3 +109,11 @@ runs:
         PR_NUMBER: ${{ inputs.pr-number }}
         FAILED_RUN_ID: ${{ inputs.failed-run-id }}
       run: node "$GITHUB_ACTION_PATH/standing.mjs" settle
+    - name: Publish the Request Result
+      if: success() && inputs.request-id != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: preview-result-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/preview-ready/result.json
+        if-no-files-found: error
+        retention-days: 90

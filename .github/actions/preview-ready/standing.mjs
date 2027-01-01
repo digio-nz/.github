@@ -13,6 +13,7 @@ import {
   readyPull,
   realClock,
   Refused,
+  REQUEST_ID,
   select,
   selectMain,
   STANDING,
@@ -92,19 +93,21 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
     return { tree: commit.tree.sha, parents: commit.parents.map((parent) => parent.sha) };
   }
 
-  /** The runs that hold an intent, the newest first. GitHub documents no order for the list. */
+  /** GitHub documents no order for the list. Sort the intents by publication time. */
   async function recordedRuns() {
     const runs = new Map();
     for (const artifact of await gh.list(`/repos/${repo}/actions/artifacts`, "artifacts")) {
-      const [, kind, id, number] = artifact.name.match(/^preview-(intent|outcome)-(\d+)-(\d+)$/) ?? [];
+      const [, kind, id, number] = artifact.name.match(/^preview-(intent|outcome|result)-(\d+)-(\d+)$/) ?? [];
       if (!kind || artifact.expired || artifact.workflow_run?.id !== Number(id)) continue;
       const key = `${id}-${number}`;
       if (!runs.has(key)) runs.set(key, { repo, runId: Number(id), attempt: Number(number) });
       runs.get(key)[kind] = artifact;
     }
-    return [...runs.values()]
+    const attempts = [...runs.values()];
+    const intents = attempts
       .filter((run) => run.intent)
       .sort((a, b) => Date.parse(b.intent.created_at) - Date.parse(a.intent.created_at) || b.intent.id - a.intent.id);
+    return { intents, attempts };
   }
 
   /** Reads the record of a run, or null if another workflow or branch made the artifact. */
@@ -120,14 +123,19 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
       `Unresolved operation: ${name} is still active`,
     );
     const intent = await download(recorded.intent, "intent.json");
-    requireThat(validRecord(intent, recorded, RECORD_KEYS) && SHA.test(intent.tip), `The intent of ${name} is not valid`);
+    const keys = intent?.requestId === undefined ? RECORD_KEYS : [...RECORD_KEYS, "requestId"];
+    if (intent?.requestId !== undefined) {
+      requireThat(run.event === "workflow_dispatch" && typeof intent.requestId === "string" && REQUEST_ID.test(intent.requestId) &&
+        run.display_title === `Preview ${intent.requestId}`, `Invalid request-id for ${name}`);
+    }
+    requireThat(validRecord(intent, recorded, keys) && SHA.test(intent.tip), `The intent of ${name} is not valid`);
     let outcome = null;
     if (recorded.outcome) {
       const result = await download(recorded.outcome, "outcome.json");
       outcome = result?.outcome;
-      const same = RECORD_KEYS.every((key) => key === "tip" || result?.[key] === intent[key]);
+      const same = keys.every((key) => key === "tip" || result?.[key] === intent[key]);
       requireThat(
-        validRecord(result, recorded, [...RECORD_KEYS, "outcome"]) &&
+        validRecord(result, recorded, [...keys, "outcome"]) &&
           same &&
           (outcome === "not-written" || (outcome === "written" && result.tip === intent.tip)),
         `The outcome of ${name} conflicts with its intent`,
@@ -137,12 +145,12 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
   }
 
   /** Only the confirmed starting tip can predate the selection records. */
-  async function currentRecord(tip) {
-    const runs = await recordedRuns();
+  async function currentRecord(tip, runs) {
     for (const recorded of runs) {
       const record = await readRecord(recorded);
       if (!record) continue;
-      if (record.outcome === "not-written" || (record.decision === "reuse" && !record.outcome)) continue;
+      requireThat(record.outcome, `Unresolved operation: missing outcome for ${operation(record)}`);
+      if (record.outcome === "not-written") continue;
       requireThat(tip !== null, `Unresolved operation: ${STANDING} is missing after ${operation(record)}`);
       if (record.tip === tip) {
         const commit = await commitObject(tip);
@@ -208,10 +216,10 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
 
   /** The tip that a failed run left, for a retry. */
   async function failedTip(runId) {
-    const recorded = (await recordedRuns()).filter((run) => run.runId === runId);
+    const recorded = (await recordedRuns()).intents.filter((run) => run.runId === runId);
     for (const run of recorded) {
       const record = await readRecord(run);
-      if (record && record.outcome !== "not-written") return record.tip;
+      if (record?.outcome === "written") return record.tip;
     }
     throw new ReleaseError(`Run ${runId} has no selection record to retry`);
   }
@@ -244,18 +252,67 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
     return { tip: commit.sha, priorTip };
   }
 
+  async function previousSelection(request, { intents, attempts }) {
+    const { requestId, runId, attempt, pr, head, restoreMain } = request;
+    const history = await gh.list(`/repos/${repo}/actions/workflows/preview-ready.yml/runs`, "workflow_runs");
+    const indexed = new Map(history.map(run => [run.id, run]));
+    // A retained record can outlive its entry in the workflow list.
+    for (const record of attempts) {
+      if (!indexed.has(record.runId)) {
+        const run = await gh.get(`/repos/${repo}/actions/runs/${record.runId}`);
+        requireThat(run?.id === record.runId, `Cannot verify ${operation(record)}`);
+        indexed.set(run.id, run);
+      }
+    }
+    const matches = [...indexed.values()].filter((run) => run.path === WORKFLOW && run.event === "workflow_dispatch" &&
+      run.head_branch === "main" && run.display_title === `Preview ${requestId}`);
+    requireThat(matches.some((run) => run.id === runId), "Cannot confirm the request in the workflow history");
+    const belongs = record => matches.some(run => run.id === record.runId);
+    const prior = intents.find(belongs);
+    if (!prior) {
+      const excluded = attempts.find(record => record.result && belongs(record));
+      if (excluded) {
+        const result = await download(excluded.result, "result.json");
+        requireThat(!restoreMain && result?.repository === repo && result.requestId === requestId &&
+          result.runId === excluded.runId && result.attempt === excluded.attempt &&
+          result.pr === pr && result.head === head && result.decision === "excluded" &&
+          result.tip === null && result.selectedRunId === null && result.selectedAttempt === null &&
+          typeof result.reason === "string" && result.reason, `Invalid exclusion for request-id ${requestId}`);
+        await readyPull(gh, repo, request);
+        return { decision: "excluded", replay: true, reason: result.reason, selection: { pr, head } };
+      }
+      requireThat(attempt === 1 && !matches.some((run) => run.id < runId),
+        `No confirmed selection for request-id ${requestId}. Check the original run`);
+      return null;
+    }
+    const selection = await readRecord(prior);
+    requireThat(selection?.requestId === requestId && selection.pr === pr && selection.head === (restoreMain || head),
+      `Request-id ${requestId} belongs to another selection`);
+    requireThat(selection.outcome === "written", `No confirmed write for ${operation(selection)}`);
+    if (restoreMain) await selectMain(gh, repo, pr, restoreMain);
+    else await readyPull(gh, repo, request);
+    requireThat(await awaitBuild(selection.tip) === "deployed",
+      `The build of ${selection.tip} failed. Use a new request-id and failed-run-id ${selection.runId}`);
+    return { decision: selection.decision, intent: selection, replay: true };
+  }
+
   async function plan(request) {
     const { pr, head, since } = request;
     for (let round = 0; round < 5; round++) {
       const tip = await branchTip(gh, repo, STANDING);
-      const record = await currentRecord(tip);
+      const runs = await recordedRuns();
+      if (request.requestId) {
+        const previous = await previousSelection(request, runs);
+        if (previous) return previous;
+      }
+      const record = await currentRecord(tip, runs.intents);
       const holder = await activeHolder(record);
       if (request.restoreMain && holder) throw new ReleaseError(`#${holder.pr} holds the address until ${holder.expiresAt}`);
       const competing = holder && holder.pr !== pr;
       const contention = competing
         ? `#${holder.pr} holds the address until ${holder.expiresAt}. Retry #${pr} after that time, or after #${holder.pr} returns to draft`
         : null;
-      if (competing && holder.head === record.head) {
+      if (competing && (request.requestId || holder.head === record.head)) {
         await readyPull(gh, repo, request);
         throw new ReleaseError(contention);
       }
@@ -285,6 +342,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
       const { author: _, excluded: __, ...inputs } = selection;
       const intent = {
         repository: repo,
+        ...(request.requestId && { requestId: request.requestId }),
         workflowSha: request.workflowSha,
         decision: chosen.tip === tip ? "reuse" : "write",
         runId: request.runId,
@@ -434,14 +492,25 @@ export async function run(phase, { env = process.env, fetchImpl, clock = realClo
       positiveInteger(env.PR_NUMBER, "pr-number");
       const request = await readRequest(env, JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")), gh);
       const result = await standing.plan(request);
+      if (request.requestId) {
+        const { pr, head } = result.intent ?? result.selection;
+        write("result.json", {
+          repository: repo, runId: request.runId, attempt: request.attempt, requestId: request.requestId,
+          pr, head, decision: result.decision, replay: Boolean(result.replay), reason: result.reason ?? null, tip: result.intent?.tip ?? null,
+          selectedRunId: result.intent?.runId ?? null, selectedAttempt: result.intent?.attempt ?? null,
+        });
+      }
       if (result.decision === "excluded") {
         const { pr, head } = result.selection;
         output({ decision: "excluded", reason: result.reason, pr, head });
         annotate("notice", result.reason);
         return;
       }
-      write("intent.json", result.intent);
-      write("state.json", result);
+      if (!result.replay) {
+        write("intent.json", result.intent);
+        write("state.json", result);
+        output({ publish: true });
+      }
       const { pr, head, tip, expiresAt } = result.intent;
       output({ decision: result.decision, pr, head, tip, "expires-at": expiresAt });
     } else if (phase === "commit") {

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { githubApi, ReleaseError, repository, requireThat, SHA } from "../release-lib/common.mjs";
 
+export const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export const STANDING = "standing-preview";
 export const WORKFLOW = ".github/workflows/preview-ready.yml";
 const CI = ".github/workflows/ci.yml";
@@ -94,6 +95,15 @@ export async function readRequest(env, event, gh) {
     isEvent: env.GITHUB_EVENT_NAME === "pull_request_target",
     head: null,
   };
+  if (env.EXPECTED_HEAD || env.REQUEST_ID || Object.hasOwn(event.inputs ?? {}, "request-id") ||
+      Object.hasOwn(event.inputs ?? {}, "expected-head")) {
+    requireThat(env.GITHUB_EVENT_NAME === "workflow_dispatch", "Explicit requests require workflow_dispatch", 2);
+    requireThat(REQUEST_ID.test(env.REQUEST_ID ?? ""), "request-id must be a lowercase UUID", 2);
+    requireThat(env.RESTORE_MAIN ? !env.EXPECTED_HEAD : SHA.test(env.EXPECTED_HEAD ?? ""),
+      "Specify expected-head for a pull request and leave it empty for restore-main", 2);
+    request.requestId = env.REQUEST_ID;
+    request.head = env.EXPECTED_HEAD || null;
+  }
   if (env.RESTORE_MAIN) {
     requireThat(env.GITHUB_EVENT_NAME === "workflow_dispatch", "Restoration requires workflow_dispatch", 2);
     requireThat(SHA.test(env.RESTORE_MAIN) && env.RESTORE_MAIN === request.workflowSha, "Restoration requires the current main commit", 2);
@@ -117,6 +127,9 @@ export async function readRequest(env, event, gh) {
   }
   const run = await gh.get(`/repos/${repo}/actions/runs/${request.runId}`);
   requireThat(run.path === WORKFLOW, `Run ${request.runId} is not a run of ${WORKFLOW}`, 2);
+  if (request.requestId) {
+    requireThat(run.display_title === `Preview ${request.requestId}`, "Run name differs from request-id", 2);
+  }
   request.since = run.created_at;
   requireThat(Number.isFinite(Date.parse(request.since)), `Run ${request.runId} has no creation time`, 3);
   return request;

@@ -276,6 +276,7 @@ class World {
     if ((match = path.match(/^\/collaborators\/(.+)\/permission$/))) {
       return json({ permission: this.writers.has(match[1]) ? "write" : "read" });
     }
+    if (path === "/actions/workflows/preview-ready.yml/runs") return page(this.runs.filter(run => run.path === CALLER && run.id !== this.omittedRun), "workflow_runs");
     if (path === "/actions/workflows/ci.yml/runs") {
       const found = visible(this.runs, "run_started_at").filter((item) => item.head_sha === searchParams.get("head_sha"));
       return page(found, "workflow_runs");
@@ -323,6 +324,7 @@ class World {
     const live = this.livePull(number);
     const current = rerun ?? this.addRun({
       path: CALLER,
+      display_title: `Preview ${env.REQUEST_ID}`,
       event: dispatch ? "workflow_dispatch" : "pull_request_target",
       head_branch: dispatch ? "main" : live.head.ref,
       status: "in_progress",
@@ -362,7 +364,7 @@ class World {
     let outcome = null;
     try {
       await phase("plan");
-      if (outputs().tip) {
+      if (outputs().publish === "true") {
         publish("intent");
         if (stopAfter === "intent") {
           await phase("skipped");
@@ -387,7 +389,12 @@ class World {
     }
     current.status = "completed";
     const intent = existsSync(file("intent.json")) ? JSON.parse(readFileSync(file("intent.json"), "utf8")) : null;
-    return { run: current, error, outputs: outputs(), intent, outcome, writes: this.writes.slice(before) };
+    let result = null;
+    if (!error && !stopAfter && env.REQUEST_ID) {
+      publish("result");
+      result = JSON.parse(readFileSync(file("result.json"), "utf8"));
+    }
+    return { run: current, result, error, outputs: outputs(), intent, outcome, writes: this.writes.slice(before) };
   }
 
   tree(commit) {
@@ -405,6 +412,193 @@ const stopped = (result, pattern) => {
   return result;
 };
 
+const requestId = "e81e24ae-9691-4845-bc62-6c35fdbd2f23";
+const secondId = "b2586b58-7c39-4c82-9b0d-f34fa40544d8";
+const explicit = (head, id = requestId) => ({ dispatch: true, env: { EXPECTED_HEAD: head, REQUEST_ID: id } });
+
+describe("explicit requests", () => {
+  it("rejects an automatic event, an invalid pair and a stale head before a write", async () => {
+    const world = new World();
+    const head = world.pull(7);
+    stopped(await world.request(7, { ...explicit(head), dispatch: false }), /workflow_dispatch/);
+    stopped(await world.request(7, explicit(head, requestId.toUpperCase())), /request-id/);
+    stopped(await world.request(7, explicit(head, "")), /request-id/);
+    for (const inputs of [{ "request-id": "" }, { "expected-head": "", "request-id": "" }]) {
+      stopped(await world.request(7, { dispatch: true, event: { inputs } }), /request-id/);
+    }
+    stopped(await world.request(7, explicit("")), /expected-head/);
+    stopped(await world.request(7, { dispatch: true, env: { ...explicit(head).env, RESTORE_MAIN: head } }), /expected-head/);
+    world.push(7);
+    stopped(await world.request(7, explicit(head, secondId)), /moved from/);
+    assert.equal(world.artifacts.length, 0);
+  });
+
+  it("rechecks the requested commit after publishing the intent", async () => {
+    const world = new World();
+    const request = explicit(world.pull(7));
+    const result = stopped(await world.request(7, { ...request, between: () => world.push(7) }), /moved from/);
+    assert.equal(result.outcome.outcome, "not-written");
+    assert.equal(result.outcome.requestId, requestId);
+  });
+
+  it("returns the original selection without renewing or writing after a lost response", async () => {
+    const world = new World();
+    const head = world.pull(7);
+    const first = ok(await world.request(7, explicit(head)));
+    assert.equal(first.intent.requestId, requestId);
+    assert.equal(first.outcome.requestId, requestId);
+    const reuse = ok(await world.request(7, explicit(head, secondId)));
+    assert.equal(reuse.result.decision, "reuse");
+    assert.equal(reuse.intent.expiresAt, first.intent.expiresAt);
+    const replay = ok(await world.request(7, explicit(head)));
+    assert.deepEqual(replay.result, { ...first.result, replay: true, runId: replay.run.id });
+    assert.equal(replay.result.selectedRunId, first.run.id);
+    assert.equal(replay.intent, null);
+    assert.equal(world.writes.length, 1);
+    stopped(await world.request(8, explicit(world.pull(8))), /another selection/);
+  });
+
+  it("finds an omitted run by its records after another request takes the address", async () => {
+    const world = new World();
+    const request = explicit(world.pull(7));
+    const first = ok(await world.request(7, request));
+    world.time += 3 * HOUR;
+    const other = ok(await world.request(8, explicit(world.pull(8), secondId)));
+    world.time += 3 * HOUR;
+    world.omittedRun = first.run.id;
+    const replay = ok(await world.request(7, request));
+    assert.equal(replay.result.selectedRunId, first.run.id);
+    assert.equal(replay.result.tip, first.intent.tip);
+    assert.deepEqual(replay.writes, []);
+    assert.equal(world.tip("standing-preview"), other.intent.tip);
+  });
+
+  it("does not retry a request that lacks its original record", async () => {
+    const world = new World();
+    const request = explicit(world.pull(7));
+    ok(await world.request(7, request));
+    world.artifacts = [];
+    stopped(await world.request(7, request), /No confirmed selection/);
+  });
+
+  it("cannot select a correction for a competing holder", async () => {
+    const world = new World();
+    ok(await world.request(7, explicit(world.pull(7))));
+    world.push(7);
+    stopped(await world.request(8, explicit(world.pull(8), secondId)), /#7 holds the address until/);
+    assert.equal(world.writes.length, 1);
+  });
+
+  it("refuses a new selection after an unconfirmed write", async () => {
+    const world = new World();
+    const head = world.pull(7);
+    ok(await world.request(7, { ...explicit(head), stopAfter: "write" }));
+    stopped(await world.request(7, explicit(head)), /No confirmed write/);
+    stopped(await world.request(7, explicit(world.push(7), secondId)), /missing outcome/);
+  });
+
+  it("retries a failed deployment once with a fresh request and the failed run", async () => {
+    const world = new World();
+    const head = world.pull(7);
+    world.build = "failed";
+    const failed = await world.request(7, explicit(head));
+    assert.match(failed.error.message, /failed-run-id/);
+    assert.equal(failed.result, null);
+    world.build = "deployed";
+    stopped(await world.request(7, explicit(head)), /failed-run-id/);
+    const retry = { ...explicit(head, secondId), failedRunId: failed.run.id };
+    const selected = ok(await world.request(7, retry));
+    const repeated = ok(await world.request(7, { ...retry, rerun: selected.run }));
+    assert.equal(repeated.result.attempt, 2);
+    assert.equal(repeated.result.selectedAttempt, 1);
+    assert.equal(repeated.result.tip, selected.intent.tip);
+    assert.equal(world.writes.length, 2);
+  });
+
+  it("reads both record formats across adoption, rollback and a second adoption", async () => {
+    const world = new World();
+    const head = world.pull(7);
+    const original = ok(await world.request(7));
+    assert.equal(Object.hasOwn(original.intent, "requestId"), false);
+    const adopted = ok(await world.request(7, explicit(head)));
+    assert.equal(adopted.result.replay, false);
+    assert.equal(adopted.result.tip, original.intent.tip);
+    const correction = world.push(7);
+    const rollback = ok(await world.request(7));
+    assert.equal(rollback.intent.priorTip, original.intent.tip);
+    assert.equal(Object.hasOwn(rollback.outcome, "requestId"), false);
+    assert.equal(ok(await world.request(7, explicit(correction, secondId))).result.tip, rollback.intent.tip);
+    assert.equal(world.writes.length, 2);
+  });
+
+  for (const legacy of [true, false]) {
+    it(`refuses a mixed outcome for a ${legacy ? "legacy" : "new"} intent`, async () => {
+      const world = new World();
+      const head = world.pull(7);
+      const { outcome, run } = ok(await world.request(7, legacy ? {} : explicit(head)));
+      world.artifacts = world.artifacts.filter(item => !item.name.startsWith("preview-outcome-"));
+      if (legacy) outcome.requestId = requestId;
+      else delete outcome.requestId;
+      world.upload(`preview-outcome-${run.id}-1`, "outcome.json", JSON.stringify(outcome), run.id);
+      stopped(await world.request(7, legacy ? explicit(head, secondId) : {}), /conflicts with its intent/);
+    });
+  }
+
+  it("blocks rollback on a missing outcome even with a pin, then accepts a reconciled expired tip", async () => {
+    const world = new World();
+    const head = world.pull(7);
+    const lost = ok(await world.request(7, { ...explicit(head), stopAfter: "write" }));
+    const env = { INITIAL_TIP: lost.intent.tip };
+    stopped(await world.request(7, { env }), /missing outcome/);
+    world.artifacts.forEach(item => (item.expired = true));
+    const request = explicit(world.push(7), secondId);
+    const recovered = ok(await world.request(7, { ...request, env: { ...request.env, ...env } }));
+    assert.equal(recovered.intent.priorTip, lost.intent.tip);
+    assert.equal(recovered.writes.length, 1);
+  });
+
+  it("returns an omitted exclusion after a competing selection, even on a rerun", async () => {
+    const world = new World();
+    const request = explicit(world.pull(7, { "docs/note.md": "note" }));
+    const first = ok(await world.request(7, request));
+    const other = ok(await world.request(8, explicit(world.pull(8), secondId)));
+    const rerun = ok(await world.request(7, { ...request, rerun: first.run }));
+    assert.deepEqual(rerun.result, { ...first.result, replay: true, attempt: 2 });
+    world.omittedRun = first.run.id;
+    const repeat = ok(await world.request(7, request));
+    assert.equal(repeat.result.decision, "excluded");
+    assert.equal(world.tip("standing-preview"), other.intent.tip);
+    assert.equal(world.writes.length, 1);
+  });
+
+  it("skips a confirmed refusal on rollback but never retries its UUID", async () => {
+    const world = new World();
+    const request = explicit(world.pull(7));
+    const refused = stopped(await world.request(7, { ...request, between: () => world.push(7) }), /moved from/);
+    assert.equal(refused.outcome.outcome, "not-written");
+    world.pull(8);
+    const other = ok(await world.request(8));
+    stopped(await world.request(7, request), /No confirmed write/);
+    assert.equal(world.tip("standing-preview"), other.intent.tip);
+  });
+
+  it("reports an exclusion without a selection", async () => {
+    const world = new World();
+    const head = world.pull(7, { "docs/note.md": "note" });
+    const { result, writes } = ok(await world.request(7, explicit(head)));
+    assert.deepEqual([result.decision, result.selectedRunId, result.tip, writes], ["excluded", null, null, []]);
+    assert.match(result.reason, /excludes each change/);
+    const repeat = ok(await world.request(7, explicit(head)));
+    assert.deepEqual(repeat.result, { ...result, replay: true, runId: repeat.run.id });
+    const other = world.pull(8, { "docs/note.md": "note" });
+    stopped(await world.request(8, explicit(other)), /Invalid exclusion/);
+    const correction = world.push(7);
+    stopped(await world.request(7, explicit(correction)), /Invalid exclusion/);
+    stopped(await world.request(7, explicit(head)), /moved from/);
+    assert.deepEqual(world.writes, []);
+  });
+});
+
 describe("checked main restoration", () => {
   function fixture() {
     const world = new World();
@@ -418,6 +612,20 @@ describe("checked main restoration", () => {
     });
     return {world, main, run, options:{dispatch:true, env:{RESTORE_MAIN:main}}};
   }
+
+  it("binds an explicit restoration to its request without an expected head", async () => {
+    const { world, main, options } = fixture();
+    stopped(await world.request(7, { ...options, event: { inputs: { "request-id": "" } } }), /request-id/);
+    options.env.REQUEST_ID = requestId;
+    const first = ok(await world.request(7, options));
+    assert.equal(first.outcome.requestId, requestId);
+    assert.equal(first.result.head, main);
+    const competing = ok(await world.request(8, explicit(world.pull(8), secondId)));
+    assert.equal(ok(await world.request(7, options)).result.selectedRunId, first.run.id);
+    stopped(await world.request(7, explicit(main)), /closed|open|ready/);
+    assert.equal(world.tip("standing-preview"), competing.intent.tip);
+    assert.equal(world.writes.length, 2);
+  });
 
   it("restores only checked main, reuses its deployment and leaves no reservation", async () => {
     const {world,main,options} = fixture();
@@ -932,7 +1140,8 @@ describe("interrupted and conflicting writes", () => {
     assert.equal(interrupted.intent.decision,"reuse");
     assert.equal(interrupted.outcome,null);
     world.pull(9);
-    assert.equal(ok(await world.request(9)).intent.pr,9);
+    stopped(await world.request(9), /missing outcome/);
+    stopped(await world.request(9, explicit(world.livePull(9).head.sha)), /missing outcome/);
   });
 
   it("makes no second write after a run that ended before its outcome", async () => {
@@ -940,8 +1149,8 @@ describe("interrupted and conflicting writes", () => {
     world.pull(7);
     const lost = ok(await world.request(7, { stopAfter: "write" }));
     assert.deepEqual([lost.writes.length, lost.outcome], [1, null]);
-    const next = ok(await world.request(7, { dispatch: true }));
-    assert.deepEqual([next.outputs.decision, next.writes, next.outcome.tip, next.outcome.expiresAt], ["reuse", [], lost.intent.tip, lost.intent.expiresAt]);
+    stopped(await world.request(7, { dispatch: true }), /missing outcome/);
+    stopped(await world.request(7, explicit(world.livePull(7).head.sha)), /missing outcome/);
   });
 
   it("recovers a skipped first create but never repeats an uncertain create", async () => {
@@ -1165,8 +1374,50 @@ describe("action.yml", () => {
     const order = action.runs.steps.map((step) => step.with?.name?.match(/^preview-(\w+)-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}$/)?.[1] ?? step.run?.split(" ").at(-1)).filter(Boolean);
     assert.equal(action.runs.steps.find(step=>step.id==="plan").env.RESTORE_MAIN, "${{ inputs.restore-main }}");
     assert.match(action.runs.steps.find(step=>step.id==="commit").run, /^exec node /);
-    assert.deepEqual(order, ["plan", "intent", "commit", "skipped", "outcome", "settle"]);
+    assert.deepEqual(order, ["plan", "intent", "commit", "skipped", "outcome", "settle", "result"]);
   });
+
+  function enabled(step, values, success) {
+    const condition = step.if ?? "success()";
+    if (!success && !/always\(\)|success\(\)/.test(condition)) return false;
+    return condition.split(/\s*&&\s*/).every(term => {
+      if (term === "success()") return success;
+      if (term === "always()") return true;
+      const match = /^([\w.-]+)\s*(==|!=)\s*'([^']*)'$/.exec(term);
+      assert.ok(match && Object.hasOwn(values, match[1]), "Unknown condition: " + term);
+      return (values[match[1]] === match[3]) === (match[2] === "==");
+    });
+  }
+
+  for (const [scenario, publish, tip, id, success, expected] of [
+    ["new selection", "true", "commit", requestId, true, ["intent", "commit", "result"]],
+    ["replay", "", "commit", requestId, true, ["result"]],
+    ["exclusion", "", "", requestId, true, ["result"]],
+    ["failed build", "true", "commit", requestId, false, ["intent", "commit"]],
+    ["legacy selection", "true", "commit", "", true, ["intent", "commit"]],
+  ]) {
+    it(`runs the correct write and upload steps for ${scenario}`, () => {
+      const values = {
+        "inputs.request-id": id,
+        "steps.plan.outputs.publish": publish,
+        "steps.plan.outputs.tip": tip,
+        "steps.commit.outputs.outcome": publish ? "written" : "",
+      };
+      const executed = [];
+      for (const step of action.runs.steps) {
+        const kind = step.with?.name?.match(/^preview-(intent|result)-/)?.[1];
+        if (!kind && !["commit", "skipped"].includes(step.id)) continue;
+        if (!enabled(step, values, kind !== "result" || success)) continue;
+        if (kind) {
+          assert.match(step.uses, /^actions\/upload-artifact@/);
+          assert.equal(step.with.path, "${{ runner.temp }}/preview-ready/" + kind + ".json");
+          assert.equal(step.with["if-no-files-found"], "error");
+        }
+        executed.push(kind ?? step.id);
+      }
+      assert.deepEqual(executed, expected);
+    });
+  }
 
   it("pins each action, checks out nothing and puts no expression in a script", () => {
     for (const { uses, run: script } of action.runs.steps) {
