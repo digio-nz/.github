@@ -13,7 +13,7 @@ The setup steps (read the PR, checkout, install Node, fetch the range) also bloc
 Failed gates show as warnings, in the job summary and in a sticky PR comment that each run updates.
 This repository runs the gate self-tests on a hosted runner through `check-discipline.yml`.
 
-`image/references/versions.tsv` is the organisation's version of each shared tool: the Node major, and the exact versions of Playwright, Next.js, React and TypeScript.
+`image/references/versions.tsv` is the organisation's version of each shared tool: the Node major, the exact versions of Playwright, Next.js, React and TypeScript, and the commit of each GitHub action that a repo pins.
 It standardises the tools, so that a workbench, a machine, CI and each product environment run the same version.
 The same version in each place matters more than a new version, so the places move together and a delay is acceptable.
 The workbench image installs Node and Playwright from it, and digio-machines reads its Node row.
