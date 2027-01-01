@@ -95,7 +95,8 @@ export async function readRequest(env, event, gh) {
     isEvent: env.GITHUB_EVENT_NAME === "pull_request_target",
     head: null,
   };
-  if (env.EXPECTED_HEAD || env.REQUEST_ID) {
+  if (env.EXPECTED_HEAD || env.REQUEST_ID || Object.hasOwn(event.inputs ?? {}, "request-id") ||
+      Object.hasOwn(event.inputs ?? {}, "expected-head")) {
     requireThat(env.GITHUB_EVENT_NAME === "workflow_dispatch", "Explicit requests require workflow_dispatch", 2);
     requireThat(REQUEST_ID.test(env.REQUEST_ID ?? ""), "request-id must be a lowercase UUID", 2);
     requireThat(env.RESTORE_MAIN ? !env.EXPECTED_HEAD : SHA.test(env.EXPECTED_HEAD ?? ""),

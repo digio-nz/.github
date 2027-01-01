@@ -125,7 +125,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
     const intent = await download(recorded.intent, "intent.json");
     const keys = intent?.requestId === undefined ? RECORD_KEYS : [...RECORD_KEYS, "requestId"];
     if (intent?.requestId !== undefined) {
-      requireThat(run.event === "workflow_dispatch" && REQUEST_ID.test(intent.requestId) &&
+      requireThat(run.event === "workflow_dispatch" && typeof intent.requestId === "string" && REQUEST_ID.test(intent.requestId) &&
         run.display_title === `Preview ${intent.requestId}`, `Invalid request-id for ${name}`);
     }
     requireThat(validRecord(intent, recorded, keys) && SHA.test(intent.tip), `The intent of ${name} is not valid`);
@@ -145,12 +145,12 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
   }
 
   /** Only the confirmed starting tip can predate the selection records. */
-  async function currentRecord(tip, runs, explicit) {
+  async function currentRecord(tip, runs) {
     for (const recorded of runs) {
       const record = await readRecord(recorded);
       if (!record) continue;
-      requireThat(!explicit || record.outcome, `Unresolved operation: missing outcome for ${operation(record)}`);
-      if (record.outcome === "not-written" || (record.decision === "reuse" && !record.outcome)) continue;
+      requireThat(record.outcome, `Unresolved operation: missing outcome for ${operation(record)}`);
+      if (record.outcome === "not-written") continue;
       requireThat(tip !== null, `Unresolved operation: ${STANDING} is missing after ${operation(record)}`);
       if (record.tip === tip) {
         const commit = await commitObject(tip);
@@ -219,7 +219,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
     const recorded = (await recordedRuns()).intents.filter((run) => run.runId === runId);
     for (const run of recorded) {
       const record = await readRecord(run);
-      if (record && record.outcome !== "not-written") return record.tip;
+      if (record?.outcome === "written") return record.tip;
     }
     throw new ReleaseError(`Run ${runId} has no selection record to retry`);
   }
@@ -279,7 +279,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
           result.tip === null && result.selectedRunId === null && result.selectedAttempt === null &&
           typeof result.reason === "string" && result.reason, `Invalid exclusion for request-id ${requestId}`);
         await readyPull(gh, repo, request);
-        return { decision: "excluded", reason: result.reason, selection: { pr, head } };
+        return { decision: "excluded", replay: true, reason: result.reason, selection: { pr, head } };
       }
       requireThat(attempt === 1 && !matches.some((run) => run.id < runId),
         `No confirmed selection for request-id ${requestId}. Check the original run`);
@@ -305,7 +305,7 @@ export function createStanding({ gh, repo, token, initialTip = null, fetchImpl =
         const previous = await previousSelection(request, runs);
         if (previous) return previous;
       }
-      const record = await currentRecord(tip, runs.intents, request.requestId);
+      const record = await currentRecord(tip, runs.intents);
       const holder = await activeHolder(record);
       if (request.restoreMain && holder) throw new ReleaseError(`#${holder.pr} holds the address until ${holder.expiresAt}`);
       const competing = holder && holder.pr !== pr;
@@ -496,7 +496,7 @@ export async function run(phase, { env = process.env, fetchImpl, clock = realClo
         const { pr, head } = result.intent ?? result.selection;
         write("result.json", {
           repository: repo, runId: request.runId, attempt: request.attempt, requestId: request.requestId,
-          pr, head, decision: result.decision, reason: result.reason ?? null, tip: result.intent?.tip ?? null,
+          pr, head, decision: result.decision, replay: Boolean(result.replay), reason: result.reason ?? null, tip: result.intent?.tip ?? null,
           selectedRunId: result.intent?.runId ?? null, selectedAttempt: result.intent?.attempt ?? null,
         });
       }

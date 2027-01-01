@@ -38,7 +38,6 @@ permissions: {}
 
 jobs:
   request:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     concurrency:
@@ -50,6 +49,19 @@ jobs:
       pull-requests: read
       statuses: read
     steps:
+      - name: Validate the Preview request
+        shell: bash
+        env:
+          REQUEST_ID: ${{ inputs.request-id }}
+          EXPECTED_HEAD: ${{ inputs.expected-head }}
+        run: |
+          fail() { echo "::error::$1" >&2; exit 2; }
+          [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_REF == refs/heads/main ]] ||
+            fail "Preview requires workflow_dispatch on main"
+          [[ $REQUEST_ID =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] ||
+            fail "request-id must be a lowercase UUID"
+          [[ $EXPECTED_HEAD =~ ^[a-f0-9]{40}$ ]] ||
+            fail "Set expected-head to a full commit ID"
       - uses: digio-nz/.github/.github/actions/preview-ready@<full commit>
         with:
           github-token: ${{ github.token }}
@@ -113,11 +125,13 @@ Immediately before the write, the action reads all of these again. If an input c
 ## Restore checked main
 
 For restoration, make `expected-head` optional in the caller.
-Set exactly one of `expected-head` and `restore-main`. Keep `request-id` mandatory.
+Pass `restore-main` to the validation step and the action.
+Check for a full commit ID in exactly one of `expected-head` and `restore-main`.
+Keep the UUID check for both requests.
 
 Set `queue: max` in the job concurrency group when you enable restoration.
 The default queue lets a restoration cancel a pending correction before the action checks the reservation.
-Pass it to the action only for a manual request. Leave it empty for a normal retry.
+Leave `restore-main` empty for a pull request retry.
 A dependent test must never start a restoration.
 
 1. Get separate approval for the exact commit and build.
@@ -130,7 +144,7 @@ The action checks the merged pull request and the merge queue jobs for the exact
 The caller and current main must still match that commit.
 A restoration uses the same branch history and deployment records as a normal selection.
 The merged pull request holds no reservation. A repeat can reuse the deployment.
-After a confirmed build failure, include the same restoration inputs and `failed-run-id` on retry.
+After a confirmed build failure, use a new UUID, the same approved commit and pull request, and `failed-run-id`.
 
 ## An existing branch
 
@@ -189,30 +203,48 @@ A run can fail after it published `written`, because the build failed or because
 
 After success, `preview-result-<runId>-<attempt>` contains `result.json`.
 It gives `repository`, `runId`, `attempt`, `requestId`, `pr`, `head`, `decision`, `tip` and `reason`.
+The field `replay` is true when the action returns an earlier decision.
 Use `selectedRunId` and `selectedAttempt` to find the original intent and outcome.
 For an exclusion, both values and the tip are null. The reason explains the exclusion.
 
 If the dispatch response is lost, find the run by its exact name on `main`.
-A repeated UUID returns the recorded selection without another branch write or reservation.
+Do not dispatch the same UUID again. Multiple runs with one UUID make recovery ambiguous.
+
+For a repeated UUID, the action checks that the pull request still has the requested head.
+It returns the recorded selection or exclusion without another branch write or reservation.
 It proves no current address assignment. Check the live deployment before using a link.
 For a correction or a confirmed failed build, send a new UUID and the current head.
 
 ## Recovery
 
+If the response is missing, find the original run. Do not send another request.
+For each new explicit request, use a new UUID, the pull request number and the current head.
+For an approved restoration, use the merged pull request number and the approved main commit instead of the head.
+Omit `failed-run-id` unless the build failed or Vercel skipped it.
+
 | Failure | What to do |
 | --- | --- |
-| A check, a review or an input failed | Correct it. Then dispatch the workflow with `pr-number`. |
-| Another pull request holds the address | Wait for the time in the message, or return that pull request to draft. Then dispatch the workflow. |
-| The build failed or Vercel skipped it | Dispatch the workflow with `pr-number` and the `failed-run-id` that the message gives. A second dispatch reuses the retry. |
-| A run stopped before its outcome | For an explicit request, stop for reconciliation. A missing outcome blocks the next write. |
+| A check, a review or an input failed | Correct it. Send a new request. |
+| Another pull request holds the address | Wait for the time in the message, or return that pull request to draft. Send a new request. |
+| The build failed or Vercel skipped it | Send a new request with the `failed-run-id` in the message. |
+| A run stopped before its outcome | Stop for reconciliation. A missing outcome blocks the next write. |
 | GitHub refused the write | Read the message. Do not add permissions. The built-in token cannot write a change of a workflow file. |
-| The build has no known outcome | Read the deployment in Vercel. When the build ends, dispatch the workflow. |
+| The build has no known outcome | Read the deployment in Vercel. Wait for a definite result before a new request. |
 
 The message `Unresolved operation` names a branch or a run that no record explains. Examples are a manual push, an expired record and [a branch that predates the workflow](#an-existing-branch).
 Stop new requests. Check the live assignment, outstanding builds, branch history and the trusted run records.
 
 Do not delete the branch or force a push. If the records cannot prove the current tip, keep the existing deployment path.
-Resolve the missing evidence with the repository owner before resuming the trial.
+Compare the tip, parent and tree with the intent and the deployed commit.
+Ask the repository owner to resolve any gap. A pin cannot override a missing outcome.
+If no applicable records remain after reconciliation, follow [An existing branch](#an-existing-branch).
+
+### Return to automatic selection
+
+Restore the earlier triggers on the selector that reads both record formats.
+Omit `expected-head` and `request-id` in the automatic caller.
+Change the approved caller hash for the exact workflow before use.
+After an explicit intent, an earlier selector rejects the extra key even when the write failed.
 
 ## Limits
 
