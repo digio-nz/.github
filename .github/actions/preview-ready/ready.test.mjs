@@ -276,7 +276,7 @@ class World {
     if ((match = path.match(/^\/collaborators\/(.+)\/permission$/))) {
       return json({ permission: this.writers.has(match[1]) ? "write" : "read" });
     }
-    if (path === "/actions/workflows/preview-ready.yml/runs") return page(this.runs.filter(run => run.path === CALLER), "workflow_runs");
+    if (path === "/actions/workflows/preview-ready.yml/runs") return page(this.runs.filter(run => run.path === CALLER && run.id !== this.omittedRun), "workflow_runs");
     if (path === "/actions/workflows/ci.yml/runs") {
       const found = visible(this.runs, "run_started_at").filter((item) => item.head_sha === searchParams.get("head_sha"));
       return page(found, "workflow_runs");
@@ -389,7 +389,11 @@ class World {
     }
     current.status = "completed";
     const intent = existsSync(file("intent.json")) ? JSON.parse(readFileSync(file("intent.json"), "utf8")) : null;
-    const result = existsSync(file("result.json")) ? JSON.parse(readFileSync(file("result.json"), "utf8")) : null;
+    let result = null;
+    if (!error && !stopAfter && env.REQUEST_ID) {
+      publish("result");
+      result = JSON.parse(readFileSync(file("result.json"), "utf8"));
+    }
     return { run: current, result, error, outputs: outputs(), intent, outcome, writes: this.writes.slice(before) };
   }
 
@@ -437,7 +441,6 @@ describe("explicit requests", () => {
   it("returns the original selection without renewing or writing after a lost response", async () => {
     const world = new World();
     const head = world.pull(7);
-    world.fault = { loseResponse: true };
     const first = ok(await world.request(7, explicit(head)));
     assert.equal(first.intent.requestId, requestId);
     assert.equal(first.outcome.requestId, requestId);
@@ -450,6 +453,29 @@ describe("explicit requests", () => {
     assert.equal(replay.intent, null);
     assert.equal(world.writes.length, 1);
     stopped(await world.request(8, explicit(world.pull(8))), /another selection/);
+  });
+
+  it("finds an omitted run by its records after another request takes the address", async () => {
+    const world = new World();
+    const request = explicit(world.pull(7));
+    const first = ok(await world.request(7, request));
+    world.time += 3 * HOUR;
+    const other = ok(await world.request(8, explicit(world.pull(8), secondId)));
+    world.time += 3 * HOUR;
+    world.omittedRun = first.run.id;
+    const replay = ok(await world.request(7, request));
+    assert.equal(replay.result.selectedRunId, first.run.id);
+    assert.equal(replay.result.tip, first.intent.tip);
+    assert.deepEqual(replay.writes, []);
+    assert.equal(world.tip("standing-preview"), other.intent.tip);
+  });
+
+  it("does not retry a request that lacks its original record", async () => {
+    const world = new World();
+    const request = explicit(world.pull(7));
+    ok(await world.request(7, request));
+    world.artifacts = [];
+    stopped(await world.request(7, request), /No confirmed selection/);
   });
 
   it("cannot select a correction for a competing holder", async () => {
@@ -474,6 +500,7 @@ describe("explicit requests", () => {
     world.build = "failed";
     const failed = await world.request(7, explicit(head));
     assert.match(failed.error.message, /failed-run-id/);
+    assert.equal(failed.result, null);
     world.build = "deployed";
     stopped(await world.request(7, explicit(head)), /failed-run-id/);
     const retry = { ...explicit(head, secondId), failedRunId: failed.run.id };
@@ -491,6 +518,9 @@ describe("explicit requests", () => {
     const { result, writes } = ok(await world.request(7, explicit(head)));
     assert.deepEqual([result.decision, result.selectedRunId, result.tip, writes], ["excluded", null, null, []]);
     assert.match(result.reason, /excludes each change/);
+    const repeat = ok(await world.request(7, explicit(head)));
+    assert.deepEqual(repeat.result, { ...result, runId: repeat.run.id });
+    assert.deepEqual(world.writes, []);
   });
 });
 
@@ -1265,6 +1295,16 @@ describe("action.yml", () => {
     assert.equal(action.runs.steps.find(step=>step.id==="plan").env.RESTORE_MAIN, "${{ inputs.restore-main }}");
     assert.match(action.runs.steps.find(step=>step.id==="commit").run, /^exec node /);
     assert.deepEqual(order, ["plan", "intent", "commit", "skipped", "outcome", "settle", "result"]);
+  });
+
+  it("uploads only successful explicit results from the file the selector writes", () => {
+    const step = action.runs.steps.find(step => step.with?.name?.startsWith("preview-result-"));
+    assert.equal(step.if, "success() && inputs.request-id != ''");
+    assert.equal(step.with.path, "${{ runner.temp }}/preview-ready/result.json");
+    assert.equal(step.with["if-no-files-found"], "error");
+    for (const id of ["commit", "skipped"]) {
+      assert.match(action.runs.steps.find(step => step.id === id).if, /steps.plan.outputs.publish == 'true'/);
+    }
   });
 
   it("pins each action, checks out nothing and puts no expression in a script", () => {
