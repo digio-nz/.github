@@ -136,6 +136,7 @@ Missing evidence, a failed run or a non-null failed step prevents handoff.
 The branch marker survives expiration of a workflow artifact.
 If the provider has no matching record for a saved operation, stop. Check the operation against the provider inventory before authorizing any repair.
 A timeout or lost response alone cannot prove failure.
+An unresolved operation blocks each new write for the product, also a write for another commit.
 
 If a matching deployment reached an error or cancellation, a new request can build again.
 If an address points elsewhere after the deadline, report the assignment and deployment. No automatic rollback changes the address.
@@ -153,6 +154,27 @@ The action verifies a closed pull request from this repository.
 Before each deletion it checks for an open pull request against any base, confirms resource ownership and verifies that `main` still matches the request.
 It protects the standing branch, Production, the root and unrelated entries.
 It reads back each inventory after cleanup. Repeating a completed cleanup has no effect.
+
+## Options not taken
+
+### A build for each merge
+
+The standing address serves the latest merge when a test starts, if the build is complete.
+Consecutive merges build intermediate revisions that nobody opens.
+A build on request prevents those builds. The first reviewer waits for the build, and later requests reuse it.
+
+### A separate account for each requesting machine
+
+A separate account can limit who starts a billable build.
+GitHub can record the same user for two machines. A second identity with its own credentials is necessary to tell them apart.
+The workflow limits the permitted operation. A build request cannot authorize cleanup.
+
+### A reusable workflow
+
+A single call at a fixed commit decreases duplication.
+Each product still needs a local workflow, and the shared workflow holds the jobs that use credentials.
+Local jobs let each product review permission changes when it adopts a version.
+The operator and the provisioner check the copy against the template.
 
 ## Offline verification and read-only checks
 

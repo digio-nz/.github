@@ -246,6 +246,41 @@ Omit `expected-head` and `request-id` in the automatic caller.
 Change the approved caller hash for the exact workflow before use.
 After an explicit intent, an earlier selector rejects the extra key even when the write failed.
 
+## Options not taken
+
+### Automatic branch builds with draft pull requests
+
+An author can share unfinished work early.
+Vercel can build a push before a draft exists, and again while the draft stays open.
+Draft status alone cannot control Git builds. The trusted workflow checks the ready state for each selected commit.
+
+### The trigger in a repository brief or declaration
+
+An agent can read a rule in `AGENTS.md`. Automation can read a field in `.digio.json`.
+Neither file controls which pushes Vercel builds.
+The workflow already reads the deployment path and the required checks. No other tool needs a second declaration of the trigger.
+
+### A separate operator for builds
+
+An exclusive writer can limit who starts a billable build.
+A separate account or GitHub App adds an identity and credentials to maintain.
+Existing writers can request a Preview.
+Another writer can advance the branch, so a reviewer checks the served revision before accepting the result.
+
+### A host that polls GitHub for ready pull requests
+
+A host with write access can advance the standing branch.
+Polling depends on the availability of that host. A poll can miss a change of state between two checks.
+The explicit request names the commit, and GitHub checks it against the live pull request.
+
+### An automatic build for each ready pull request
+
+A reviewer can open a hosted build without a request. The build can show hosting faults before merge.
+Each eligible correction can start a build, also when a local test answers the question of the reviewer.
+Request a hosted build when a check needs the host.
+If no matching deployment exists, the first reviewer waits for the build.
+A merge still waits for each required hosted check on the final revision.
+
 ## Limits
 
 - The action has no check of a migration rehearsal. Do not adopt it for a product whose Preview build migrates a shared database.
